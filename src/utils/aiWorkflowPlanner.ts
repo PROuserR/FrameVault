@@ -1089,6 +1089,7 @@ export function buildWorkflowStepRequestParams(params: {
   steps: number;
   cfgScale: number;
   sampler: string;
+  scheduler?: string;
   denoisingStrength: number;
   baseSeed: number;
 }): ImageGenRequestParams {
@@ -1102,6 +1103,7 @@ export function buildWorkflowStepRequestParams(params: {
     steps,
     cfgScale,
     sampler,
+    scheduler,
     denoisingStrength,
     baseSeed,
   } = params;
@@ -1149,6 +1151,7 @@ export function buildWorkflowStepRequestParams(params: {
     steps,
     cfgScale,
     sampler,
+    ...(scheduler ? { scheduler } : {}),
     seed: resolvedSeed,
     batchCount: 1,
     denoisingStrength:

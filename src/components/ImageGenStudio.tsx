@@ -52,6 +52,7 @@ import {
   DEFAULT_IMAGE_GEN_SETTINGS,
   DEFAULT_ONLINE_GEMINI_IMAGE_MODEL,
   DEFAULT_SAMPLERS_BY_BACKEND,
+  DEFAULT_SCHEDULERS_BY_BACKEND,
   DiscoveredImageGenModel,
   EXTRA_REFERENCE_ROLE_OPTIONS,
   GeminiImageSize,
@@ -310,10 +311,22 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [settings, setSettings] = useState<ImageGenEndpointSettings>(() =>
     loadImageGenSettings()
   );
+  const [comfyCapabilities, setComfyCapabilities] = useState<ComfyServerCapabilities | null>(() => {
+    const initial = loadImageGenSettings();
+    return initial.backend === 'comfyui'
+      ? loadCachedComfyCapabilities(initial.baseUrl)
+      : null;
+  });
+  const initialSchedulersForInit =
+    settings.backend === 'comfyui' && comfyCapabilities?.schedulers?.length
+      ? comfyCapabilities.schedulers
+      : DEFAULT_SCHEDULERS_BY_BACKEND[settings.backend];
   const initialModelProfile = resolveRecommendedModelSettings({
     backend: settings.backend,
     model: settings.model,
     comfyPipeline: settings.comfyPipeline,
+    availableSchedulers: initialSchedulersForInit,
+    comfyCapabilities,
   });
   const [uiMode, setUiMode] = useState<ImageGenUiMode>('simple');
   const [isAutoTuned, setIsAutoTuned] = useState<boolean>(true);
@@ -325,12 +338,6 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [showComfyWorkflowEditor, setShowComfyWorkflowEditor] = useState<boolean>(false);
 
   const [discoveredModels, setDiscoveredModels] = useState<DiscoveredImageGenModel[]>([]);
-  const [comfyCapabilities, setComfyCapabilities] = useState<ComfyServerCapabilities | null>(() => {
-    const initial = loadImageGenSettings();
-    return initial.backend === 'comfyui'
-      ? loadCachedComfyCapabilities(initial.baseUrl)
-      : null;
-  });
   const [savedWorkflows, setSavedWorkflows] = useState<SavedComfyWorkflowPreset[]>(() =>
     loadSavedComfyWorkflows()
   );
@@ -338,6 +345,9 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [matchedInputLabel, setMatchedInputLabel] = useState<string>('');
   const [availableSamplers, setAvailableSamplers] = useState<string[]>(
     DEFAULT_SAMPLERS_BY_BACKEND[settings.backend]
+  );
+  const [availableSchedulers, setAvailableSchedulers] = useState<string[]>(
+    initialSchedulersForInit
   );
   const [isProbing, setIsProbing] = useState<boolean>(false);
   const [onlineConfigured, setOnlineConfigured] = useState<boolean | null>(null);
@@ -385,6 +395,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [steps, setSteps] = useState<number>(initialModelProfile.steps);
   const [cfgScale, setCfgScale] = useState<number>(initialModelProfile.cfgScale);
   const [sampler, setSampler] = useState<string>(initialModelProfile.sampler);
+  const [scheduler, setScheduler] = useState<string>(initialModelProfile.scheduler);
   const [seed, setSeed] = useState<number>(-1);
   const [batchCount, setBatchCount] = useState<number>(1);
   const [denoisingStrength, setDenoisingStrength] = useState<number>(
@@ -486,6 +497,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
       if (detail) {
         setSettings(detail);
         setAvailableSamplers(DEFAULT_SAMPLERS_BY_BACKEND[detail.backend]);
+        setAvailableSchedulers(DEFAULT_SCHEDULERS_BY_BACKEND[detail.backend]);
       }
     };
     window.addEventListener(LOCAL_IMAGE_GEN_SETTINGS_EVENT, onSettingsChanged);
@@ -719,18 +731,25 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     (
       targetSettings: ImageGenEndpointSettings,
       samplersOverride?: string[],
-      capsOverride?: Partial<ComfyServerCapabilities> | null
+      capsOverride?: Partial<ComfyServerCapabilities> | null,
+      schedulersOverride?: string[]
     ) => {
+      const resolvedCaps = capsOverride === undefined ? comfyCapabilities : capsOverride;
+      const resolvedSchedulers =
+        schedulersOverride ??
+        (resolvedCaps?.schedulers?.length ? resolvedCaps.schedulers : availableSchedulers);
       const profile = resolveRecommendedModelSettings({
         backend: targetSettings.backend,
         model: targetSettings.model,
         comfyPipeline: targetSettings.comfyPipeline,
         availableSamplers: samplersOverride ?? availableSamplers,
-        comfyCapabilities: capsOverride ?? comfyCapabilities,
+        availableSchedulers: resolvedSchedulers,
+        comfyCapabilities: resolvedCaps,
       });
       setSteps(profile.steps);
       setCfgScale(profile.cfgScale);
       setSampler(profile.sampler);
+      setScheduler(profile.scheduler);
       setDenoisingStrength(profile.denoisingStrength);
       setWidth((prevW) =>
         mode === 'txt2img' &&
@@ -749,7 +768,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
       setIsAutoTuned(true);
       return profile;
     },
-    [availableSamplers, comfyCapabilities, mode]
+    [availableSamplers, availableSchedulers, comfyCapabilities, mode]
   );
 
   const applyModelSelectionWithAutoTuning = useCallback(
@@ -759,6 +778,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         model: nextModel,
         comfyPipeline: baseSettings.comfyPipeline,
         availableSamplers,
+        availableSchedulers,
         comfyCapabilities,
       });
       let nextSettings: ImageGenEndpointSettings = {
@@ -794,7 +814,14 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
       updateSettings(nextSettings);
       return applyRecommendedSettings(nextSettings);
     },
-    [applyRecommendedSettings, availableSamplers, comfyCapabilities, settings, updateSettings]
+    [
+      applyRecommendedSettings,
+      availableSamplers,
+      availableSchedulers,
+      comfyCapabilities,
+      settings,
+      updateSettings,
+    ]
   );
 
   const handleSelectBackend = (backend: ImageGenBackendType) => {
@@ -828,8 +855,15 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setConnectionState({ status: 'idle', message: '' });
     setDiscoveredModels([]);
     const samplersForBackend = DEFAULT_SAMPLERS_BY_BACKEND[backend];
+    const schedulersForBackend = DEFAULT_SCHEDULERS_BY_BACKEND[backend];
     setAvailableSamplers(samplersForBackend);
-    applyRecommendedSettings(nextSettings, samplersForBackend);
+    setAvailableSchedulers(schedulersForBackend);
+    applyRecommendedSettings(
+      nextSettings,
+      samplersForBackend,
+      backend === 'comfyui' ? comfyCapabilities : null,
+      schedulersForBackend
+    );
     if (backend === 'gemini') {
       setOnlineConfigured(null);
       void discoverImageGenModels(nextSettings).then((res) => {
@@ -874,6 +908,11 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     if (res.samplers.length > 0) {
       setAvailableSamplers(res.samplers);
     }
+    const nextSchedulers =
+      res.schedulers && res.schedulers.length > 0 ? res.schedulers : availableSchedulers;
+    if (res.schedulers && res.schedulers.length > 0) {
+      setAvailableSchedulers(res.schedulers);
+    }
 
     const firstModelId = res.models[0]?.id;
     const nextModel =
@@ -912,7 +951,12 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
       updateSettings(finalSettings);
     }
 
-    applyRecommendedSettings(finalSettings, nextSamplers, res.comfyCapabilities ?? comfyCapabilities);
+    applyRecommendedSettings(
+      finalSettings,
+      nextSamplers,
+      res.comfyCapabilities ?? comfyCapabilities,
+      nextSchedulers
+    );
 
     const viaLabel =
       res.resolvedTransport === 'browser-direct' ? 'Browser Direct (Offline)' : 'Server Proxy';
@@ -941,9 +985,16 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setComfyCapabilities(null);
     setConnectionState({ status: 'idle', message: '' });
     const defaultSamplers = DEFAULT_SAMPLERS_BY_BACKEND[DEFAULT_IMAGE_GEN_SETTINGS.backend];
+    const defaultSchedulers = DEFAULT_SCHEDULERS_BY_BACKEND[DEFAULT_IMAGE_GEN_SETTINGS.backend];
     setAvailableSamplers(defaultSamplers);
+    setAvailableSchedulers(defaultSchedulers);
     updateSettings({ ...DEFAULT_IMAGE_GEN_SETTINGS });
-    applyRecommendedSettings({ ...DEFAULT_IMAGE_GEN_SETTINGS }, defaultSamplers, null);
+    applyRecommendedSettings(
+      { ...DEFAULT_IMAGE_GEN_SETTINGS },
+      defaultSamplers,
+      null,
+      defaultSchedulers
+    );
   };
 
   const handleSelectAspectPreset = (presetWidth: number, presetHeight: number) => {
@@ -1459,6 +1510,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
       steps,
       cfgScale,
       sampler,
+      scheduler: isPromptOnlyMode ? activeModelProfile.scheduler : scheduler,
       seed: isPromptOnlyMode ? -1 : seed,
       batchCount: isPromptOnlyMode ? 1 : batchCount,
       denoisingStrength,
@@ -1703,6 +1755,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             steps,
             cfgScale,
             sampler,
+            scheduler,
             baseSeed: seed,
             itemIndex,
             denoisingStrength,
@@ -1985,6 +2038,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             steps,
             cfgScale,
             sampler,
+            scheduler,
             denoisingStrength,
             baseSeed: seed,
           });
@@ -2202,6 +2256,9 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setSteps(artifact.steps);
     setCfgScale(artifact.cfgScale);
     setSampler(artifact.sampler);
+    if (artifact.scheduler) {
+      setScheduler(artifact.scheduler);
+    }
     setSeed(artifact.seed);
     onNotify?.(`Applied prompt & seed ${artifact.seed}`);
   };
@@ -2286,6 +2343,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     model: settings.model,
     comfyPipeline: settings.comfyPipeline,
     availableSamplers,
+    availableSchedulers,
     comfyCapabilities,
   });
 
@@ -2930,7 +2988,8 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                                 applyRecommendedSettings(
                                   nextSettings,
                                   availableSamplers,
-                                  comfyCapabilities
+                                  comfyCapabilities,
+                                  availableSchedulers
                                 );
                               }}
                               className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
@@ -5005,7 +5064,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                     Advanced Features &amp; Options
                   </div>
                   <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                    Resolution, Styles, AI Director, Inpaint/Outpaint, Steps, CFG, Seed
+                    Resolution, Styles, AI Director, Inpaint/Outpaint, Steps, CFG, Sampler, Scheduler, Seed
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 shrink-0 whitespace-nowrap">
@@ -5430,32 +5489,62 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                 </div>
               </div>
 
-              {/* Sampler Selector */}
+              {/* Sampler & Scheduler Selectors */}
               {!isOnlineBackend && supportsSampler && (
-                <div>
-                  <label
-                    htmlFor="img-gen-sampler"
-                    className="block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 mb-1"
-                  >
-                    Sampler
-                  </label>
-                  <select
-                    id="img-gen-sampler"
-                    value={
-                      availableSamplers.includes(sampler) ? sampler : availableSamplers[0] || ''
-                    }
-                    onChange={(e) => {
-                      setSampler(e.target.value);
-                      setIsAutoTuned(false);
-                    }}
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    {availableSamplers.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="img-gen-sampler"
+                      className="block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 mb-1"
+                    >
+                      Sampler
+                    </label>
+                    <select
+                      id="img-gen-sampler"
+                      value={
+                        availableSamplers.includes(sampler) ? sampler : availableSamplers[0] || ''
+                      }
+                      onChange={(e) => {
+                        setSampler(e.target.value);
+                        setIsAutoTuned(false);
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      {availableSamplers.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="img-gen-scheduler"
+                      className="block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 mb-1"
+                    >
+                      Scheduler
+                    </label>
+                    <select
+                      id="img-gen-scheduler"
+                      data-testid="img-gen-scheduler"
+                      value={scheduler || availableSchedulers[0] || ''}
+                      onChange={(e) => {
+                        setScheduler(e.target.value);
+                        setIsAutoTuned(false);
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      {(scheduler && !availableSchedulers.includes(scheduler)
+                        ? [scheduler, ...availableSchedulers]
+                        : availableSchedulers
+                      ).map((sched) => (
+                        <option key={sched} value={sched}>
+                          {sched}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               )}
             </>

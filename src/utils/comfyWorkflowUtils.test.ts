@@ -620,3 +620,46 @@ test('injectUiControlsIntoComfyGraph binds multi-LoadImage workflows and synthes
   assert.deepEqual(injectedSingle['7'].inputs.image3, ['uip_ref_3', 0]);
 });
 
+test('explicit scheduler overrides KSampler scheduler in both smart and custom workflows', () => {
+  const smart = buildSmartComfyGraph({
+    params: { ...BASE_PARAMS, scheduler: 'beta', prompt: 'Editorial studio shot' },
+    model: 'flux1-dev.safetensors',
+    pipeline: 'flux-unet',
+    resolvedSeed: 123,
+    capabilities: {
+      unetModels: ['flux1-dev.safetensors'],
+      samplers: ['euler'],
+      schedulers: ['simple', 'beta', 'normal'],
+    },
+  });
+  const samplerNode = Object.values(smart as Record<string, any>).find(
+    (node) => node.class_type === 'KSampler'
+  );
+  assert.equal(samplerNode?.inputs?.scheduler, 'beta');
+
+  const tpl = JSON.stringify({
+    '10': {
+      class_type: 'KSampler',
+      inputs: {
+        seed: 1,
+        steps: 20,
+        cfg: 4,
+        sampler_name: 'euler',
+        scheduler: '{{scheduler}}',
+      },
+    },
+  });
+  const injected = injectUiControlsIntoComfyGraph({
+    rawJson: tpl,
+    params: { ...BASE_PARAMS, scheduler: 'karras', prompt: 'Portrait' },
+    model: 'sdxl.safetensors',
+    resolvedSeed: 45,
+    capabilities: {
+      samplers: ['euler'],
+      schedulers: ['normal', 'karras', 'sgm_uniform'],
+    },
+  });
+  assert.equal((injected.prompt['10'] as any).inputs.scheduler, 'karras');
+});
+
+

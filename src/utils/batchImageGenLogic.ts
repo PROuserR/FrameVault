@@ -208,6 +208,7 @@ export function buildBatchItemRequestParams(params: {
   steps: number;
   cfgScale: number;
   sampler: string;
+  scheduler?: string;
   baseSeed: number;
   itemIndex: number;
   denoisingStrength: number;
@@ -226,6 +227,7 @@ export function buildBatchItemRequestParams(params: {
     steps,
     cfgScale,
     sampler,
+    scheduler,
     baseSeed,
     itemIndex,
     denoisingStrength,
@@ -252,6 +254,7 @@ export function buildBatchItemRequestParams(params: {
     steps,
     cfgScale,
     sampler,
+    ...(scheduler ? { scheduler } : {}),
     seed: resolvedSeed,
     batchCount: 1,
     denoisingStrength,

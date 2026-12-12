@@ -10,6 +10,7 @@ import {
   buildOpenAiImagesPayload,
   clampDimension,
   DEFAULT_SAMPLERS_BY_BACKEND,
+  DEFAULT_SCHEDULERS_BY_BACKEND,
   DiscoveredImageGenModel,
   extractComfyHistoryImages,
   extractImagesFromA1111Response,
@@ -25,6 +26,7 @@ import {
   ONLINE_GEMINI_IMAGE_MODELS,
   parseA1111Models,
   parseA1111Samplers,
+  parseA1111Schedulers,
   parseOpenAiImageModels,
   resolveConcreteSeed,
   resolveImageGenTransport,
@@ -46,6 +48,7 @@ export interface ImageGenDiscoveryResult {
   ok: boolean;
   models: DiscoveredImageGenModel[];
   samplers: string[];
+  schedulers: string[];
   resolvedTransport: 'browser-direct' | 'server-proxy';
   normalizedBaseUrl?: string;
   comfyCapabilities?: ComfyServerCapabilities;
@@ -93,12 +96,16 @@ async function discoverModelsDirectBrowser(
   try {
     if (backend === 'a1111') {
       const targetUrl = `${baseUrl}/sdapi/v1/sd-models`;
-      const [modelsResp, samplersResp] = await Promise.all([
+      const [modelsResp, samplersResp, schedulersResp] = await Promise.all([
         fetch(targetUrl, {
           headers: { Accept: 'application/json' },
           signal: signal ?? AbortSignal.timeout(8000),
         }),
         fetch(`${baseUrl}/sdapi/v1/samplers`, {
+          headers: { Accept: 'application/json' },
+          signal: signal ?? AbortSignal.timeout(6000),
+        }).catch(() => null),
+        fetch(`${baseUrl}/sdapi/v1/schedulers`, {
           headers: { Accept: 'application/json' },
           signal: signal ?? AbortSignal.timeout(6000),
         }).catch(() => null),
@@ -110,6 +117,7 @@ async function discoverModelsDirectBrowser(
           ok: false,
           models: [],
           samplers: DEFAULT_SAMPLERS_BY_BACKEND.a1111,
+          schedulers: DEFAULT_SCHEDULERS_BY_BACKEND.a1111,
           resolvedTransport: 'browser-direct',
           normalizedBaseUrl: baseUrl,
           error: `HTTP ${modelsResp.status} from ${targetUrl}${txt ? `: ${txt.slice(0, 140)}` : ''}`,
@@ -119,12 +127,19 @@ async function discoverModelsDirectBrowser(
       const modelsJson = await modelsResp.json();
       const samplersJson =
         samplersResp && samplersResp.ok ? await samplersResp.json().catch(() => []) : [];
+      const schedulersJson =
+        schedulersResp && schedulersResp.ok ? await schedulersResp.json().catch(() => []) : [];
       const parsedSamplers = parseA1111Samplers(samplersJson);
+      const parsedSchedulers = parseA1111Schedulers(schedulersJson);
       return {
         ok: true,
         models: parseA1111Models(modelsJson),
         samplers:
           parsedSamplers.length > 0 ? parsedSamplers : DEFAULT_SAMPLERS_BY_BACKEND.a1111,
+        schedulers:
+          parsedSchedulers.length > 0
+            ? parsedSchedulers
+            : DEFAULT_SCHEDULERS_BY_BACKEND.a1111,
         resolvedTransport: 'browser-direct',
         normalizedBaseUrl: baseUrl,
       };
@@ -155,6 +170,7 @@ async function discoverModelsDirectBrowser(
           ok: false,
           models: [],
           samplers: DEFAULT_SAMPLERS_BY_BACKEND.comfyui,
+          schedulers: DEFAULT_SCHEDULERS_BY_BACKEND.comfyui,
           resolvedTransport: 'browser-direct',
           normalizedBaseUrl: baseUrl,
           error: primary?.status
@@ -179,6 +195,10 @@ async function discoverModelsDirectBrowser(
           capabilities.samplers.length > 0
             ? capabilities.samplers
             : DEFAULT_SAMPLERS_BY_BACKEND.comfyui,
+        schedulers:
+          capabilities.schedulers.length > 0
+            ? capabilities.schedulers
+            : DEFAULT_SCHEDULERS_BY_BACKEND.comfyui,
         resolvedTransport: 'browser-direct',
         normalizedBaseUrl: baseUrl,
         comfyCapabilities: capabilities,
@@ -197,6 +217,7 @@ async function discoverModelsDirectBrowser(
         ok: false,
         models: [],
         samplers: DEFAULT_SAMPLERS_BY_BACKEND[backend],
+        schedulers: DEFAULT_SCHEDULERS_BY_BACKEND[backend],
         resolvedTransport: 'browser-direct',
         normalizedBaseUrl: baseUrl,
         error: `HTTP ${resp.status} from ${targetUrl}${txt ? `: ${txt.slice(0, 140)}` : ''}`,
@@ -207,6 +228,7 @@ async function discoverModelsDirectBrowser(
       ok: true,
       models: parseOpenAiImageModels(json),
       samplers: DEFAULT_SAMPLERS_BY_BACKEND[backend],
+      schedulers: DEFAULT_SCHEDULERS_BY_BACKEND[backend],
       resolvedTransport: 'browser-direct',
       normalizedBaseUrl: baseUrl,
     };
@@ -215,6 +237,7 @@ async function discoverModelsDirectBrowser(
       ok: false,
       models: [],
       samplers: DEFAULT_SAMPLERS_BY_BACKEND[backend],
+      schedulers: DEFAULT_SCHEDULERS_BY_BACKEND[backend],
       resolvedTransport: 'browser-direct',
       normalizedBaseUrl: baseUrl,
       error: formatDirectBrowserConnectionError(err, backend, baseUrl),
@@ -243,6 +266,7 @@ export async function discoverImageGenModels(
         ok: configured,
         models,
         samplers: DEFAULT_SAMPLERS_BY_BACKEND.gemini,
+        schedulers: DEFAULT_SCHEDULERS_BY_BACKEND.gemini,
         resolvedTransport: 'server-proxy',
         error: configured
           ? undefined
@@ -253,6 +277,7 @@ export async function discoverImageGenModels(
         ok: false,
         models: ONLINE_GEMINI_IMAGE_MODELS,
         samplers: DEFAULT_SAMPLERS_BY_BACKEND.gemini,
+        schedulers: DEFAULT_SCHEDULERS_BY_BACKEND.gemini,
         resolvedTransport: 'server-proxy',
         error: err?.message || 'Unable to verify Online Gemini Image status.',
       };
@@ -265,6 +290,7 @@ export async function discoverImageGenModels(
       ok: false,
       models: [],
       samplers: DEFAULT_SAMPLERS_BY_BACKEND[settings.backend],
+      schedulers: DEFAULT_SCHEDULERS_BY_BACKEND[settings.backend],
       resolvedTransport: 'browser-direct',
       error: validation.error,
     };
@@ -301,6 +327,7 @@ export async function discoverImageGenModels(
         ok: false,
         models: [],
         samplers: DEFAULT_SAMPLERS_BY_BACKEND[settings.backend],
+        schedulers: DEFAULT_SCHEDULERS_BY_BACKEND[settings.backend],
         resolvedTransport: 'server-proxy',
         normalizedBaseUrl: baseUrl,
         error: data?.error || `HTTP ${resp.status} from server proxy`,
@@ -309,11 +336,16 @@ export async function discoverImageGenModels(
 
     if (settings.backend === 'a1111') {
       const parsedSamplers = parseA1111Samplers(data?.samplers);
+      const parsedSchedulers = parseA1111Schedulers(data?.schedulers);
       return {
         ok: true,
         models: parseA1111Models(data?.models),
         samplers:
           parsedSamplers.length > 0 ? parsedSamplers : DEFAULT_SAMPLERS_BY_BACKEND.a1111,
+        schedulers:
+          parsedSchedulers.length > 0
+            ? parsedSchedulers
+            : DEFAULT_SCHEDULERS_BY_BACKEND.a1111,
         resolvedTransport: 'server-proxy',
         normalizedBaseUrl: baseUrl,
       };
@@ -329,6 +361,10 @@ export async function discoverImageGenModels(
           capabilities.samplers.length > 0
             ? capabilities.samplers
             : DEFAULT_SAMPLERS_BY_BACKEND.comfyui,
+        schedulers:
+          capabilities.schedulers.length > 0
+            ? capabilities.schedulers
+            : DEFAULT_SCHEDULERS_BY_BACKEND.comfyui,
         resolvedTransport: 'server-proxy',
         normalizedBaseUrl: baseUrl,
         comfyCapabilities: capabilities,
@@ -339,6 +375,7 @@ export async function discoverImageGenModels(
       ok: true,
       models: parseOpenAiImageModels(data),
       samplers: DEFAULT_SAMPLERS_BY_BACKEND[settings.backend],
+      schedulers: DEFAULT_SCHEDULERS_BY_BACKEND[settings.backend],
       resolvedTransport: 'server-proxy',
       normalizedBaseUrl: baseUrl,
     };
@@ -351,6 +388,7 @@ export async function discoverImageGenModels(
       ok: false,
       models: [],
       samplers: DEFAULT_SAMPLERS_BY_BACKEND[settings.backend],
+      schedulers: DEFAULT_SCHEDULERS_BY_BACKEND[settings.backend],
       resolvedTransport: 'server-proxy',
       normalizedBaseUrl: baseUrl,
       error: err?.message || 'Failed to discover models.',
@@ -658,6 +696,7 @@ export async function generateImagesWithLocalBackend(
       steps: 1,
       cfgScale: 1,
       sampler: 'auto',
+      scheduler: 'auto',
       mode: params.mode,
       durationMs: elapsed,
       createdAt: Date.now(),
@@ -723,6 +762,7 @@ export async function generateImagesWithLocalBackend(
       steps: effectiveParams.steps,
       cfgScale: effectiveParams.cfgScale,
       sampler: effectiveParams.sampler,
+      scheduler: effectiveParams.scheduler,
       mode: effectiveParams.mode,
       durationMs: elapsed,
       createdAt: Date.now(),

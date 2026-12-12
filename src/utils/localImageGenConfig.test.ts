@@ -25,6 +25,7 @@ import {
   ONLINE_GEMINI_IMAGE_MODELS,
   parseA1111Models,
   parseA1111Samplers,
+  parseA1111Schedulers,
   parseComfyModels,
   parseOpenAiImageModels,
   resolveBackendForStudioTab,
@@ -691,5 +692,41 @@ test('inspectComfyQueueStatus identifies running, pending position, absent, and 
     pendingCount: 0,
   });
 });
+
+test('parseA1111Schedulers parses scheduler objects/strings and payloads forward explicit scheduler', () => {
+  assert.deepEqual(
+    parseA1111Schedulers([
+      { name: 'automatic', label: 'Automatic' },
+      { name: 'karras', label: 'Karras' },
+      { label: 'Karras' },
+      'SGM Uniform',
+    ]),
+    ['automatic', 'karras', 'Karras', 'SGM Uniform']
+  );
+
+  const req = {
+    mode: 'txt2img' as const,
+    prompt: 'studio portrait',
+    negativePrompt: 'blurry',
+    width: 1024,
+    height: 1024,
+    steps: 20,
+    cfgScale: 6,
+    sampler: 'DPM++ 2M',
+    scheduler: 'Karras',
+    seed: 100,
+    batchCount: 1,
+    denoisingStrength: 0.7,
+  };
+  assert.equal(buildA1111Payload(req, 'sdxl.safetensors').scheduler, 'Karras');
+  assert.equal(buildCustomRestPayload(req, 'custom').scheduler, 'Karras');
+
+  const comfy = buildComfyPromptPayload({
+    params: { ...req, sampler: 'euler', scheduler: 'sgm_uniform' },
+    model: 'sdxl.safetensors',
+  });
+  assert.equal((comfy.prompt['6'] as any).inputs.scheduler, 'sgm_uniform');
+});
+
 
 

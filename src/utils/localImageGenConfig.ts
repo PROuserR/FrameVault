@@ -82,6 +82,7 @@ export interface ImageGenRequestParams {
   steps: number;
   cfgScale: number;
   sampler: string;
+  scheduler?: string;
   seed: number;
   batchCount: number;
   denoisingStrength: number;
@@ -117,6 +118,7 @@ export interface GeneratedImageArtifact {
   steps: number;
   cfgScale: number;
   sampler: string;
+  scheduler?: string;
   mode: ImageGenGenerationMode;
   durationMs: number;
   createdAt: number;
@@ -342,6 +344,33 @@ export const DEFAULT_SAMPLERS_BY_BACKEND: Record<ImageGenBackendType, string[]> 
   ],
   'openai-images': ['default'],
   'custom-rest': ['euler', 'dpmpp_2m', 'flow_match', 'default'],
+};
+
+export const DEFAULT_SCHEDULERS_BY_BACKEND: Record<ImageGenBackendType, string[]> = {
+  gemini: ['auto'],
+  a1111: [
+    'Automatic',
+    'Karras',
+    'Exponential',
+    'Polyexponential',
+    'SGM Uniform',
+    'Simple',
+    'Normal',
+    'DDIM',
+    'Beta',
+  ],
+  comfyui: [
+    'normal',
+    'karras',
+    'exponential',
+    'sgm_uniform',
+    'simple',
+    'ddim_uniform',
+    'beta',
+    'linear_quadratic',
+  ],
+  'openai-images': ['default'],
+  'custom-rest': ['simple', 'normal', 'karras', 'sgm_uniform', 'beta', 'default'],
 };
 
 export const STARTER_IMAGE_PROMPTS: { label: string; prompt: string; negative: string }[] = [
@@ -789,6 +818,31 @@ export function parseA1111Samplers(payload: unknown): string[] {
   return out;
 }
 
+export function parseA1111Schedulers(payload: unknown): string[] {
+  if (!Array.isArray(payload)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of payload) {
+    if (typeof item === 'string') {
+      const clean = item.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const name = String(rec.name || rec.label || '').trim();
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        out.push(name);
+      }
+    }
+  }
+  return out;
+}
+
 export function parseComfyModels(payload: unknown): {
   models: DiscoveredImageGenModel[];
   samplers: string[];
@@ -898,6 +952,9 @@ export function buildA1111Payload(
     steps: Math.max(1, Math.min(150, Math.round(params.steps || 28))),
     cfg_scale: Math.max(1, Math.min(30, Number(params.cfgScale ?? 7))),
     sampler_name: params.sampler || 'DPM++ 2M',
+    ...(params.scheduler && params.scheduler.trim() && params.scheduler !== 'auto'
+      ? { scheduler: params.scheduler.trim() }
+      : {}),
     seed: concreteSeed,
     batch_size: Math.max(1, Math.min(4, Math.round(params.batchCount || 1))),
     n_iter: 1,
@@ -996,6 +1053,7 @@ export function buildCustomRestPayload(
     num_images: Math.max(1, Math.min(4, Math.round(params.batchCount || 1))),
     batch_size: Math.max(1, Math.min(4, Math.round(params.batchCount || 1))),
     sampler: params.sampler || 'euler',
+    ...(params.scheduler && params.scheduler.trim() ? { scheduler: params.scheduler.trim() } : {}),
     response_format: 'b64_json',
   };
 
@@ -1114,7 +1172,7 @@ export function buildDefaultComfyPromptGraph(options: {
         steps,
         cfg,
         sampler_name: samplerName,
-        scheduler: 'normal',
+        scheduler: params.scheduler?.trim() || 'normal',
         denoise: isImg2Img
           ? Math.max(0.01, Math.min(1, Number(params.denoisingStrength ?? 0.65)))
           : 1.0,

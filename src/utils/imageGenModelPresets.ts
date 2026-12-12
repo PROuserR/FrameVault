@@ -7,6 +7,7 @@ import type { ComfyPipelinePreset, ComfyServerCapabilities } from './comfyWorkfl
 import {
   DEFAULT_ONLINE_GEMINI_IMAGE_MODEL,
   DEFAULT_SAMPLERS_BY_BACKEND,
+  DEFAULT_SCHEDULERS_BY_BACKEND,
   type ImageGenBackendType,
 } from './localImageGenConfig';
 
@@ -30,6 +31,7 @@ export interface ResolveModelPresetInput {
   model?: string;
   comfyPipeline?: ComfyPipelinePreset;
   availableSamplers?: string[];
+  availableSchedulers?: string[];
   comfyCapabilities?: Partial<ComfyServerCapabilities> | null;
 }
 
@@ -134,19 +136,89 @@ export function pickCompatibleSampler(
     : pool.find((s) => /^euler$/i.test(s)) || pool[0];
 }
 
+const SCHEDULER_ALIAS_GROUPS: readonly string[][] = [
+  ['simple', 'Simple'],
+  ['normal', 'Normal', 'Automatic'],
+  ['karras', 'Karras'],
+  ['exponential', 'Exponential'],
+  ['sgm_uniform', 'SGM Uniform'],
+  ['ddim_uniform', 'DDIM', 'ddim'],
+  ['beta', 'Beta'],
+];
+
 /**
- * Resolves the optimal inference parameters (steps, CFG scale, sampler, denoise, Comfy pipeline)
+ * Matches a preferred scheduler name against a backend's discovered scheduler list.
+ */
+export function pickCompatibleScheduler(
+  preferredScheduler: string,
+  availableSchedulers: readonly string[] = [],
+  backend: ImageGenBackendType = 'comfyui'
+): string {
+  const pool =
+    availableSchedulers.length > 0
+      ? availableSchedulers
+      : DEFAULT_SCHEDULERS_BY_BACKEND[backend] || [];
+  if (pool.length === 0) return preferredScheduler;
+
+  const trimmed = preferredScheduler.trim();
+  if (pool.includes(trimmed)) return trimmed;
+
+  const lower = trimmed.toLowerCase();
+  const ciHit = pool.find((item) => item.toLowerCase() === lower);
+  if (ciHit) return ciHit;
+
+  const normalized = lower.replace(/[^a-z0-9]+/g, '');
+  const normHit = pool.find(
+    (item) => item.toLowerCase().replace(/[^a-z0-9]+/g, '') === normalized
+  );
+  if (normHit) return normHit;
+
+  for (const group of SCHEDULER_ALIAS_GROUPS) {
+    const matchesPreferred = group.some(
+      (alias) =>
+        alias.toLowerCase() === lower ||
+        alias.toLowerCase().replace(/[^a-z0-9]+/g, '') === normalized
+    );
+    if (!matchesPreferred) continue;
+    for (const candidate of group) {
+      const hit = pool.find((item) => item.toLowerCase() === candidate.toLowerCase());
+      if (hit) return hit;
+    }
+  }
+
+  return backend === 'a1111'
+    ? pool.find((s) => /automatic|karras|normal/i.test(s)) || pool[0]
+    : pool.find((s) => /^normal$/i.test(s)) || pool.find((s) => /^simple$/i.test(s)) || pool[0];
+}
+
+/**
+ * Resolves the optimal inference parameters (steps, CFG scale, sampler, scheduler, denoise, Comfy pipeline)
  * for any recognized image generation/editing model family.
  */
 export function resolveRecommendedModelSettings(
   input: ResolveModelPresetInput
 ): RecommendedModelProfile {
-  const { backend, comfyPipeline, availableSamplers = [] } = input;
+  const {
+    backend,
+    comfyPipeline,
+    availableSamplers = [],
+    availableSchedulers = [],
+    comfyCapabilities,
+  } = input;
   const rawModel = String(input.model || '').trim();
   const lower = rawModel.toLowerCase();
 
+  const effectiveSchedulerPool =
+    availableSchedulers.length > 0
+      ? availableSchedulers
+      : comfyCapabilities?.schedulers && comfyCapabilities.schedulers.length > 0
+        ? comfyCapabilities.schedulers
+        : [];
+
   const resolveSampler = (preferred: string) =>
     pickCompatibleSampler(preferred, availableSamplers, backend);
+  const resolveScheduler = (preferred: string) =>
+    pickCompatibleScheduler(preferred, effectiveSchedulerPool, backend);
 
   if (backend === 'gemini') {
     const isNanoBanana =
@@ -179,18 +251,19 @@ export function resolveRecommendedModelSettings(
   if (isQwen && isFastDistilled) {
     const turboSteps = /(?:^|[^a-z0-9])4[-_ ]?step(?:$|[^a-z0-9])/i.test(lower) ? 4 : 8;
     const sampler = resolveSampler(backend === 'a1111' ? 'Euler' : 'euler');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Simple' : 'simple');
     return {
       profileId: 'qwen-image-2.1-turbo',
       label: 'Qwen Image 2.1 Turbo',
       steps: turboSteps,
       cfgScale: 2.0,
       sampler,
-      scheduler: 'simple',
+      scheduler,
       denoisingStrength: 0.75,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'qwen-image',
-      rationale: `${turboSteps} steps · CFG 2.0 · ${sampler} (distilled turbo)`,
+      rationale: `${turboSteps} steps · CFG 2.0 · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -198,18 +271,19 @@ export function resolveRecommendedModelSettings(
   // Standard Qwen Image 2.1 / Qwen-Image Edit
   if (isQwen || (backend === 'comfyui' && comfyPipeline === 'qwen-image')) {
     const sampler = resolveSampler(backend === 'a1111' ? 'Euler' : 'euler');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Simple' : 'simple');
     return {
       profileId: 'qwen-image-2.1',
       label: 'Qwen Image 2.1',
       steps: 24,
       cfgScale: 4.0,
       sampler,
-      scheduler: 'simple',
+      scheduler,
       denoisingStrength: 0.75,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'qwen-image',
-      rationale: `24 steps · CFG 4.0 · ${sampler} · Simple flow`,
+      rationale: `24 steps · CFG 4.0 · ${sampler} · ${scheduler}`,
       isExplicitMatch: isQwen,
     };
   }
@@ -220,18 +294,19 @@ export function resolveRecommendedModelSettings(
     /(schnell|turbo|lightning|klein|(?:^|[^a-z0-9])4[-_ ]?step(?:$|[^a-z0-9]))/i.test(lower)
   ) {
     const sampler = resolveSampler(backend === 'a1111' ? 'Euler' : 'euler');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Simple' : 'simple');
     return {
       profileId: 'flux-schnell',
       label: 'Flux Schnell',
       steps: 4,
       cfgScale: 1.0,
       sampler,
-      scheduler: 'simple',
+      scheduler,
       denoisingStrength: 0.75,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'flux-unet',
-      rationale: `4 steps · CFG 1.0 · ${sampler} (distilled)`,
+      rationale: `4 steps · CFG 1.0 · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -240,18 +315,19 @@ export function resolveRecommendedModelSettings(
   if (/flux/i.test(lower) || (backend === 'comfyui' && comfyPipeline === 'flux-unet')) {
     const isFlux = /flux/i.test(lower);
     const sampler = resolveSampler(backend === 'a1111' ? 'Euler' : 'euler');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Simple' : 'simple');
     return {
       profileId: 'flux-dev',
       label: 'Flux.1 Dev',
       steps: 20,
       cfgScale: 3.5,
       sampler,
-      scheduler: 'simple',
+      scheduler,
       denoisingStrength: 0.75,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'flux-unet',
-      rationale: `20 steps · Guidance 3.5 · ${sampler}`,
+      rationale: `20 steps · Guidance 3.5 · ${sampler} (${scheduler})`,
       isExplicitMatch: isFlux,
     };
   }
@@ -260,6 +336,7 @@ export function resolveRecommendedModelSettings(
   if (/z[-_ ]?image/i.test(lower)) {
     const isTurbo = /turbo/i.test(lower);
     const sampler = resolveSampler(backend === 'a1111' ? 'Euler' : 'euler');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Simple' : 'simple');
     const recSteps = isTurbo ? 8 : 24;
     const recCfg = isTurbo ? 1.5 : 4.0;
     return {
@@ -268,12 +345,12 @@ export function resolveRecommendedModelSettings(
       steps: recSteps,
       cfgScale: recCfg,
       sampler,
-      scheduler: 'simple',
+      scheduler,
       denoisingStrength: 0.75,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'flux-unet',
-      rationale: `${recSteps} steps · CFG ${recCfg.toFixed(1)} · ${sampler}`,
+      rationale: `${recSteps} steps · CFG ${recCfg.toFixed(1)} · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -281,18 +358,19 @@ export function resolveRecommendedModelSettings(
   // SDXL Turbo
   if (/(sdxl|sd[-_ ]?xl).*turbo|turbo.*(sdxl|\bxl\b)/i.test(lower)) {
     const sampler = resolveSampler(backend === 'a1111' ? 'Euler a' : 'euler_ancestral');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Normal' : 'normal');
     return {
       profileId: 'sdxl-turbo',
       label: 'SDXL Turbo',
       steps: 4,
       cfgScale: 1.5,
       sampler,
-      scheduler: 'normal',
+      scheduler,
       denoisingStrength: 0.65,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'checkpoint',
-      rationale: `4 steps · CFG 1.5 · ${sampler}`,
+      rationale: `4 steps · CFG 1.5 · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -305,18 +383,19 @@ export function resolveRecommendedModelSettings(
         ? 4
         : 6;
     const sampler = resolveSampler(backend === 'a1111' ? 'DPM++ 2M' : 'dpmpp_2m');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'SGM Uniform' : 'sgm_uniform');
     return {
       profileId: 'sdxl-lightning',
       label: 'SDXL Lightning',
       steps: recSteps,
       cfgScale: 2.0,
       sampler,
-      scheduler: 'sgm_uniform',
+      scheduler,
       denoisingStrength: 0.65,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'checkpoint',
-      rationale: `${recSteps} steps · CFG 2.0 · ${sampler}`,
+      rationale: `${recSteps} steps · CFG 2.0 · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -324,18 +403,19 @@ export function resolveRecommendedModelSettings(
   // LCM
   if (/(?:^|[^a-z0-9])lcm(?:$|[^a-z0-9])|latent[-_ ]?consistency/i.test(lower)) {
     const sampler = resolveSampler(backend === 'a1111' ? 'Euler' : 'lcm');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Simple' : 'simple');
     return {
       profileId: 'lcm',
       label: 'LCM Fast',
       steps: 6,
       cfgScale: 1.8,
       sampler,
-      scheduler: 'simple',
+      scheduler,
       denoisingStrength: 0.6,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'checkpoint',
-      rationale: `6 steps · CFG 1.8 · ${sampler}`,
+      rationale: `6 steps · CFG 1.8 · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -346,18 +426,19 @@ export function resolveRecommendedModelSettings(
     const recSteps = isTurbo ? 4 : 28;
     const recCfg = isTurbo ? 1.5 : 4.5;
     const sampler = resolveSampler(backend === 'a1111' ? 'DPM++ 2M' : 'dpmpp_2m');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'SGM Uniform' : 'sgm_uniform');
     return {
       profileId: isTurbo ? 'sd3-turbo' : 'sd3',
       label: isTurbo ? 'SD 3.5 Turbo' : 'SD 3.5',
       steps: recSteps,
       cfgScale: recCfg,
       sampler,
-      scheduler: 'sgm_uniform',
+      scheduler,
       denoisingStrength: 0.7,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'checkpoint',
-      rationale: `${recSteps} steps · CFG ${recCfg.toFixed(1)} · ${sampler}`,
+      rationale: `${recSteps} steps · CFG ${recCfg.toFixed(1)} · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -369,18 +450,19 @@ export function resolveRecommendedModelSettings(
     )
   ) {
     const sampler = resolveSampler(backend === 'a1111' ? 'DPM++ 2M Karras' : 'dpmpp_2m');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Karras' : 'karras');
     return {
       profileId: 'sdxl-standard',
       label: 'SDXL Checkpoint',
       steps: 28,
       cfgScale: 6.5,
       sampler,
-      scheduler: 'karras',
+      scheduler,
       denoisingStrength: 0.65,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       comfyPipeline: 'checkpoint',
-      rationale: `28 steps · CFG 6.5 · ${sampler}`,
+      rationale: `28 steps · CFG 6.5 · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -388,18 +470,19 @@ export function resolveRecommendedModelSettings(
   // SD 1.5
   if (/(sd[-_ ]?1\.?5|v1[-_ ]?5|dreamshaper|deliberate|photon|realisticvision)/i.test(lower)) {
     const sampler = resolveSampler(backend === 'a1111' ? 'DPM++ 2M Karras' : 'dpmpp_2m');
+    const scheduler = resolveScheduler(backend === 'a1111' ? 'Karras' : 'karras');
     return {
       profileId: 'sd15-standard',
       label: 'SD 1.5 Checkpoint',
       steps: 25,
       cfgScale: 7.0,
       sampler,
-      scheduler: 'karras',
+      scheduler,
       denoisingStrength: 0.65,
       recommendedWidth: 512,
       recommendedHeight: 512,
       comfyPipeline: 'checkpoint',
-      rationale: `25 steps · CFG 7.0 · ${sampler}`,
+      rationale: `25 steps · CFG 7.0 · ${sampler} (${scheduler})`,
       isExplicitMatch: true,
     };
   }
@@ -407,25 +490,27 @@ export function resolveRecommendedModelSettings(
   // Generic local/custom backend defaults
   if (backend === 'openai-images' || backend === 'custom-rest') {
     const sampler = resolveSampler(backend === 'openai-images' ? 'default' : 'euler');
+    const scheduler = resolveScheduler(backend === 'openai-images' ? 'default' : 'normal');
     return {
       profileId: 'custom-rest-default',
       label: rawModel || 'Custom Model',
       steps: 28,
       cfgScale: 5.0,
       sampler,
-      scheduler: 'normal',
+      scheduler,
       denoisingStrength: 0.65,
       recommendedWidth: 1024,
       recommendedHeight: 1024,
       rationale:
         backend === 'openai-images'
           ? 'OpenAI Images standard · 28 steps · CFG 5.0'
-          : `28 steps · CFG 5.0 · ${sampler}`,
+          : `28 steps · CFG 5.0 · ${sampler} (${scheduler})`,
       isExplicitMatch: false,
     };
   }
 
   const defaultSampler = resolveSampler(backend === 'a1111' ? 'DPM++ 2M' : 'euler');
+  const defaultScheduler = resolveScheduler(backend === 'a1111' ? 'Automatic' : 'normal');
   const defaultSteps = backend === 'comfyui' ? 24 : 28;
   return {
     profileId: `${backend}-default`,
@@ -433,12 +518,12 @@ export function resolveRecommendedModelSettings(
     steps: defaultSteps,
     cfgScale: 7.0,
     sampler: defaultSampler,
-    scheduler: 'normal',
+    scheduler: defaultScheduler,
     denoisingStrength: 0.65,
     recommendedWidth: 1024,
     recommendedHeight: 1024,
     comfyPipeline: backend === 'comfyui' ? 'checkpoint' : undefined,
-    rationale: `${defaultSteps} steps · CFG 7.0 · ${defaultSampler}`,
+    rationale: `${defaultSteps} steps · CFG 7.0 · ${defaultSampler} (${defaultScheduler})`,
     isExplicitMatch: false,
   };
 }

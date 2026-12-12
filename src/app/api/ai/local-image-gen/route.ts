@@ -129,12 +129,16 @@ export async function POST(req: NextRequest) {
 
     if (action === 'models') {
       if (backend === 'a1111') {
-        const [modelsResp, samplersResp] = await Promise.all([
+        const [modelsResp, samplersResp, schedulersResp] = await Promise.all([
           fetch(`${baseUrl}/sdapi/v1/sd-models`, {
             headers: { Accept: 'application/json', ...optionalAuth },
             signal: req.signal ?? AbortSignal.timeout(10_000),
           }),
           fetch(`${baseUrl}/sdapi/v1/samplers`, {
+            headers: { Accept: 'application/json', ...optionalAuth },
+            signal: req.signal ?? AbortSignal.timeout(10_000),
+          }).catch(() => null),
+          fetch(`${baseUrl}/sdapi/v1/schedulers`, {
             headers: { Accept: 'application/json', ...optionalAuth },
             signal: req.signal ?? AbortSignal.timeout(10_000),
           }).catch(() => null),
@@ -153,7 +157,9 @@ export async function POST(req: NextRequest) {
         const models = await modelsResp.json();
         const samplers =
           samplersResp && samplersResp.ok ? await samplersResp.json().catch(() => []) : [];
-        return NextResponse.json({ models, samplers });
+        const schedulers =
+          schedulersResp && schedulersResp.ok ? await schedulersResp.json().catch(() => []) : [];
+        return NextResponse.json({ models, samplers, schedulers });
       }
 
       if (backend === 'comfyui') {

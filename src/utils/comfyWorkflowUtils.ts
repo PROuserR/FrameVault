@@ -812,11 +812,12 @@ export function buildSmartComfyGraph(options: {
     resolveValidComfyOption(params.sampler || 'euler', capabilities?.samplers, [
       (s) => s === 'euler',
     ]) || 'euler';
+  const preferredSched = params.scheduler?.trim() || 'simple';
   const schedulerName =
-    resolveValidComfyOption('simple', capabilities?.schedulers, [
+    resolveValidComfyOption(preferredSched, capabilities?.schedulers, [
       (s) => s === 'simple',
       (s) => s === 'normal',
-    ]) || 'normal';
+    ]) || preferredSched;
   const isImg2Img = params.mode === 'img2img' && Boolean(uploadedInitFilename);
   const denoise = isImg2Img
     ? Math.max(0.01, Math.min(1, Number(params.denoisingStrength ?? 0.75)))
@@ -1268,9 +1269,11 @@ export function buildSmartComfyGraph(options: {
 
   // Standard SD / SDXL checkpoint fallback
   const resolvedLoader = resolveComfyModelAndLoader(model, 'checkpoint', capabilities);
+  const preferredCkptScheduler = params.scheduler?.trim() || 'normal';
   const ckptScheduler =
-    resolveValidComfyOption('normal', capabilities?.schedulers, [(s) => s === 'normal']) ||
-    'normal';
+    resolveValidComfyOption(preferredCkptScheduler, capabilities?.schedulers, [
+      (s) => s === 'normal',
+    ]) || preferredCkptScheduler;
 
   const hasMask = isImg2Img && Boolean(uploadedMaskFilename);
 
@@ -1742,6 +1745,13 @@ export function injectUiControlsIntoComfyGraph(options: {
   const rawSampler = options.params.sampler || 'euler';
   const sampler =
     resolveValidComfyOption(rawSampler, caps?.samplers, [(s) => s === 'euler']) || rawSampler;
+  const requestedScheduler = options.params.scheduler?.trim();
+  const scheduler = requestedScheduler
+    ? resolveValidComfyOption(requestedScheduler, caps?.schedulers, [
+        (s) => s === 'simple',
+        (s) => s === 'normal',
+      ]) || requestedScheduler
+    : resolveValidComfyOption('simple', caps?.schedulers, [(s) => s === 'normal']) || 'normal';
   const denoise =
     options.params.mode === 'img2img'
       ? Math.max(0.01, Math.min(1, Number(options.params.denoisingStrength ?? 0.65)))
@@ -1761,6 +1771,7 @@ export function injectUiControlsIntoComfyGraph(options: {
     seed: options.resolvedSeed,
     batch_size: batchSize,
     sampler,
+    scheduler,
     model: options.model.trim(),
     denoise,
     init_image: options.uploadedInitFilename || '',
@@ -1858,12 +1869,16 @@ export function injectUiControlsIntoComfyGraph(options: {
         if ('sampler_name' in node.inputs && sampler) {
           node.inputs.sampler_name = sampler;
         }
-        if ('scheduler' in node.inputs && caps?.schedulers?.length) {
-          node.inputs.scheduler = resolveValidComfyOption(
-            String(node.inputs.scheduler || 'normal'),
-            caps.schedulers,
-            [(s) => s === 'simple', (s) => s === 'normal']
-          );
+        if ('scheduler' in node.inputs) {
+          if (requestedScheduler) {
+            node.inputs.scheduler = scheduler;
+          } else if (caps?.schedulers?.length) {
+            node.inputs.scheduler = resolveValidComfyOption(
+              String(node.inputs.scheduler || 'normal'),
+              caps.schedulers,
+              [(s) => s === 'simple', (s) => s === 'normal']
+            );
+          }
         }
         if ('denoise' in node.inputs && options.params.mode === 'img2img') {
           node.inputs.denoise = denoise;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   formatAutoTunedSummary,
   pickCompatibleSampler,
+  pickCompatibleScheduler,
   resolveRecommendedModelSettings,
 } from './imageGenModelPresets';
 
@@ -26,6 +27,7 @@ test('auto-selects optimal settings for Qwen Image 2.1 Turbo across ComfyUI and 
   });
   assert.equal(fourStep.steps, 4);
   assert.equal(fourStep.cfgScale, 2.0);
+  assert.equal(fourStep.scheduler, 'simple');
   assert.equal(fourStep.comfyPipeline, 'qwen-image');
 });
 
@@ -38,6 +40,7 @@ test('distinguishes standard Qwen Image 2.1 from Qwen Image 2.1 Turbo', () => {
   assert.equal(standardQwen.steps, 24);
   assert.equal(standardQwen.cfgScale, 4.0);
   assert.equal(standardQwen.sampler, 'euler');
+  assert.equal(standardQwen.scheduler, 'simple');
   assert.equal(standardQwen.comfyPipeline, 'qwen-image');
 });
 
@@ -48,6 +51,7 @@ test('auto-selects optimal settings for Flux Schnell, Flux Dev, SDXL Turbo, Ligh
   });
   assert.equal(fluxSchnell.steps, 4);
   assert.equal(fluxSchnell.cfgScale, 1.0);
+  assert.equal(fluxSchnell.scheduler, 'simple');
   assert.equal(fluxSchnell.comfyPipeline, 'flux-unet');
 
   const fluxDev = resolveRecommendedModelSettings({
@@ -56,6 +60,7 @@ test('auto-selects optimal settings for Flux Schnell, Flux Dev, SDXL Turbo, Ligh
   });
   assert.equal(fluxDev.steps, 20);
   assert.equal(fluxDev.cfgScale, 3.5);
+  assert.equal(fluxDev.scheduler, 'simple');
   assert.equal(fluxDev.comfyPipeline, 'flux-unet');
 
   const sdxlTurbo = resolveRecommendedModelSettings({
@@ -66,6 +71,7 @@ test('auto-selects optimal settings for Flux Schnell, Flux Dev, SDXL Turbo, Ligh
   assert.equal(sdxlTurbo.steps, 4);
   assert.equal(sdxlTurbo.cfgScale, 1.5);
   assert.equal(sdxlTurbo.sampler, 'Euler a');
+  assert.equal(sdxlTurbo.scheduler, 'Normal');
 
   const sdxlLightning4Step = resolveRecommendedModelSettings({
     backend: 'comfyui',
@@ -74,12 +80,14 @@ test('auto-selects optimal settings for Flux Schnell, Flux Dev, SDXL Turbo, Ligh
   assert.equal(sdxlLightning4Step.steps, 4);
   assert.equal(sdxlLightning4Step.cfgScale, 2.0);
   assert.equal(sdxlLightning4Step.sampler, 'dpmpp_2m');
+  assert.equal(sdxlLightning4Step.scheduler, 'sgm_uniform');
 
   const sdxlLightningGeneric = resolveRecommendedModelSettings({
     backend: 'comfyui',
     model: 'sdxl_lightning.safetensors',
   });
   assert.equal(sdxlLightningGeneric.steps, 6);
+  assert.equal(sdxlLightningGeneric.scheduler, 'sgm_uniform');
 
   const sd15 = resolveRecommendedModelSettings({
     backend: 'a1111',
@@ -87,6 +95,7 @@ test('auto-selects optimal settings for Flux Schnell, Flux Dev, SDXL Turbo, Ligh
   });
   assert.equal(sd15.steps, 25);
   assert.equal(sd15.cfgScale, 7.0);
+  assert.equal(sd15.scheduler, 'Karras');
   assert.equal(sd15.recommendedWidth, 512);
   assert.equal(sd15.recommendedHeight, 512);
 
@@ -95,10 +104,11 @@ test('auto-selects optimal settings for Flux Schnell, Flux Dev, SDXL Turbo, Ligh
     model: 'gemini-nano-banana-2.1',
   });
   assert.equal(geminiNano.sampler, 'auto');
+  assert.equal(geminiNano.scheduler, 'auto');
   assert.equal(geminiNano.label, 'Nano Banana 2.1');
 });
 
-test('pickCompatibleSampler maps aliases cleanly and formats summary string', () => {
+test('pickCompatibleSampler and pickCompatibleScheduler map aliases cleanly', () => {
   assert.equal(
     pickCompatibleSampler('DPM++ 2M Karras', ['euler', 'dpmpp_2m', 'ddim'], 'comfyui'),
     'dpmpp_2m'
@@ -106,6 +116,14 @@ test('pickCompatibleSampler maps aliases cleanly and formats summary string', ()
   assert.equal(
     pickCompatibleSampler('euler_ancestral', ['DPM++ 2M', 'Euler a'], 'a1111'),
     'Euler a'
+  );
+  assert.equal(
+    pickCompatibleScheduler('SGM Uniform', ['normal', 'karras', 'sgm_uniform', 'simple'], 'comfyui'),
+    'sgm_uniform'
+  );
+  assert.equal(
+    pickCompatibleScheduler('karras', ['Automatic', 'Karras', 'Simple'], 'a1111'),
+    'Karras'
   );
 
   const profile = resolveRecommendedModelSettings({
