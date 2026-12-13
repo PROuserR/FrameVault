@@ -18,6 +18,8 @@ import {
   ResizeFit,
   ResizeMode,
 } from '../utils/imageTransformLogic';
+import type { FamousAspectPreset } from '../utils/famousAspectPresets';
+import { FamousAspectPresetPicker } from './FamousAspectPresetPicker';
 
 export const ASPECT_PRESETS: { id: AspectRatioPreset; label: string }[] = [
   { id: 'free', label: 'Free' },
@@ -46,6 +48,7 @@ interface CropResizeInspectorProps {
   intakeMode: 'browser' | 'disk';
   selectedCount: number;
   aspectPreset: AspectRatioPreset;
+  activeFamousPresetId?: string | null;
   resizeConfig: ResizeConfig;
   outputConfig: OutputConfig;
   previewTargetDimensions: { width: number; height: number };
@@ -56,6 +59,7 @@ interface CropResizeInspectorProps {
   canDirectSaveToFolder: boolean;
   onToggleCropEnabled: (enabled: boolean) => void;
   onSelectAspectPreset: (preset: AspectRatioPreset) => void;
+  onApplyFamousPreset?: (preset: FamousAspectPreset) => void;
   onUpdateCropNumeric: (field: keyof CropRect, value: number) => void;
   onChangeResizeConfig: React.Dispatch<React.SetStateAction<ResizeConfig>>;
   onChangeOutputConfig: React.Dispatch<React.SetStateAction<OutputConfig>>;
@@ -72,6 +76,7 @@ export const CropResizeInspector: React.FC<CropResizeInspectorProps> = ({
   intakeMode,
   selectedCount,
   aspectPreset,
+  activeFamousPresetId,
   resizeConfig,
   outputConfig,
   previewTargetDimensions,
@@ -82,6 +87,7 @@ export const CropResizeInspector: React.FC<CropResizeInspectorProps> = ({
   canDirectSaveToFolder,
   onToggleCropEnabled,
   onSelectAspectPreset,
+  onApplyFamousPreset,
   onUpdateCropNumeric,
   onChangeResizeConfig,
   onChangeOutputConfig,
@@ -116,7 +122,7 @@ export const CropResizeInspector: React.FC<CropResizeInspectorProps> = ({
               type="button"
               onClick={() => onSelectAspectPreset(preset.id)}
               className={`py-1.5 px-2 rounded-lg text-xs font-mono font-medium transition-colors whitespace-nowrap cursor-pointer border ${
-                aspectPreset === preset.id
+                aspectPreset === preset.id && !activeFamousPresetId
                   ? 'bg-[#111113] text-white border-[#111113] dark:bg-[#F4F4F6] dark:text-[#111113] dark:border-[#F4F4F6]'
                   : 'bg-[#F6F6F4] dark:bg-[#09090B] text-zinc-700 dark:text-zinc-300 border-[#E2E2DF] dark:border-white/[0.08] hover:border-zinc-400 dark:hover:border-white/[0.16]'
               }`}
@@ -125,6 +131,17 @@ export const CropResizeInspector: React.FC<CropResizeInspectorProps> = ({
             </button>
           ))}
         </div>
+
+        {onApplyFamousPreset && (
+          <FamousAspectPresetPicker
+            mode="export"
+            activeWidth={previewTargetDimensions.width}
+            activeHeight={previewTargetDimensions.height}
+            activePresetId={activeFamousPresetId}
+            onSelectPreset={onApplyFamousPreset}
+            testIdPrefix="crop-famous"
+          />
+        )}
 
         <div className="grid grid-cols-2 gap-2.5 text-xs">
           <div>

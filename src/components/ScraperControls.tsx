@@ -25,6 +25,9 @@ import {
   ArrowRight,
   ArrowUpRight,
   FolderTree,
+  Link2,
+  Plus,
+  Upload,
 } from 'lucide-react';
 import { HERO_ARTISTIC_ATRIUM } from '../utils/artisticGalleryAssets';
 import { SAMPLE_PRESETS, NESTED_HUB_PRESET } from '../utils/samplePages';
@@ -32,9 +35,10 @@ import {
   OPEN_TAB_HARVESTER_SCRIPT,
   INSTAGRAM_PROFILE_HARVESTER_SCRIPT,
 } from '../utils/harvesterScripts';
+import { parseLinkListInput } from '../utils/linkQueueLogic';
 import type { WorkspaceTabId } from './Header';
 
-export type ExtractorMode = 'url' | 'nested' | 'instagram' | 'harvester' | 'paste';
+export type ExtractorMode = 'url' | 'links' | 'nested' | 'instagram' | 'harvester' | 'paste';
 
 export interface NestedDiscoverOptions {
   urlPatternFilter?: string;
@@ -72,6 +76,14 @@ interface ScraperControlsProps {
   instagramLoginRequired?: boolean;
   requestedMode?: ExtractorMode | null;
   onModeHandled?: () => void;
+  onModeChange?: (mode: ExtractorMode) => void;
+  onAddLinksToQueue?: (rawText: string) => {
+    added: number;
+    duplicateCount: number;
+    invalidCount: number;
+  };
+  onLoadSampleLinks?: () => void;
+  linkQueueCount?: number;
   compactHeader?: boolean;
   onSelectTab?: (tab: WorkspaceTabId) => void;
   showPreviews?: boolean;
@@ -96,13 +108,20 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
   instagramLoginRequired = false,
   requestedMode = null,
   onModeHandled,
+  onModeChange,
+  onAddLinksToQueue,
+  onLoadSampleLinks,
+  linkQueueCount = 0,
   compactHeader = false,
   showPreviews = true,
   onToggleShowPreviews,
 }) => {
-  const [mode, setMode] = useState<ExtractorMode>('url');
+  const [mode, setModeState] = useState<ExtractorMode>('url');
   const [url, setUrl] = useState(currentUrl);
   const [customHtml, setCustomHtml] = useState('');
+  const [linkListInput, setLinkListInput] = useState('');
+  const [linkListFeedback, setLinkListFeedback] = useState<string | null>(null);
+  const linkFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [followLinkedPages, setFollowLinkedPages] = useState(true);
   const [nestedFilterPattern, setNestedFilterPattern] = useState('');
   const [nestedSameOriginOnly, setNestedSameOriginOnly] = useState(true);
@@ -111,6 +130,14 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
   const [showSessionToken, setShowSessionToken] = useState(false);
   const [copiedHarvester, setCopiedHarvester] = useState(false);
   const [copiedIgHarvester, setCopiedIgHarvester] = useState(false);
+
+  const setMode = React.useCallback(
+    (nextMode: ExtractorMode) => {
+      setModeState(nextMode);
+      onModeChange?.(nextMode);
+    },
+    [onModeChange]
+  );
 
   const prevGeoBlockedRef = React.useRef(geoBlocked);
   const prevIgRequiredRef = React.useRef(instagramLoginRequired);
@@ -134,10 +161,10 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
       setMode(requestedMode);
       onModeHandled?.();
     }
-  }, [requestedMode, onModeHandled]);
+  }, [requestedMode, onModeHandled, setMode]);
 
   const handleModeTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    const order: ExtractorMode[] = ['url', 'nested', 'instagram', 'harvester', 'paste'];
+    const order: ExtractorMode[] = ['url', 'links', 'nested', 'instagram', 'harvester', 'paste'];
     const idx = order.indexOf(mode);
     if (e.key === 'ArrowRight') {
       e.preventDefault();
@@ -145,6 +172,48 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
       setMode(order[(idx - 1 + order.length) % order.length]);
+    }
+  };
+
+  const linkPreviewStats = React.useMemo(
+    () => (linkListInput.trim() ? parseLinkListInput(linkListInput) : null),
+    [linkListInput]
+  );
+
+  const handleSubmitLinkList = () => {
+    if (!linkListInput.trim() || !onAddLinksToQueue) return;
+    const result = onAddLinksToQueue(linkListInput);
+    const parts: string[] = [];
+    if (result.added > 0) {
+      parts.push(`Added ${result.added} gallery ${result.added === 1 ? 'task' : 'tasks'}`);
+    } else {
+      parts.push('No new gallery tasks added');
+    }
+    if (result.duplicateCount > 0) {
+      parts.push(`${result.duplicateCount} duplicate${result.duplicateCount === 1 ? '' : 's'} skipped`);
+    }
+    if (result.invalidCount > 0) {
+      parts.push(`${result.invalidCount} invalid ${result.invalidCount === 1 ? 'line' : 'lines'} ignored`);
+    }
+    setLinkListFeedback(parts.join(' · '));
+    if (result.added > 0) {
+      setLinkListInput('');
+    }
+  };
+
+  const handleImportLinkFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onAddLinksToQueue) return;
+    try {
+      const text = await file.text();
+      const result = onAddLinksToQueue(text);
+      const parts: string[] = [`Imported ${file.name}: ${result.added} added`];
+      if (result.duplicateCount > 0) parts.push(`${result.duplicateCount} skipped`);
+      if (result.invalidCount > 0) parts.push(`${result.invalidCount} invalid`);
+      setLinkListFeedback(parts.join(' · '));
+    } catch {
+      setLinkListFeedback('Could not read the selected link file.');
     }
   };
 
@@ -162,7 +231,9 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (mode === 'nested') {
+    if (mode === 'links') {
+      handleSubmitLinkList();
+    } else if (mode === 'nested') {
       triggerNestedDiscovery(url, false);
     } else if (mode === 'paste' && customHtml.trim()) {
       onScrape(
@@ -272,25 +343,31 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
               </div>
             )}
 
-            {/* 5-Mode Linear-Style Bottom-Underline Switcher */}
+            {/* 6-Mode Linear-Style Bottom-Underline Switcher */}
             <div
               role="tablist"
               aria-label="Extraction Source Mode"
-              className="flex flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-[#E2E2DF] dark:border-white/[0.08] mb-5"
+              className="flex items-center gap-x-1 overflow-x-auto border-b border-[#E2E2DF] dark:border-white/[0.08] mb-5"
             >
               {(
                 [
                   { id: 'url', label: 'Webpage URL', icon: Globe, alert: false },
+                  {
+                    id: 'links',
+                    label: linkQueueCount > 0 ? `Gallery Tasks (${linkQueueCount})` : 'Gallery Tasks',
+                    icon: Link2,
+                    alert: false,
+                  },
                   { id: 'nested', label: 'Nested Galleries', icon: FolderTree, alert: false },
                   {
                     id: 'instagram',
-                    label: 'Instagram Profile',
+                    label: 'Instagram',
                     icon: Instagram,
                     alert: instagramLoginRequired,
                   },
                   {
                     id: 'harvester',
-                    label: 'Open-Tab Harvester',
+                    label: 'Tab Harvester',
                     icon: ShieldAlert,
                     alert: geoBlocked,
                   },
@@ -304,6 +381,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
                     key={item.id}
                     type="button"
                     role="tab"
+                    data-testid={`capture-mode-${item.id}`}
                     aria-selected={isSelected}
                     onClick={() => setMode(item.id)}
                     onKeyDown={handleModeTabKeyDown}
@@ -336,7 +414,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
 
           {/* Unified Omnibox Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
-            {mode !== 'instagram' && mode !== 'harvester' && (
+            {mode !== 'instagram' && mode !== 'harvester' && mode !== 'links' && (
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="relative flex-1">
                   <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#71717A]">
@@ -433,6 +511,123 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
                     )}
                   </button>
                 )}
+              </div>
+            )}
+
+            {/* Mode: Sequential Gallery Task Queue Composer */}
+            {mode === 'links' && (
+              <div className="space-y-3 animate-fadeIn">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="link-queue-textarea"
+                    className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]"
+                  >
+                    Paste multiple webpage gallery URLs or @instagram profiles (one per line) — each link becomes a full-res extraction task
+                  </label>
+                  {linkListInput && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLinkListInput('');
+                        setLinkListFeedback(null);
+                      }}
+                      className="text-xs text-[#71717A] hover:text-[#111113] dark:hover:text-[#F4F4F6] cursor-pointer"
+                    >
+                      Clear input
+                    </button>
+                  )}
+                </div>
+
+                <textarea
+                  id="link-queue-textarea"
+                  data-testid="link-queue-textarea"
+                  rows={4}
+                  value={linkListInput}
+                  onChange={(e) => {
+                    setLinkListInput(e.target.value);
+                    if (linkListFeedback) setLinkListFeedback(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSubmitLinkList();
+                    }
+                  }}
+                  placeholder={
+                    'https://example.com/galleries/set-01\nhttps://example.com/galleries/set-02\nhttps://www.instagram.com/photographer/'
+                  }
+                  className="w-full p-3.5 bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] rounded-xl font-mono text-xs text-[#111113] dark:text-[#F4F4F6] placeholder-[#71717A] focus:outline-none focus:ring-2 focus:ring-[#2F6BFF]/35 focus:border-[#2F6BFF] dark:focus:border-[#3B6CFF] transition-all"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={!linkListInput.trim()}
+                      data-testid="link-queue-add-btn"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#111113] hover:bg-[#1E1E22] dark:bg-[#3B6CFF] dark:hover:bg-[#2F6BFF] disabled:opacity-45 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>
+                        {linkPreviewStats && linkPreviewStats.validLinks.length > 0
+                          ? `Add ${linkPreviewStats.validLinks.length} Gallery ${
+                              linkPreviewStats.validLinks.length === 1 ? 'Task' : 'Tasks'
+                            }`
+                          : 'Add Gallery Tasks'}
+                      </span>
+                    </button>
+
+                    <input
+                      ref={linkFileInputRef}
+                      type="file"
+                      accept=".txt,.csv,.md,.list,text/plain"
+                      onChange={handleImportLinkFile}
+                      className="hidden"
+                      aria-label="Import gallery URL list text file"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => linkFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-[#EEEEEC] hover:bg-[#E2E2DF] dark:bg-[#18181D] dark:hover:bg-white/[0.12] border border-[#E2E2DF] dark:border-white/[0.08] text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Import .txt</span>
+                    </button>
+
+                    {onLoadSampleLinks && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onLoadSampleLinks();
+                          setLinkListFeedback('Loaded 3 sample webpage galleries ready to extract one by one.');
+                        }}
+                        data-testid="link-queue-load-samples-btn"
+                        className="inline-flex items-center gap-1.5 px-3 py-2.5 border border-[#E2E2DF] dark:border-white/[0.1] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06] text-[#111113] dark:text-[#E4E4E7] rounded-xl text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <span>Load Sample Galleries</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <span
+                    data-testid="link-queue-feedback"
+                    className="text-xs text-[#71717A] dark:text-[#A1A1AA] font-mono tabular-nums"
+                  >
+                    {linkListFeedback
+                      ? linkListFeedback
+                      : linkPreviewStats
+                        ? `${linkPreviewStats.validLinks.length} valid${
+                            linkPreviewStats.duplicateCount > 0
+                              ? ` · ${linkPreviewStats.duplicateCount} dup`
+                              : ''
+                          }${
+                            linkPreviewStats.invalidLines.length > 0
+                              ? ` · ${linkPreviewStats.invalidLines.length} invalid`
+                              : ''
+                          }`
+                        : 'Press ⌘/Ctrl + Enter to add tasks'}
+                  </span>
+                </div>
               </div>
             )}
 

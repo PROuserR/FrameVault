@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Palette,
   Settings,
+  Link2,
   X,
 } from 'lucide-react';
 import { WorkspaceTabId } from './Header';
@@ -46,6 +47,7 @@ interface CommandPaletteProps {
   onOpenFormatConverter?: () => void;
   onOpenAssistant?: () => void;
   onRunNatureSample: () => void;
+  onOpenLinkQueueMode?: () => void;
   onOpenNestedMode?: () => void;
   onOpenInstagramMode: () => void;
   onExportProjectZip: () => void;
@@ -66,6 +68,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenFormatConverter,
   onOpenAssistant,
   onRunNatureSample,
+  onOpenLinkQueueMode,
   onOpenNestedMode,
   onOpenInstagramMode,
   onExportProjectZip,
@@ -122,6 +125,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               icon: RefreshCw,
               run: () => {
                 onOpenFormatConverter();
+                onClose();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenLinkQueueMode
+        ? [
+            {
+              id: 'action-link-queue',
+              label: 'Open Gallery Tasks Queue (Extract One by One)',
+              detail: 'Divide multiple webpage links into sequential full-res gallery extraction & download tasks',
+              category: 'Quick Actions' as const,
+              icon: Link2,
+              run: () => {
+                onSelectTab('scraper');
+                onOpenLinkQueueMode();
                 onClose();
               },
             },
@@ -231,6 +250,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenFormatConverter,
     onOpenAssistant,
     onRunNatureSample,
+    onOpenLinkQueueMode,
     onOpenNestedMode,
     onOpenInstagramMode,
     onExportProjectZip,

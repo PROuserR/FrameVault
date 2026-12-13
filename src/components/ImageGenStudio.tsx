@@ -164,6 +164,8 @@ import type { InpaintOutpaintCanvasHandle } from './InpaintOutpaintCanvas';
 import { ImageGenOutputStage } from './ImageGenOutputStage';
 import { AiWorkflowPanel } from './AiWorkflowPanel';
 import { AiWorkflowOutputStage } from './AiWorkflowOutputStage';
+import { FamousAspectPresetPicker } from './FamousAspectPresetPicker';
+import type { FamousAspectPreset } from '../utils/famousAspectPresets';
 import {
   type AiGalleryWorkflowPlan,
   type AiWorkflowConsistencyMode,
@@ -389,6 +391,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [activeQuickEditId, setActiveQuickEditId] = useState<string | null>(null);
   const [width, setWidth] = useState<number>(initialModelProfile.recommendedWidth || 1024);
   const [height, setHeight] = useState<number>(initialModelProfile.recommendedHeight || 1024);
+  const [activeFamousPresetId, setActiveFamousPresetId] = useState<string | null>(null);
   const [img2imgResolutionMode, setImg2imgResolutionMode] =
     useState<ImageGenResolutionMode>('original');
   const [enforceCustomExactPixels, setEnforceCustomExactPixels] = useState<boolean>(true);
@@ -1001,11 +1004,22 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     if (mode === 'img2img') {
       setImg2imgResolutionMode('custom');
     }
+    setActiveFamousPresetId(null);
     setWidth(presetWidth);
     setHeight(presetHeight);
   };
 
+  const handleSelectFamousAspectPreset = (preset: FamousAspectPreset) => {
+    if (mode === 'img2img') {
+      setImg2imgResolutionMode('custom');
+    }
+    setActiveFamousPresetId(preset.id);
+    setWidth(preset.genWidth);
+    setHeight(preset.genHeight);
+  };
+
   const handleSwapDimensions = () => {
+    setActiveFamousPresetId(null);
     setWidth(height);
     setHeight(width);
   };
@@ -5258,6 +5272,15 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                           })}
                         </div>
 
+                        <FamousAspectPresetPicker
+                          mode="gen"
+                          activeWidth={width}
+                          activeHeight={height}
+                          activePresetId={activeFamousPresetId}
+                          onSelectPreset={handleSelectFamousAspectPreset}
+                          testIdPrefix="img-gen-famous"
+                        />
+
                         <div className="grid grid-cols-11 gap-2 items-center">
                           <div className="col-span-5">
                             <label htmlFor="img-gen-width" className="sr-only">
@@ -5271,11 +5294,12 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                               max={4096}
                               step={8}
                               value={width}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                setActiveFamousPresetId(null);
                                 setWidth(
                                   Math.min(4096, Math.max(64, Number(e.target.value) || 1024))
-                                )
-                              }
+                                );
+                              }}
                               className="w-full h-8 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] font-mono text-xs tabular-nums text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
                             />
                           </div>
@@ -5301,11 +5325,12 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                               max={4096}
                               step={8}
                               value={height}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                setActiveFamousPresetId(null);
                                 setHeight(
                                   Math.min(4096, Math.max(64, Number(e.target.value) || 1024))
-                                )
-                              }
+                                );
+                              }}
                               className="w-full h-8 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] font-mono text-xs tabular-nums text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
                             />
                           </div>

@@ -36,6 +36,7 @@ import {
   formatBytesCompact,
   normalizeCropRect,
 } from '../utils/imageTransformLogic';
+import type { FamousAspectPreset } from '../utils/famousAspectPresets';
 import {
   generateSampleDirectoryPlates,
   processImageInBrowser,
@@ -126,6 +127,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
 
   // Transform controls (seeded from active Header Batch Export Preset if set)
   const [aspectPreset, setAspectPreset] = useState<AspectRatioPreset>('free');
+  const [activeFamousPresetId, setActiveFamousPresetId] = useState<string | null>(null);
   const [resizeConfig, setResizeConfig] = useState<ResizeConfig>(() => {
     const active = getActiveExportPreset();
     return active
@@ -597,6 +599,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
 
   const handleSelectAspectPreset = (preset: AspectRatioPreset) => {
     setAspectPreset(preset);
+    setActiveFamousPresetId(null);
     if (!activeItem) return;
     updateActiveItem((it) => {
       const nextCrop =
@@ -612,6 +615,26 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
         hasCustomCrop: preset !== 'free' || it.hasCustomCrop,
       };
     });
+  };
+
+  const handleApplyFamousPreset = (preset: FamousAspectPreset) => {
+    setAspectPreset(preset.cropAspectId);
+    setActiveFamousPresetId(preset.id);
+    setResizeConfig((prev) => ({
+      ...prev,
+      mode: 'exact',
+      width: preset.exportWidth,
+      height: preset.exportHeight,
+      lockAspect: false,
+      fit: 'cover',
+    }));
+    if (!activeItem) return;
+    updateActiveItem((it) => ({
+      ...it,
+      cropEnabled: true,
+      cropRect: computeAspectLockedCrop(it.width, it.height, preset.cropAspectId),
+      hasCustomCrop: true,
+    }));
   };
 
   const handleCenterCrop = () => {
@@ -1491,6 +1514,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
             intakeMode={intakeMode}
             selectedCount={selectedItems.length}
             aspectPreset={aspectPreset}
+            activeFamousPresetId={activeFamousPresetId}
             resizeConfig={resizeConfig}
             outputConfig={outputConfig}
             previewTargetDimensions={previewTargetDimensions}
@@ -1501,6 +1525,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
             canDirectSaveToFolder={canDirectSaveToFolder}
             onToggleCropEnabled={handleToggleCropEnabled}
             onSelectAspectPreset={handleSelectAspectPreset}
+            onApplyFamousPreset={handleApplyFamousPreset}
             onUpdateCropNumeric={handleUpdateCropNumeric}
             onChangeResizeConfig={setResizeConfig}
             onChangeOutputConfig={setOutputConfig}

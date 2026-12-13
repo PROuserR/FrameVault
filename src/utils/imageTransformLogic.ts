@@ -1,4 +1,22 @@
-export type AspectRatioPreset = 'free' | '1:1' | '16:9' | '4:3' | '3:2' | '4:5' | '9:16';
+export type AspectRatioPreset =
+  | 'free'
+  | '1:1'
+  | '16:9'
+  | '4:3'
+  | '3:4'
+  | '3:2'
+  | '2:3'
+  | '4:5'
+  | '9:16'
+  | '9:19.5'
+  | '9:20'
+  | '16:10'
+  | '21:9'
+  | '2.39:1'
+  | '3:1'
+  | '1.91:1'
+  | '1:1.41'
+  | '5:8';
 
 export type ResizeMode = 'original' | 'exact' | 'maxEdge' | 'percent';
 
@@ -50,9 +68,20 @@ export const ASPECT_RATIO_VALUES: Record<AspectRatioPreset, number | null> = {
   '1:1': 1,
   '16:9': 16 / 9,
   '4:3': 4 / 3,
+  '3:4': 3 / 4,
   '3:2': 3 / 2,
+  '2:3': 2 / 3,
   '4:5': 4 / 5,
   '9:16': 9 / 16,
+  '9:19.5': 9 / 19.5,
+  '9:20': 9 / 20,
+  '16:10': 16 / 10,
+  '21:9': 21 / 9,
+  '2.39:1': 2.39,
+  '3:1': 3,
+  '1.91:1': 1.91,
+  '1:1.41': 1 / Math.SQRT2,
+  '5:8': 5 / 8,
 };
 
 export function clampCropRect(rect: CropRect, sourceW: number, sourceH: number): CropRect {
