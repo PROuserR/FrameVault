@@ -541,3 +541,21 @@ export function toggleListSortColumn(
     direction: defaultDesc ? 'desc' : 'asc',
   };
 }
+
+/**
+ * Distinguishes a deliberate click or touch tap on the lightbox image stage
+ * from a pan/drag gesture so UI chrome toggles cleanly without misfiring during pans.
+ */
+export function isLightboxTapGesture(
+  start: { x: number; y: number; timeMs: number } | null | undefined,
+  end: { x: number; y: number; timeMs: number },
+  options?: { maxDistancePx?: number; maxDurationMs?: number }
+): boolean {
+  if (!start) return false;
+  const maxDist = options?.maxDistancePx ?? 8;
+  const maxDuration = options?.maxDurationMs ?? 450;
+  const dist = Math.hypot(end.x - start.x, end.y - start.y);
+  const elapsed = end.timeMs - start.timeMs;
+  return dist <= maxDist && elapsed >= 0 && elapsed <= maxDuration;
+}
+

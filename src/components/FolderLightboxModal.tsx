@@ -19,6 +19,7 @@ import {
   Play,
   Pause,
   Info,
+  EyeOff,
   FolderOpen,
   SlidersHorizontal,
   Film,
@@ -35,6 +36,7 @@ import {
   computeSteppedZoom,
   formatGalleryDate,
   formatMegapixels,
+  isLightboxTapGesture,
 } from '../utils/folderGalleryLogic';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
 import type { FaceScanResult } from '../utils/scraperLogic';
@@ -80,6 +82,8 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [showInfo, setShowInfo] = useState<boolean>(false);
+  const [isUiHidden, setIsUiHidden] = useState<boolean>(false);
+  const [showHiddenHint, setShowHiddenHint] = useState<boolean>(false);
   const [isSlideshow, setIsSlideshow] = useState<boolean>(false);
   const [matte, setMatte] = useState<LightboxMatte>('obsidian');
   const [stageBounds, setStageBounds] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -87,6 +91,52 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const activeThumbRef = useRef<HTMLButtonElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const tapStartRef = useRef<{ x: number; y: number; timeMs: number } | null>(null);
+  const tapToggleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const toggleUiHidden = () => {
+    setIsUiHidden((prev) => {
+      const next = !prev;
+      if (hintTimerRef.current) {
+        clearTimeout(hintTimerRef.current);
+        hintTimerRef.current = null;
+      }
+      if (next) {
+        setShowHiddenHint(true);
+        hintTimerRef.current = setTimeout(() => {
+          setShowHiddenHint(false);
+          hintTimerRef.current = null;
+        }, 1800);
+      } else {
+        setShowHiddenHint(false);
+      }
+      return next;
+    });
+  };
+
+  // Reset UI visibility when lightbox closes so reopening always shows controls
+  useEffect(() => {
+    if (!item) {
+      setIsUiHidden(false);
+      setShowHiddenHint(false);
+      if (tapToggleTimerRef.current) {
+        clearTimeout(tapToggleTimerRef.current);
+        tapToggleTimerRef.current = null;
+      }
+      if (hintTimerRef.current) {
+        clearTimeout(hintTimerRef.current);
+        hintTimerRef.current = null;
+      }
+    }
+  }, [item]);
+
+  useEffect(() => {
+    return () => {
+      if (tapToggleTimerRef.current) clearTimeout(tapToggleTimerRef.current);
+      if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
+    };
+  }, []);
 
   const currentIndex = item ? items.findIndex((i) => i.id === item.id) : -1;
 
@@ -108,7 +158,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
     const ro = new ResizeObserver(updateBounds);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [item?.id, showInfo]);
+  }, [item?.id, showInfo, isUiHidden]);
 
   const navigateBy = (delta: number) => {
     if (!item || items.length === 0) return;
@@ -166,7 +216,15 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        if (isUiHidden) {
+          setIsUiHidden(false);
+          setShowHiddenHint(false);
+        } else {
+          onClose();
+        }
+      } else if (e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        toggleUiHidden();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         setIsSlideshow(false);
@@ -228,7 +286,21 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (zoom <= 1.01) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const hitControl = (e.target as HTMLElement | null)?.closest(
+      'button, a, input, select, textarea, [data-lightbox-chrome="true"]'
+    );
+    if (!hitControl) {
+      tapStartRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        timeMs: performance.now(),
+      };
+    } else {
+      tapStartRef.current = null;
+    }
+
+    if (zoom <= 1.01 || hitControl) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setIsDragging(true);
     dragStartRef.current = {
@@ -263,11 +335,47 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
         // ignore
       }
     }
+    const startTap = tapStartRef.current;
+    tapStartRef.current = null;
+    setIsDragging(false);
+    dragStartRef.current = null;
+
+    if (
+      isLightboxTapGesture(startTap, {
+        x: e.clientX,
+        y: e.clientY,
+        timeMs: performance.now(),
+      })
+    ) {
+      if (tapToggleTimerRef.current) {
+        clearTimeout(tapToggleTimerRef.current);
+      }
+      // Short delay lets double-click zoom cancel the single-tap UI toggle cleanly
+      tapToggleTimerRef.current = setTimeout(() => {
+        tapToggleTimerRef.current = null;
+        toggleUiHidden();
+      }, 220);
+    }
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isDragging) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    tapStartRef.current = null;
     setIsDragging(false);
     dragStartRef.current = null;
   };
 
   const handleDoubleClick = () => {
+    if (tapToggleTimerRef.current) {
+      clearTimeout(tapToggleTimerRef.current);
+      tapToggleTimerRef.current = null;
+    }
     if (zoom > 1.05) {
       setZoom(1);
       setPan({ x: 0, y: 0 });
@@ -284,14 +392,23 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Image viewer: ${item.filename}`}
+          data-ui-hidden={isUiHidden ? 'true' : 'false'}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          className="fixed inset-0 z-50 bg-[#09090B]/95 backdrop-blur-md flex flex-col text-[#F4F4F6] select-none"
+          className="fixed inset-0 z-50 bg-[#09090B]/95 backdrop-blur-md flex flex-col text-[#F4F4F6] select-none overflow-hidden"
         >
       {/* Top Bar */}
-      <header className="h-14 px-4 sm:px-6 border-b border-white/[0.08] flex items-center justify-between gap-4 shrink-0 bg-[#0D0D10]/90 backdrop-blur-md">
+      <header
+        data-lightbox-chrome="true"
+        aria-hidden={isUiHidden}
+        className={`absolute top-0 inset-x-0 z-20 h-14 px-4 sm:px-6 border-b border-white/[0.08] flex items-center justify-between gap-4 shrink-0 bg-[#0D0D10]/90 backdrop-blur-md transition-all duration-200 ${
+          isUiHidden
+            ? 'opacity-0 -translate-y-2 pointer-events-none'
+            : 'opacity-100 translate-y-0'
+        }`}
+      >
         <div className="min-w-0 flex items-center gap-3">
           <h2 className="font-display text-sm sm:text-base font-bold truncate text-white">
             {item.filename}
@@ -404,6 +521,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
             onClick={() => setShowInfo((s) => !s)}
             aria-label="Toggle image metadata inspector"
             aria-pressed={showInfo}
+            title="Image details (I)"
             className={`p-2 rounded-lg border transition-colors cursor-pointer ${
               showInfo
                 ? 'bg-blue-600 border-blue-500 text-white'
@@ -411,6 +529,16 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
             }`}
           >
             <Info className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleUiHidden}
+            aria-label="Hide viewer UI"
+            title="Hide UI (H or click/tap image)"
+            className="p-2 rounded-lg bg-white/[0.05] border border-white/[0.08] text-slate-300 hover:text-white hover:bg-white/[0.1] transition-colors cursor-pointer"
+          >
+            <EyeOff className="w-4 h-4" />
           </button>
 
           <button
@@ -432,16 +560,27 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onDoubleClick={handleDoubleClick}
-          className={`relative flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-hidden p-4 sm:p-6 pb-20 sm:pb-20 transition-colors duration-200 ${
+          data-testid="lightbox-stage"
+          className={`relative flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-hidden transition-all duration-200 touch-none ${
+            isUiHidden
+              ? 'p-0'
+              : items.length > 1
+                ? 'px-4 sm:px-6 pt-[4.5rem] pb-[9.5rem]'
+                : 'px-4 sm:px-6 pt-[4.5rem] pb-20'
+          } ${
             matte === 'paper'
               ? 'bg-[#ECECE8]'
               : matte === 'slate'
                 ? 'bg-[#202026]'
                 : 'bg-[#09090B]'
           } ${
-            zoom > 1.01 ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'
+            zoom > 1.01
+              ? isDragging
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+              : 'cursor-pointer'
           }`}
         >
           <AnimatePresence mode="wait" initial={false}>
@@ -488,39 +627,76 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
             <>
               <button
                 type="button"
+                data-lightbox-chrome="true"
+                aria-hidden={isUiHidden}
+                tabIndex={isUiHidden ? -1 : 0}
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsSlideshow(false);
                   navigateBy(-1);
                 }}
                 aria-label="Previous image"
-                className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111114]/85 hover:bg-[#27272F] border border-white/[0.12] text-white flex items-center justify-center backdrop-blur-md transition-colors cursor-pointer"
+                className={`absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111114]/85 hover:bg-[#27272F] border border-white/[0.12] text-white flex items-center justify-center backdrop-blur-md transition-all duration-200 cursor-pointer ${
+                  isUiHidden ? 'opacity-0 pointer-events-none scale-95' : 'opacity-100 scale-100'
+                }`}
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
 
               <button
                 type="button"
+                data-lightbox-chrome="true"
+                aria-hidden={isUiHidden}
+                tabIndex={isUiHidden ? -1 : 0}
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsSlideshow(false);
                   navigateBy(1);
                 }}
                 aria-label="Next image"
-                className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111114]/85 hover:bg-[#27272F] border border-white/[0.12] text-white flex items-center justify-center backdrop-blur-md transition-colors cursor-pointer"
+                className={`absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111114]/85 hover:bg-[#27272F] border border-white/[0.12] text-white flex items-center justify-center backdrop-blur-md transition-all duration-200 cursor-pointer ${
+                  isUiHidden ? 'opacity-0 pointer-events-none scale-95' : 'opacity-100 scale-100'
+                }`}
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
             </>
           )}
 
+          {/* Transient subtle hint when UI is hidden */}
+          <AnimatePresence>
+            {isUiHidden && showHiddenHint && (
+              <motion.div
+                key="lightbox-hidden-hint"
+                data-testid="lightbox-ui-hidden-hint"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.18 }}
+                className="absolute bottom-6 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-[#111114]/80 border border-white/[0.12] text-xs font-medium text-zinc-200 backdrop-blur-md pointer-events-none shadow-lg whitespace-nowrap"
+              >
+                UI hidden · Click or tap image to show
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* Bottom Floating Zoom & Viewer Controls */}
           <div
+            data-lightbox-chrome="true"
+            aria-hidden={isUiHidden}
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
-            className="absolute bottom-4 inset-x-0 flex justify-center px-4 pointer-events-none"
+            className={`absolute ${
+              items.length > 1 ? 'bottom-24' : 'bottom-4'
+            } inset-x-0 z-20 flex justify-center px-4 pointer-events-none transition-all duration-200 ${
+              isUiHidden ? 'opacity-0 translate-y-2' : 'opacity-100 translate-y-0'
+            }`}
           >
-            <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1 bg-[#111114]/92 backdrop-blur-md border border-white/[0.1] rounded-xl px-2 py-1.5 shadow-xl">
+            <div
+              className={`${
+                isUiHidden ? 'pointer-events-none' : 'pointer-events-auto'
+              } inline-flex flex-wrap items-center justify-center gap-1 bg-[#111114]/92 backdrop-blur-md border border-white/[0.1] rounded-xl px-2 py-1.5 shadow-xl`}
+            >
               <button
                 type="button"
                 onClick={() =>
@@ -675,15 +851,18 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
 
         {/* Collapsible Right Metadata Sidebar */}
         <AnimatePresence initial={false}>
-          {showInfo && (
+          {showInfo && !isUiHidden && (
             <motion.aside
               key="folder-lightbox-info"
+              data-lightbox-chrome="true"
               initial={{ opacity: 0, x: 24 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 24 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
               aria-label="Image details inspector"
-              className="w-72 sm:w-80 bg-[#111114] border-l border-white/[0.08] p-5 overflow-y-auto space-y-5 shrink-0"
+              className={`w-72 sm:w-80 bg-[#111114] border-l border-white/[0.08] px-5 pt-[4.5rem] ${
+                items.length > 1 ? 'pb-24' : 'pb-6'
+              } overflow-y-auto space-y-5 shrink-0 z-10`}
             >
             <div>
               <div className="text-[11px] font-semibold tracking-wide text-zinc-400 mb-3">
@@ -837,10 +1016,11 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
             )}
 
             <div className="pt-2 border-t border-white/[0.08] text-[11px] text-slate-400 space-y-1 font-mono">
+              <div>Click / Tap · Hide / Show UI</div>
               <div>Wheel / Pinch · Zoom 25%–600%</div>
               <div>Drag · Pan zoomed image</div>
               <div>← / → · Previous / Next</div>
-              <div>S · Select · R · Rotate · F · Star</div>
+              <div>H · UI · S · Select · R · Rotate · F · Star</div>
             </div>
             </motion.aside>
           )}
@@ -849,7 +1029,15 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
 
       {/* Bottom Thumbnail Filmstrip */}
       {items.length > 1 && (
-        <div className="h-20 px-4 border-t border-white/[0.08] bg-[#0D0D10]/95 backdrop-blur-md flex items-center gap-2 overflow-x-auto shrink-0">
+        <div
+          data-lightbox-chrome="true"
+          aria-hidden={isUiHidden}
+          className={`absolute bottom-0 inset-x-0 z-20 h-20 px-4 border-t border-white/[0.08] bg-[#0D0D10]/95 backdrop-blur-md flex items-center gap-2 overflow-x-auto shrink-0 transition-all duration-200 ${
+            isUiHidden
+              ? 'opacity-0 translate-y-2 pointer-events-none'
+              : 'opacity-100 translate-y-0'
+          }`}
+        >
           {items.map((thumb) => {
             const active = thumb.id === item.id;
             const thumbSelected = Boolean(selectedIds?.has(thumb.id));

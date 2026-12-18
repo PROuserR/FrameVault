@@ -324,6 +324,7 @@ test('resolveTransformedDimensions and buildPresetAwareFolderArchivePaths apply 
 
 import {
   hasActiveGalleryFilters,
+  isLightboxTapGesture,
   summarizeSelectionStats,
   toggleListSortColumn,
 } from './folderGalleryLogic';
@@ -379,4 +380,29 @@ test('summarizeSelectionStats, hasActiveGalleryFilters, and toggleListSortColumn
     direction: 'asc',
   });
 });
+
+test('isLightboxTapGesture distinguishes clicks/taps from drags and long presses', () => {
+  assert.equal(isLightboxTapGesture(null, { x: 10, y: 10, timeMs: 100 }), false);
+  // Crisp click / tap
+  assert.equal(
+    isLightboxTapGesture({ x: 200, y: 300, timeMs: 1000 }, { x: 203, y: 304, timeMs: 1120 }),
+    true
+  );
+  // Drag/pan beyond threshold
+  assert.equal(
+    isLightboxTapGesture({ x: 200, y: 300, timeMs: 1000 }, { x: 225, y: 300, timeMs: 1150 }),
+    false
+  );
+  // Long press beyond max duration
+  assert.equal(
+    isLightboxTapGesture({ x: 200, y: 300, timeMs: 1000 }, { x: 200, y: 300, timeMs: 1700 }),
+    false
+  );
+  // Invalid negative duration
+  assert.equal(
+    isLightboxTapGesture({ x: 200, y: 300, timeMs: 1200 }, { x: 200, y: 300, timeMs: 1100 }),
+    false
+  );
+});
+
 
