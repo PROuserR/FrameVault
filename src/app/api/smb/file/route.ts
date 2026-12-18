@@ -52,15 +52,28 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Zero-RAM pipelined streaming for full-resolution images & safe attachment downloads
+    // Zero-RAM pipelined streaming for images, videos, audio (with Range seeking), & safe downloads
+    const rangeHeader = download ? null : req.headers.get('range');
     const streamed = await openSmbFileStream({
       sessionId,
       relativePath: relPath,
       allowNonImageDownload: download,
       ifNoneMatch,
+      rangeHeader,
     });
 
-    if (streamed.notModified || !('stream' in streamed)) {
+    if ('rangeInvalid' in streamed && streamed.rangeInvalid) {
+      return new Response('Requested range not satisfiable', {
+        status: 416,
+        headers: {
+          'Content-Range': `bytes */${streamed.totalSize}`,
+          'Accept-Ranges': 'bytes',
+          ETag: streamed.etag,
+        },
+      });
+    }
+
+    if (('notModified' in streamed && streamed.notModified) || !('stream' in streamed)) {
       return new Response(null, {
         status: 304,
         headers: {
@@ -77,13 +90,19 @@ export async function GET(req: NextRequest) {
       'Cache-Control': 'private, max-age=120',
       'X-Content-Type-Options': 'nosniff',
     };
-    if (download || !streamed.isImage) {
+    if (!download && streamed.isMedia) {
+      headers['Accept-Ranges'] = 'bytes';
+    }
+    if (streamed.isPartial) {
+      headers['Content-Range'] = `bytes ${streamed.rangeStart}-${streamed.rangeEnd}/${streamed.totalSize}`;
+    }
+    if (download || !streamed.isMedia) {
       const encodedName = encodeURIComponent(streamed.filename);
       headers['Content-Disposition'] = `attachment; filename="${streamed.filename}"; filename*=UTF-8''${encodedName}`;
     }
 
     return new Response(streamed.stream, {
-      status: 200,
+      status: streamed.isPartial ? 206 : 200,
       headers,
     });
   } catch (err: unknown) {

@@ -12,14 +12,22 @@ import {
   classifyItemOrientation,
   computeSteppedZoom,
   extractImageFormat,
+  extractMediaFormat,
   extractSubfolderPath,
   filterFolderGalleryItems,
   formatGalleryDate,
+  formatMediaDuration,
   formatMegapixels,
+  getGalleryMediaKind,
   getGridColumnClasses,
+  getMediaMimeTypeByFilename,
+  isSupportedGalleryAudioFile,
   isSupportedGalleryImageFile,
+  isSupportedGalleryMediaFile,
+  isSupportedGalleryVideoFile,
   resolveSeededPreviewUrl,
   sortFolderGalleryItems,
+  summarizeMediaKinds,
   summarizeSubfolders,
 } from './folderGalleryLogic';
 
@@ -439,6 +447,141 @@ test('classifyLightboxSwipeGesture handles horizontal navigation, fast flicks, a
   assert.equal(mid.scale, 0.93);
   assert.equal(mid.backdropOpacity, 0.71);
   assert.deepEqual(computePullDismissVisuals(500), { scale: 0.86, backdropOpacity: 0.42 });
+});
+
+test('media player helpers detect video/audio formats, MIME types, durations, and filter by media kind', () => {
+  assert.equal(isSupportedGalleryVideoFile({ name: 'clip.MP4', type: '' }), true);
+  assert.equal(isSupportedGalleryVideoFile({ name: 'clip.webm', type: 'video/webm' }), true);
+  assert.equal(isSupportedGalleryVideoFile({ name: 'track.mp3', type: 'audio/mpeg' }), false);
+
+  assert.equal(isSupportedGalleryAudioFile({ name: 'track.flac', type: '' }), true);
+  assert.equal(isSupportedGalleryAudioFile({ name: 'voice.opus', type: 'audio/opus' }), true);
+  assert.equal(isSupportedGalleryAudioFile({ name: 'photo.jpg', type: 'image/jpeg' }), false);
+
+  assert.equal(isSupportedGalleryMediaFile({ name: 'photo.png' }), true);
+  assert.equal(isSupportedGalleryMediaFile({ name: 'movie.mkv' }), true);
+  assert.equal(isSupportedGalleryMediaFile({ name: 'song.m4a' }), true);
+  assert.equal(isSupportedGalleryMediaFile({ name: 'notes.pdf', type: 'application/pdf' }), false);
+
+  assert.equal(getGalleryMediaKind({ name: 'movie.mov' }), 'video');
+  assert.equal(getGalleryMediaKind({ name: 'song.wav' }), 'audio');
+  assert.equal(getGalleryMediaKind({ name: 'photo.webp' }), 'image');
+  assert.equal(getGalleryMediaKind({ name: 'noext', mediaKind: 'video' }), 'video');
+
+  assert.equal(extractMediaFormat('clip.jpeg'), 'JPG');
+  assert.equal(extractMediaFormat('noext', 'video/quicktime'), 'MOV');
+  assert.equal(extractMediaFormat('noext', 'audio/mpeg'), 'MP3');
+  assert.equal(extractMediaFormat('clip.webm'), 'WEBM');
+
+  assert.equal(getMediaMimeTypeByFilename('demo.MP4'), 'video/mp4');
+  assert.equal(getMediaMimeTypeByFilename('demo.webm'), 'video/webm');
+  assert.equal(getMediaMimeTypeByFilename('demo.wav'), 'audio/wav');
+  assert.equal(getMediaMimeTypeByFilename('demo.pdf'), 'application/octet-stream');
+  assert.equal(getMediaMimeTypeByFilename('noext'), 'application/octet-stream');
+
+  assert.equal(formatMediaDuration(undefined), '0:00');
+  assert.equal(formatMediaDuration(-5), '0:00');
+  assert.equal(formatMediaDuration(9.9), '0:09');
+  assert.equal(formatMediaDuration(125), '2:05');
+  assert.equal(formatMediaDuration(3723), '1:02:03');
+
+  const mixedItems: FolderGalleryItem[] = [
+    ...SAMPLE_ITEMS,
+    {
+      id: 'v1',
+      filename: 'reel.mp4',
+      relativePath: 'MyShoot/Videos/reel.mp4',
+      subfolder: 'Videos',
+      previewUrl: '/v1.mp4',
+      width: 1920,
+      height: 1080,
+      sizeBytes: 5_000_000,
+      lastModified: 1_700_600_000_000,
+      format: 'MP4',
+      mediaKind: 'video',
+      starred: false,
+      rotationDeg: 0,
+    },
+    {
+      id: 'a1',
+      filename: 'ambient.wav',
+      relativePath: 'MyShoot/Audio/ambient.wav',
+      subfolder: 'Audio',
+      previewUrl: '/a1.wav',
+      width: 0,
+      height: 0,
+      sizeBytes: 900_000,
+      lastModified: 1_700_700_000_000,
+      format: 'WAV',
+      mediaKind: 'audio',
+      starred: true,
+      rotationDeg: 0,
+    },
+  ];
+
+  assert.deepEqual(summarizeMediaKinds(mixedItems), { image: 3, video: 1, audio: 1 });
+
+  assert.deepEqual(
+    filterFolderGalleryItems(mixedItems, {
+      query: '',
+      subfolder: 'all',
+      orientation: 'all',
+      favoritesOnly: false,
+      mediaKindFilter: 'video',
+    }).map((i) => i.id),
+    ['v1']
+  );
+
+  // Search matches media kind keyword
+  assert.deepEqual(
+    filterFolderGalleryItems(mixedItems, {
+      query: 'audio',
+      subfolder: 'all',
+      orientation: 'all',
+      favoritesOnly: false,
+    }).map((i) => i.id),
+    ['a1']
+  );
+
+  // onlyHumanFaces skips video and audio items even if present in faceScanMap
+  assert.deepEqual(
+    filterFolderGalleryItems(mixedItems, {
+      query: '',
+      subfolder: 'all',
+      orientation: 'all',
+      favoritesOnly: false,
+      onlyHumanFaces: true,
+      faceScanMap: {
+        v1: { hasHumanFace: true, faceCount: 1, confidence: 0.99, subjectSummary: 'Speaker' },
+        a1: { hasHumanFace: true, faceCount: 1, confidence: 0.99, subjectSummary: 'Audio' },
+        '1': { hasHumanFace: true, faceCount: 1, confidence: 0.95, subjectSummary: 'Portrait' },
+      },
+    }).map((i) => i.id),
+    ['1']
+  );
+
+  // orientation filter excludes audio items
+  assert.equal(
+    filterFolderGalleryItems(mixedItems, {
+      query: '',
+      subfolder: 'all',
+      orientation: 'square',
+      favoritesOnly: false,
+    }).some((i) => i.id === 'a1'),
+    false
+  );
+
+  assert.equal(
+    hasActiveGalleryFilters({
+      query: '',
+      subfolder: 'all',
+      formatFilter: 'all',
+      mediaKindFilter: 'video',
+      orientation: 'all',
+      favoritesOnly: false,
+    }),
+    true
+  );
 });
 
 

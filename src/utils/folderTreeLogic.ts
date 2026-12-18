@@ -85,7 +85,7 @@ export function normalizeFolderNodePath(rawSubfolder?: string): string {
 export function buildFolderTree(
   items: Pick<
     FolderGalleryItem,
-    'subfolder' | 'sizeBytes' | 'thumbnailUrl' | 'previewUrl' | 'filename'
+    'subfolder' | 'sizeBytes' | 'thumbnailUrl' | 'previewUrl' | 'filename' | 'mediaKind'
   >[],
   rootLabel = 'Root',
   extraFolders?: FolderSeedMetadata[]
@@ -151,7 +151,8 @@ export function buildFolderTree(
     node.directCount += 1;
     directBytesMap.set(folderPath, (directBytesMap.get(folderPath) || 0) + (item.sizeBytes || 0));
 
-    const cover = item.thumbnailUrl || item.previewUrl;
+    const isImage = !item.mediaKind || item.mediaKind === 'image';
+    const cover = isImage ? item.thumbnailUrl || item.previewUrl : '';
     if (cover && node.coverUrls.length < 4 && !node.coverUrls.includes(cover)) {
       node.coverUrls.push(cover);
     }

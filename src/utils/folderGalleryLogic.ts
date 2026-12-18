@@ -37,6 +37,10 @@ export type GalleryLayoutMode = 'grid' | 'masonry' | 'list';
 
 export type GalleryOrientationFilter = 'all' | 'landscape' | 'portrait' | 'square';
 
+export type GalleryMediaKind = 'image' | 'video' | 'audio';
+
+export type GalleryMediaKindFilter = 'all' | GalleryMediaKind;
+
 export interface FolderGalleryItem {
   id: string;
   filename: string;
@@ -53,6 +57,9 @@ export interface FolderGalleryItem {
   format: string;
   starred: boolean;
   rotationDeg: number; // 0 | 90 | 180 | 270
+  mediaKind?: GalleryMediaKind; // Defaults to 'image' when omitted
+  durationSec?: number;
+  mimeType?: string;
 }
 
 export interface FolderGalleryFilterOptions {
@@ -60,7 +67,8 @@ export interface FolderGalleryFilterOptions {
   subfolder: string; // 'all' or specific subfolder
   orientation: GalleryOrientationFilter;
   favoritesOnly: boolean;
-  formatFilter?: string; // 'all' or uppercase format like 'JPG', 'PNG', 'WEBP'
+  formatFilter?: string; // 'all' or uppercase format like 'JPG', 'PNG', 'WEBP', 'MP4'
+  mediaKindFilter?: GalleryMediaKindFilter;
   onlyHumanFaces?: boolean;
   faceScanMap?: Record<string, FaceScanResult>;
 }
@@ -71,6 +79,36 @@ export interface SubfolderSummary {
 }
 
 const SUPPORTED_IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|avif|bmp|svg|ico|tiff?)$/i;
+const SUPPORTED_VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|ogv|mkv|avi)$/i;
+const SUPPORTED_AUDIO_EXT_RE = /\.(mp3|wav|m4a|aac|ogg|opus|flac)$/i;
+
+const MEDIA_MIME_BY_EXT: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
+  '.svg': 'image/svg+xml',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.ogv': 'video/ogg',
+  '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/opus',
+  '.flac': 'audio/flac',
+};
 
 export const ZOOM_LEVEL_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6] as const;
 
@@ -79,6 +117,73 @@ export function isSupportedGalleryImageFile(file: { name: string; type?: string 
     return true;
   }
   return SUPPORTED_IMAGE_EXT_RE.test(file.name || '');
+}
+
+export function isSupportedGalleryVideoFile(file: { name: string; type?: string }): boolean {
+  if (file.type && file.type.toLowerCase().startsWith('video/')) {
+    return true;
+  }
+  return SUPPORTED_VIDEO_EXT_RE.test(file.name || '');
+}
+
+export function isSupportedGalleryAudioFile(file: { name: string; type?: string }): boolean {
+  if (file.type && file.type.toLowerCase().startsWith('audio/')) {
+    return true;
+  }
+  return SUPPORTED_AUDIO_EXT_RE.test(file.name || '');
+}
+
+export function isSupportedGalleryMediaFile(file: { name: string; type?: string }): boolean {
+  return (
+    isSupportedGalleryImageFile(file) ||
+    isSupportedGalleryVideoFile(file) ||
+    isSupportedGalleryAudioFile(file)
+  );
+}
+
+export function getGalleryMediaKind(item: {
+  name?: string;
+  filename?: string;
+  type?: string;
+  mediaKind?: GalleryMediaKind;
+}): GalleryMediaKind {
+  if (item.mediaKind === 'video' || item.mediaKind === 'audio' || item.mediaKind === 'image') {
+    return item.mediaKind;
+  }
+  const file = { name: item.filename || item.name || '', type: item.type };
+  if (isSupportedGalleryVideoFile(file)) return 'video';
+  if (isSupportedGalleryAudioFile(file)) return 'audio';
+  return 'image';
+}
+
+export function isVideoItem(item: Pick<FolderGalleryItem, 'filename' | 'mediaKind'>): boolean {
+  return getGalleryMediaKind(item) === 'video';
+}
+
+export function isAudioItem(item: Pick<FolderGalleryItem, 'filename' | 'mediaKind'>): boolean {
+  return getGalleryMediaKind(item) === 'audio';
+}
+
+export function isImageItem(item: Pick<FolderGalleryItem, 'filename' | 'mediaKind'>): boolean {
+  return getGalleryMediaKind(item) === 'image';
+}
+
+export function getMediaMimeTypeByFilename(filename: string): string {
+  const lower = (filename || '').toLowerCase();
+  const dotIdx = lower.lastIndexOf('.');
+  if (dotIdx === -1) return 'application/octet-stream';
+  const ext = lower.slice(dotIdx);
+  return MEDIA_MIME_BY_EXT[ext] || 'application/octet-stream';
+}
+
+export function summarizeMediaKinds(
+  items: Array<Pick<FolderGalleryItem, 'filename' | 'mediaKind'>>
+): { image: number; video: number; audio: number } {
+  const counts = { image: 0, video: 0, audio: 0 };
+  for (const item of items) {
+    counts[getGalleryMediaKind(item)] += 1;
+  }
+  return counts;
 }
 
 export function extractImageFormat(filename: string, mimeType?: string): string {
@@ -92,6 +197,47 @@ export function extractImageFormat(filename: string, mimeType?: string): string 
     return sub === 'JPEG' ? 'JPG' : sub;
   }
   return 'IMG';
+}
+
+export function extractMediaFormat(filename: string, mimeType?: string): string {
+  const match = (filename || '').match(/\.([a-zA-Z0-9]+)$/);
+  if (match) {
+    const ext = match[1].toUpperCase();
+    if (ext === 'JPEG') return 'JPG';
+    return ext.slice(0, 6);
+  }
+  if (mimeType) {
+    const lower = mimeType.toLowerCase();
+    if (lower.startsWith('image/')) return extractImageFormat(filename, mimeType);
+    if (lower.startsWith('video/')) {
+      const sub = lower.slice(6).split(';')[0].toUpperCase();
+      if (sub === 'QUICKTIME') return 'MOV';
+      if (sub === 'X-MATROSKA') return 'MKV';
+      if (sub === 'X-MSVIDEO') return 'AVI';
+      return sub.slice(0, 6) || 'VID';
+    }
+    if (lower.startsWith('audio/')) {
+      const sub = lower.slice(6).split(';')[0].toUpperCase();
+      if (sub === 'MPEG') return 'MP3';
+      return sub.slice(0, 6) || 'AUD';
+    }
+  }
+  return 'MEDIA';
+}
+
+/** Formats playback seconds as `m:ss` or `h:mm:ss` for media player readouts and badges. */
+export function formatMediaDuration(seconds?: number): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
+    return '0:00';
+  }
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 export function extractSubfolderPath(relativePath: string): string {
@@ -146,9 +292,13 @@ export function filterFolderGalleryItems(
 ): FolderGalleryItem[] {
   const q = options.query.trim().toLowerCase();
   const formatFilter = (options.formatFilter || 'all').trim().toUpperCase();
+  const mediaKindFilter = options.mediaKindFilter || 'all';
   return items.filter((item) => {
+    const kind = getGalleryMediaKind(item);
+    if (mediaKindFilter !== 'all' && kind !== mediaKindFilter) return false;
     if (options.favoritesOnly && !item.starred) return false;
     if (options.onlyHumanFaces) {
+      if (kind !== 'image') return false;
       const scan = options.faceScanMap?.[item.id];
       if (!scan || scan.error || !scan.hasHumanFace) return false;
     }
@@ -157,12 +307,13 @@ export function filterFolderGalleryItems(
       return false;
     }
     if (options.orientation !== 'all') {
+      if (kind === 'audio') return false;
       if (classifyItemOrientation(item.width, item.height) !== options.orientation) {
         return false;
       }
     }
     if (q) {
-      const hay = `${item.filename} ${item.relativePath} ${item.subfolder} ${item.format}`.toLowerCase();
+      const hay = `${item.filename} ${item.relativePath} ${item.subfolder} ${item.format} ${kind}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -504,17 +655,19 @@ export function summarizeSelectionStats(
   return { count, totalBytes };
 }
 
-/** Returns true when any non-default search, subfolder, format, orientation, star, or face filter is applied. */
+/** Returns true when any non-default search, subfolder, format, media kind, orientation, star, or face filter is applied. */
 export function hasActiveGalleryFilters(options: {
   query: string;
   subfolder: string;
   formatFilter?: string;
+  mediaKindFilter?: GalleryMediaKindFilter;
   orientation: GalleryOrientationFilter;
   favoritesOnly: boolean;
   onlyHumanFaces?: boolean;
 }): boolean {
   if ((options.query || '').trim().length > 0) return true;
   if (options.subfolder && options.subfolder !== 'all') return true;
+  if (options.mediaKindFilter && options.mediaKindFilter !== 'all') return true;
   if (options.formatFilter && options.formatFilter.toLowerCase() !== 'all') return true;
   if (options.orientation && options.orientation !== 'all') return true;
   if (Boolean(options.favoritesOnly)) return true;

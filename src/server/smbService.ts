@@ -34,6 +34,7 @@ import {
   isValidSmbPort,
   normalizeSmbShareName,
   normalizeSmbSubPath,
+  parseHttpByteRange,
   parseLanSubnetCidr,
   parseLinuxArpTable,
   parseMdnsResponsePacket,
@@ -53,7 +54,12 @@ import {
   type SmbShareProbeResult,
   type WifiSubnetPreset,
 } from '../utils/smbGalleryLogic.ts';
-import { isSupportedGalleryImageFile } from '../utils/folderGalleryLogic.ts';
+import {
+  getGalleryMediaKind,
+  getMediaMimeTypeByFilename,
+  isSupportedGalleryImageFile,
+  isSupportedGalleryMediaFile,
+} from '../utils/folderGalleryLogic.ts';
 
 export interface LanInterfaceSummary {
   name: string;
@@ -1575,14 +1581,20 @@ export async function walkSmbDirectoryTree(
         truncated = true;
       }
 
-      // Preserve up to 4 cover paths per folder even when global maxImages was already reached
+      // Preserve up to 4 IMAGE cover paths per folder (never videos/audio) even when global maxImages was already reached
       let coverPaths: string[] | undefined;
-      if (classified.images.length > 0) {
-        coverPaths = classified.images.slice(0, 4).map((img) => img.relativePath);
+      const directImageCovers = classified.images.filter(
+        (img) => !img.mediaKind || img.mediaKind === 'image'
+      );
+      if (directImageCovers.length > 0) {
+        coverPaths = directImageCovers.slice(0, 4).map((img) => img.relativePath);
       } else if (classified.imageCount > 0 && remainingImages === 0) {
-        const previewOnly = classifySmbDirectoryEntries(entries, currentRelPath, 4, Date.now(), 0);
-        if (previewOnly.images.length > 0) {
-          coverPaths = previewOnly.images.map((img) => img.relativePath);
+        const previewOnly = classifySmbDirectoryEntries(entries, currentRelPath, 16, Date.now(), 0);
+        const imageOnlyCovers = previewOnly.images.filter(
+          (img) => !img.mediaKind || img.mediaKind === 'image'
+        );
+        if (imageOnlyCovers.length > 0) {
+          coverPaths = imageOnlyCovers.slice(0, 4).map((img) => img.relativePath);
         }
       }
 
@@ -2021,16 +2033,24 @@ export async function openSmbFileStream(params: {
   relativePath: string;
   allowNonImageDownload?: boolean;
   ifNoneMatch?: string | null;
+  rangeHeader?: string | null;
 }): Promise<
   | { notModified: true; etag: string }
+  | { rangeInvalid: true; totalSize: number; etag: string }
   | {
       notModified: false;
+      rangeInvalid?: false;
       stream: ReadableStream<Uint8Array>;
       contentType: string;
       contentLength: number;
+      totalSize: number;
+      isPartial: boolean;
+      rangeStart: number;
+      rangeEnd: number;
       etag: string;
       filename: string;
       isImage: boolean;
+      isMedia: boolean;
     }
 > {
   const session = getSmbSession(params.sessionId);
@@ -2048,8 +2068,9 @@ export async function openSmbFileStream(params: {
   }
 
   const isImage = isSupportedGalleryImageFile({ name: safePath });
-  if (!isImage && !params.allowNonImageDownload) {
-    const err = new Error('Unsupported or invalid SMB image path.');
+  const isMedia = isSupportedGalleryMediaFile({ name: safePath });
+  if (!isMedia && !params.allowNonImageDownload) {
+    const err = new Error('Unsupported or invalid SMB media path.');
     (err as Error & { statusCode?: number }).statusCode = 400;
     throw err;
   }
@@ -2105,13 +2126,28 @@ export async function openSmbFileStream(params: {
     .digest('hex')
     .slice(0, 16)}"`;
 
-  if (params.ifNoneMatch && params.ifNoneMatch === etag) {
+  if (params.ifNoneMatch && params.ifNoneMatch === etag && !params.rangeHeader) {
     await releaseHandle();
     return { notModified: true, etag };
   }
 
+  const parsedRange = parseHttpByteRange(params.rangeHeader, meta.fileSize);
+  if (parsedRange.kind === 'invalid') {
+    await releaseHandle();
+    return { rangeInvalid: true, totalSize: meta.fileSize, etag };
+  }
+
+  const isPartial = parsedRange.kind === 'range';
+  const rangeStart = isPartial ? parsedRange.start : 0;
+  const rangeEnd = isPartial ? parsedRange.end : Math.max(0, meta.fileSize - 1);
+  const contentLength = isPartial ? parsedRange.contentLength : meta.fileSize;
+
   const ext = path.extname(safePath).toLowerCase();
-  const contentType = isImage ? MIME_BY_EXT[ext] || 'application/octet-stream' : 'application/octet-stream';
+  const resolvedMediaMime = isImage
+    ? MIME_BY_EXT[ext] || getMediaMimeTypeByFilename(safePath)
+    : getMediaMimeTypeByFilename(safePath);
+  const contentType = isMedia ? resolvedMediaMime : 'application/octet-stream';
+  const mediaKind = isMedia ? getGalleryMediaKind({ name: safePath }) : 'image';
   const filename = path.posix.basename(safePath).replace(/[\r\n"\\]/g, '_');
 
   let cancelled = false;
@@ -2123,23 +2159,28 @@ export async function openSmbFileStream(params: {
       started = true;
       void (async () => {
         try {
-          await readSmbFileRangePipelined(
-            handle.tree as unknown as {
-              request: (
-                h: Record<string, unknown>,
-                b: Record<string, unknown>
-              ) => Promise<{ body?: Record<string, unknown> }>;
-            },
-            meta.fileId,
-            meta.fileSize,
-            {
-              shouldCancel: () => cancelled || handle.closed,
-              onChunk(chunk) {
-                if (cancelled) return;
-                controller.enqueue(new Uint8Array(chunk));
+          if (meta.fileSize > 0 && contentLength > 0) {
+            await readSmbFileRangePipelined(
+              handle.tree as unknown as {
+                request: (
+                  h: Record<string, unknown>,
+                  b: Record<string, unknown>
+                ) => Promise<{ body?: Record<string, unknown> }>;
               },
-            }
-          );
+              meta.fileId,
+              meta.fileSize,
+              {
+                startOffset: rangeStart,
+                endOffset: rangeEnd + 1,
+                pipelineWidth: mediaKind === 'image' ? SMB_READ_PIPELINE : 4,
+                shouldCancel: () => cancelled || handle.closed,
+                onChunk(chunk) {
+                  if (cancelled) return;
+                  controller.enqueue(new Uint8Array(chunk));
+                },
+              }
+            );
+          }
           if (!cancelled) controller.close();
         } catch (err) {
           if (!cancelled) {
@@ -2162,9 +2203,14 @@ export async function openSmbFileStream(params: {
     notModified: false,
     stream,
     contentType,
-    contentLength: meta.fileSize,
+    contentLength,
+    totalSize: meta.fileSize,
+    isPartial,
+    rangeStart,
+    rangeEnd,
     etag,
     filename,
     isImage,
+    isMedia,
   };
 }

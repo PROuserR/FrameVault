@@ -26,7 +26,9 @@ import {
   Loader2,
   Maximize,
   Minimize,
+  Music,
   Network,
+  Play,
   RefreshCw,
   RotateCcw,
   RotateCw,
@@ -46,6 +48,7 @@ import {
 import {
   FolderGalleryItem,
   GalleryLayoutMode,
+  GalleryMediaKindFilter,
   GalleryOrientationFilter,
   GallerySortDirection,
   GallerySortField,
@@ -54,12 +57,15 @@ import {
   extractAvailableFormats,
   filterFolderGalleryItems,
   formatGalleryDate,
+  formatMediaDuration,
   formatMegapixels,
+  getGalleryMediaKind,
   getGridColumnClasses,
   getMasonryColumnClasses,
   hasActiveGalleryFilters,
   shouldStoreArchiveEntry,
   sortFolderGalleryItems,
+  summarizeMediaKinds,
   summarizeSelectionStats,
   summarizeSubfolders,
   toggleListSortColumn,
@@ -224,6 +230,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [subfolderFilter, setSubfolderFilter] = useState<string>('all');
   const [formatFilter, setFormatFilter] = useState<string>('all');
+  const [mediaKindFilter, setMediaKindFilter] = useState<GalleryMediaKindFilter>('all');
   const [orientationFilter, setOrientationFilter] =
     useState<GalleryOrientationFilter>('all');
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
@@ -403,6 +410,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     setSearchQuery('');
     setSubfolderFilter('all');
     setFormatFilter('all');
+    setMediaKindFilter('all');
     setOrientationFilter('all');
     setFavoritesOnly(false);
   }, []);
@@ -891,7 +899,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
               : f
           )
         );
-        onNotify?.(`Loaded ${mapped.length} image(s) from ${targetFolderPath || share}.`);
+        onNotify?.(`Loaded ${mapped.length} media item(s) from ${targetFolderPath || share}.`);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Failed to load folder.';
         setSmbError(msg);
@@ -973,7 +981,27 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const itemsByFolderMap = useMemo(() => indexItemsByFolder(items), [items]);
   const otherFilesByFolderMap = useMemo(() => indexItemsByFolder(otherFiles), [otherFiles]);
   const availableFormats = useMemo(() => extractAvailableFormats(items), [items]);
+  const mediaCounts = useMemo(() => summarizeMediaKinds(items), [items]);
+  const hasNonImageMedia = mediaCounts.video > 0 || mediaCounts.audio > 0;
   const starredCount = useMemo(() => items.filter((i) => i.starred).length, [items]);
+
+  const handleMediaMetadata = useCallback(
+    (id: string, meta: { durationSec: number; width: number; height: number }) => {
+      setItems((prev) =>
+        prev.map((item) => {
+          if (item.id !== id) return item;
+          const nextDur = meta.durationSec > 0 ? meta.durationSec : item.durationSec;
+          const nextW = meta.width > 0 ? meta.width : item.width;
+          const nextH = meta.height > 0 ? meta.height : item.height;
+          if (nextDur === item.durationSec && nextW === item.width && nextH === item.height) {
+            return item;
+          }
+          return { ...item, durationSec: nextDur, width: nextW, height: nextH };
+        })
+      );
+    },
+    []
+  );
   const totalBytes = useMemo(
     () =>
       folderTree.totalBytes > 0
@@ -1017,9 +1045,10 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     () =>
       Boolean(searchQuery.trim()) ||
       formatFilter !== 'all' ||
+      mediaKindFilter !== 'all' ||
       orientationFilter !== 'all' ||
       favoritesOnly,
-    [searchQuery, formatFilter, orientationFilter, favoritesOnly]
+    [searchQuery, formatFilter, mediaKindFilter, orientationFilter, favoritesOnly]
   );
 
   const visibleChildFolders = useMemo(() => {
@@ -1042,6 +1071,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       query: searchQuery,
       subfolder: subfolderFilter,
       formatFilter,
+      mediaKindFilter,
       orientation: orientationFilter,
       favoritesOnly,
     });
@@ -1056,6 +1086,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     searchQuery,
     subfolderFilter,
     formatFilter,
+    mediaKindFilter,
     orientationFilter,
     favoritesOnly,
     sortField,
@@ -1134,10 +1165,11 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         query: searchQuery,
         subfolder: subfolderFilter,
         formatFilter,
+        mediaKindFilter,
         orientation: orientationFilter,
         favoritesOnly,
       }),
-    [searchQuery, subfolderFilter, formatFilter, orientationFilter, favoritesOnly]
+    [searchQuery, subfolderFilter, formatFilter, mediaKindFilter, orientationFilter, favoritesOnly]
   );
 
   const selectionStats = useMemo(
@@ -1160,6 +1192,11 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     }
     return visibleItems;
   }, [selectedIds, visibleItems]);
+
+  const photoActionTargets = useMemo(
+    () => actionTargets.filter((it) => getGalleryMediaKind(it) === 'image'),
+    [actionTargets]
+  );
 
   const handleBatchRotateSelected = () => {
     if (actionTargets.length === 0) return;
@@ -1926,6 +1963,26 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                   )}
                 </div>
 
+                {hasNonImageMedia && (
+                  <select
+                    aria-label="Filter by media type"
+                    value={mediaKindFilter}
+                    onChange={(e) => setMediaKindFilter(e.target.value as GalleryMediaKindFilter)}
+                    className="h-8.5 px-2.5 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="all">All Media ({items.length})</option>
+                    {mediaCounts.image > 0 && (
+                      <option value="image">Photos ({mediaCounts.image})</option>
+                    )}
+                    {mediaCounts.video > 0 && (
+                      <option value="video">Videos ({mediaCounts.video})</option>
+                    )}
+                    {mediaCounts.audio > 0 && (
+                      <option value="audio">Audio ({mediaCounts.audio})</option>
+                    )}
+                  </select>
+                )}
+
                 {availableFormats.length > 1 && (
                   <select
                     aria-label="Filter by image format"
@@ -2178,8 +2235,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {onStageInTray && (
                   <button
                     type="button"
-                    disabled={actionTargets.length === 0}
-                    onClick={() => onStageInTray(toScrapedImages(actionTargets, share))}
+                    disabled={photoActionTargets.length === 0}
+                    onClick={() => onStageInTray(toScrapedImages(photoActionTargets, share))}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -2190,8 +2247,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {onSendToImageEditor && (
                   <button
                     type="button"
-                    disabled={actionTargets.length === 0}
-                    onClick={() => onSendToImageEditor(toScrapedImages(actionTargets, share))}
+                    disabled={photoActionTargets.length === 0}
+                    onClick={() => onSendToImageEditor(toScrapedImages(photoActionTargets, share))}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#111113] dark:hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -2202,8 +2259,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {onSendToGifMaker && (
                   <button
                     type="button"
-                    disabled={actionTargets.length === 0}
-                    onClick={() => onSendToGifMaker(toScrapedImages(actionTargets, share))}
+                    disabled={photoActionTargets.length === 0}
+                    onClick={() => onSendToGifMaker(toScrapedImages(photoActionTargets, share))}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#111113] dark:hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Film className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -2214,8 +2271,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {onSendToHumanClassifier && (
                   <button
                     type="button"
-                    disabled={actionTargets.length === 0}
-                    onClick={() => onSendToHumanClassifier(toScrapedImages(actionTargets, share))}
+                    disabled={photoActionTargets.length === 0}
+                    onClick={() => onSendToHumanClassifier(toScrapedImages(photoActionTargets, share))}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#111113] dark:hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Users className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -2226,8 +2283,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {onSendToGemmaCaptioner && (
                   <button
                     type="button"
-                    disabled={actionTargets.length === 0}
-                    onClick={() => onSendToGemmaCaptioner(toScrapedImages(actionTargets, share))}
+                    disabled={photoActionTargets.length === 0}
+                    onClick={() => onSendToGemmaCaptioner(toScrapedImages(photoActionTargets, share))}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#111113] dark:hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
@@ -2238,15 +2295,15 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {onSendToImageGen && (
                   <button
                     type="button"
-                    disabled={actionTargets.length === 0}
+                    disabled={photoActionTargets.length === 0}
                     onClick={() => {
-                      const converted = toScrapedImages(actionTargets, share);
+                      const converted = toScrapedImages(photoActionTargets, share);
                       onSendToImageGen(converted.length === 1 ? converted[0] : converted);
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#111113] dark:hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                    <span>{actionTargets.length > 1 ? 'Batch AI Edit' : 'AI Edit'}</span>
+                    <span>{photoActionTargets.length > 1 ? 'Batch AI Edit' : 'AI Edit'}</span>
                   </button>
                 )}
 
@@ -2501,22 +2558,32 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                                       e.stopPropagation();
                                       setLightboxItemId(item.id);
                                     }}
-                                    className="w-11 h-8 rounded-md overflow-hidden bg-[#EEEEEC] dark:bg-[#09090B] shrink-0 cursor-zoom-in"
+                                    className="w-11 h-8 rounded-md overflow-hidden bg-[#EEEEEC] dark:bg-[#09090B] shrink-0 cursor-pointer flex items-center justify-center"
                                   >
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
-                                      src={item.thumbnailUrl || item.previewUrl}
-                                      alt={item.filename}
-                                      referrerPolicy="no-referrer"
-                                      className="w-full h-full object-cover"
-                                      style={
-                                        item.rotationDeg
-                                          ? { transform: `rotate(${item.rotationDeg}deg)` }
-                                          : undefined
-                                      }
-                                      loading="lazy"
-                                      decoding="async"
-                                    />
+                                    {getGalleryMediaKind(item) === 'video' && !item.thumbnailUrl ? (
+                                      <span className="w-full h-full bg-[#181822] text-blue-400 flex items-center justify-center">
+                                        <Film className="w-4 h-4" />
+                                      </span>
+                                    ) : getGalleryMediaKind(item) === 'audio' ? (
+                                      <span className="w-full h-full bg-[#142029] text-emerald-400 flex items-center justify-center">
+                                        <Music className="w-4 h-4" />
+                                      </span>
+                                    ) : (
+                                      /* eslint-disable-next-line @next/next/no-img-element */
+                                      <img
+                                        src={item.thumbnailUrl || item.previewUrl}
+                                        alt={item.filename}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                        style={
+                                          item.rotationDeg
+                                            ? { transform: `rotate(${item.rotationDeg}deg)` }
+                                            : undefined
+                                        }
+                                        loading="lazy"
+                                        decoding="async"
+                                      />
+                                    )}
                                   </button>
                                   <span
                                     onClick={(e) => {
@@ -2534,9 +2601,15 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                               </td>
                               <td className="py-2 px-3 hidden sm:table-cell font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
                                 {item.format}
+                                {getGalleryMediaKind(item) !== 'image' && item.durationSec ? (
+                                  <span> · {formatMediaDuration(item.durationSec)}</span>
+                                ) : null}
                                 {item.width > 0 && item.height > 0 && (
                                   <span>
-                                    {' '}· {item.width}×{item.height} ({formatMegapixels(item.width, item.height)})
+                                    {' '}· {item.width}×{item.height}
+                                    {getGalleryMediaKind(item) === 'image'
+                                      ? ` (${formatMegapixels(item.width, item.height)})`
+                                      : ''}
                                   </span>
                                 )}
                               </td>
@@ -2548,17 +2621,19 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                               </td>
                               <td className="py-2 pl-3 pr-4 text-right">
                                 <div className="inline-flex items-center justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleRotateItem(item.id);
-                                    }}
-                                    aria-label={`Rotate ${item.filename} 90 degrees`}
-                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
-                                  >
-                                    <RotateCw className="w-3.5 h-3.5" />
-                                  </button>
+                                  {getGalleryMediaKind(item) !== 'audio' && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleRotateItem(item.id);
+                                      }}
+                                      aria-label={`Rotate ${item.filename} 90 degrees`}
+                                      className="p-1.5 rounded-lg text-zinc-400 hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
+                                    >
+                                      <RotateCw className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -2576,7 +2651,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                                       className={`w-3.5 h-3.5 ${item.starred ? 'fill-amber-500' : ''}`}
                                     />
                                   </button>
-                                  {onSendToImageEditor && (
+                                  {onSendToImageEditor && getGalleryMediaKind(item) === 'image' && (
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -2595,9 +2670,12 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                                       e.stopPropagation();
                                       setLightboxItemId(item.id);
                                     }}
-                                    className="px-2 py-1 rounded-lg bg-[#F6F6F4] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500 cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F6F6F4] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500 cursor-pointer"
                                   >
-                                    Open
+                                    {getGalleryMediaKind(item) !== 'image' && (
+                                      <Play className="w-3 h-3 fill-current" />
+                                    )}
+                                    <span>{getGalleryMediaKind(item) === 'image' ? 'Open' : 'Play'}</span>
                                   </button>
                                 </div>
                               </td>
@@ -2664,6 +2742,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           onToggleSelect={(id) => handleToggleSelect(id)}
           onToggleStar={handleToggleStar}
           onRotateItem={handleRotateItem}
+          onMediaMetadata={handleMediaMetadata}
           onSendToImageEditor={
             onSendToImageEditor
               ? (it) => onSendToImageEditor(toScrapedImages([it], share))

@@ -28,6 +28,7 @@ import {
   ImagePlus,
   Layers,
   Check,
+  Music,
 } from 'lucide-react';
 import {
   FolderGalleryItem,
@@ -37,9 +38,12 @@ import {
   computePullDismissVisuals,
   computeSteppedZoom,
   formatGalleryDate,
+  formatMediaDuration,
   formatMegapixels,
+  getGalleryMediaKind,
   isLightboxTapGesture,
 } from '../utils/folderGalleryLogic';
+import { LightboxMediaPlayer } from './LightboxMediaPlayer';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
 import type { FaceScanResult } from '../utils/scraperLogic';
 
@@ -61,6 +65,7 @@ interface FolderLightboxModalProps {
   onSendToGemmaCaptioner?: (item: FolderGalleryItem) => void;
   onSendToImageGen?: (item: FolderGalleryItem) => void;
   onStageInTray?: (item: FolderGalleryItem) => void;
+  onMediaMetadata?: (id: string, meta: { durationSec: number; width: number; height: number }) => void;
 }
 
 export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
@@ -79,6 +84,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   onSendToGemmaCaptioner,
   onSendToImageGen,
   onStageInTray,
+  onMediaMetadata,
 }) => {
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -89,6 +95,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   const [isUiHidden, setIsUiHidden] = useState<boolean>(false);
   const [showHiddenHint, setShowHiddenHint] = useState<boolean>(false);
   const [isSlideshow, setIsSlideshow] = useState<boolean>(false);
+  const [autoPlayNext, setAutoPlayNext] = useState<boolean>(true);
   const [matte, setMatte] = useState<LightboxMatte>('obsidian');
   const [stageBounds, setStageBounds] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
@@ -208,6 +215,8 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   }, []);
 
   const currentIndex = item ? items.findIndex((i) => i.id === item.id) : -1;
+  const activeKind = item ? getGalleryMediaKind(item) : 'image';
+  const isMediaPlayback = activeKind === 'video' || activeKind === 'audio';
 
   useEffect(() => {
     const el = stageRef.current;
@@ -263,7 +272,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
     for (const ni of neighborIndices) {
       if (ni === idx) continue;
       const target = items[ni];
-      if (target?.previewUrl) {
+      if (target?.previewUrl && getGalleryMediaKind(target) === 'image') {
         const preloader = new Image();
         preloader.decoding = 'async';
         preloader.src = target.previewUrl;
@@ -271,9 +280,9 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
     }
   }, [item, items]);
 
-  // Slideshow timer (3 seconds per slide)
+  // Slideshow timer (3 seconds per slide, skipped while viewing video/audio so media finishes naturally)
   useEffect(() => {
-    if (!isSlideshow || !item || items.length <= 1) return;
+    if (!isSlideshow || !item || items.length <= 1 || isMediaPlayback) return;
     const timer = setInterval(() => {
       const idx = items.findIndex((i) => i.id === item.id);
       if (idx !== -1) {
@@ -281,7 +290,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
       }
     }, 3000);
     return () => clearInterval(timer);
-  }, [isSlideshow, item, items, onSelectItem]);
+  }, [isSlideshow, item, items, onSelectItem, isMediaPlayback]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -312,9 +321,11 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
         setIsSlideshow(false);
         navigateBy(-1);
       } else if (e.key === '+' || e.key === '=') {
+        if (isMediaPlayback) return;
         e.preventDefault();
         setZoom((z) => computeSteppedZoom(z, 'in'));
       } else if (e.key === '-' || e.key === '_') {
+        if (isMediaPlayback) return;
         e.preventDefault();
         setZoom((z) => {
           const next = computeSteppedZoom(z, 'out');
@@ -322,19 +333,24 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           return next;
         });
       } else if (e.key === '0') {
+        if (isMediaPlayback) return;
         e.preventDefault();
         setZoom(1);
         setPan({ x: 0, y: 0 });
       } else if (e.key === '1') {
+        if (isMediaPlayback) return;
         e.preventDefault();
         setZoom(1.5);
       } else if (e.key === '2') {
+        if (isMediaPlayback) return;
         e.preventDefault();
         setZoom(2);
       } else if (e.key === ' ') {
+        if (isMediaPlayback) return;
         e.preventDefault();
         setIsSlideshow((s) => !s);
       } else if (e.key.toLowerCase() === 'r') {
+        if (activeKind === 'audio') return;
         e.preventDefault();
         onRotateItem(item.id);
       } else if (e.key.toLowerCase() === 'f') {
@@ -354,6 +370,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   });
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (isMediaPlayback) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 0.87;
     setZoom((prev) => {
@@ -381,8 +398,8 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
 
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    // Two-finger pinch-to-zoom mode
-    if (activePointersRef.current.size === 2) {
+    // Two-finger pinch-to-zoom mode (images only)
+    if (activePointersRef.current.size === 2 && !isMediaPlayback) {
       didPinchRef.current = true;
       tapStartRef.current = null;
       swipeStartRef.current = null;
@@ -583,6 +600,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   };
 
   const handleDoubleClick = () => {
+    if (isMediaPlayback) return;
     if (tapToggleTimerRef.current) {
       clearTimeout(tapToggleTimerRef.current);
       tapToggleTimerRef.current = null;
@@ -618,17 +636,39 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
         </div>
         <dl className="space-y-2.5 text-xs">
           <div className="flex justify-between gap-3 py-1.5 border-b border-white/[0.06]">
-            <dt className="text-zinc-400">Dimensions</dt>
-            <dd className="font-mono tabular-nums text-white font-semibold">
-              {item.width} × {item.height} px
+            <dt className="text-zinc-400">Type</dt>
+            <dd className="font-semibold text-white capitalize">
+              {activeKind === 'image' ? 'Photo' : activeKind}
             </dd>
           </div>
-          <div className="flex justify-between gap-3 py-1.5 border-b border-white/[0.06]">
-            <dt className="text-zinc-400">Megapixels</dt>
-            <dd className="font-mono tabular-nums text-white font-semibold">
-              {formatMegapixels(item.width, item.height)}
-            </dd>
-          </div>
+          {activeKind !== 'audio' && (
+            <div className="flex justify-between gap-3 py-1.5 border-b border-white/[0.06]">
+              <dt className="text-zinc-400">Dimensions</dt>
+              <dd className="font-mono tabular-nums text-white font-semibold">
+                {item.width > 0 && item.height > 0
+                  ? `${item.width} × ${item.height} px`
+                  : '—'}
+              </dd>
+            </div>
+          )}
+          {isMediaPlayback && (
+            <div className="flex justify-between gap-3 py-1.5 border-b border-white/[0.06]">
+              <dt className="text-zinc-400">Duration</dt>
+              <dd className="font-mono tabular-nums text-white font-semibold">
+                {item.durationSec && item.durationSec > 0
+                  ? formatMediaDuration(item.durationSec)
+                  : '—'}
+              </dd>
+            </div>
+          )}
+          {activeKind === 'image' && (
+            <div className="flex justify-between gap-3 py-1.5 border-b border-white/[0.06]">
+              <dt className="text-zinc-400">Megapixels</dt>
+              <dd className="font-mono tabular-nums text-white font-semibold">
+                {formatMegapixels(item.width, item.height)}
+              </dd>
+            </div>
+          )}
           <div className="flex justify-between gap-3 py-1.5 border-b border-white/[0.06]">
             <dt className="text-zinc-400">Format</dt>
             <dd className="font-mono text-white font-semibold">{item.format}</dd>
@@ -673,12 +713,13 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
         </dl>
       </div>
 
-      {(onSendToImageEditor ||
-        onSendToGifMaker ||
-        onSendToHumanClassifier ||
-        onSendToGemmaCaptioner ||
-        onSendToImageGen ||
-        onStageInTray) && (
+      {!isMediaPlayback &&
+        (onSendToImageEditor ||
+          onSendToGifMaker ||
+          onSendToHumanClassifier ||
+          onSendToGemmaCaptioner ||
+          onSendToImageGen ||
+          onStageInTray) && (
         <div className="pt-2 border-t border-white/[0.08] space-y-2">
           <div className="text-[11px] font-semibold tracking-wide text-slate-400">
             Send Photo to Studio
@@ -767,8 +808,14 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
         <div>Swipe ← / → · Previous / Next</div>
         <div>Swipe ↓ · Close viewer</div>
         <div>Click / Tap · Hide / Show UI</div>
-        <div>Pinch / Wheel · Zoom 25%–600%</div>
-        <div>H · UI · S · Select · R · Rotate · F · Star</div>
+        {isMediaPlayback ? (
+          <div>Space / K · Play · J / L · ±10s · M · Mute</div>
+        ) : (
+          <>
+            <div>Pinch / Wheel · Zoom 25%–600%</div>
+            <div>H · UI · S · Select · R · Rotate · F · Star</div>
+          </>
+        )}
       </div>
     </>
   ) : null;
@@ -780,7 +827,13 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           key="folder-lightbox-dialog"
           role="dialog"
           aria-modal="true"
-          aria-label={`Image viewer: ${item.filename}`}
+          aria-label={`${
+            activeKind === 'video'
+              ? 'Video player'
+              : activeKind === 'audio'
+                ? 'Audio player'
+                : 'Image viewer'
+          }: ${item.filename}`}
           data-ui-hidden={isUiHidden ? 'true' : 'false'}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -822,11 +875,22 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                   {item.filename}
                 </h2>
                 <span className="sm:hidden text-[11px] font-mono tabular-nums text-zinc-400 leading-tight">
-                  {currentIndex + 1} / {items.length} · {item.width}×{item.height}
+                  {currentIndex + 1} / {items.length}
+                  {activeKind === 'audio'
+                    ? ` · ${item.format}`
+                    : item.width > 0 && item.height > 0
+                      ? ` · ${item.width}×${item.height}`
+                      : ` · ${item.format}`}
                 </span>
                 <span className="hidden md:inline text-xs font-mono tabular-nums text-zinc-400 truncate">
-                  {item.subfolder} · {item.width}×{item.height} px ·{' '}
-                  {formatMegapixels(item.width, item.height)}
+                  {item.subfolder}
+                  {activeKind === 'audio'
+                    ? ` · ${item.format}${item.durationSec ? ` · ${formatMediaDuration(item.durationSec)}` : ''}`
+                    : activeKind === 'video'
+                      ? ` · ${item.format}${
+                          item.width > 0 ? ` · ${item.width}×${item.height}` : ''
+                        }${item.durationSec ? ` · ${formatMediaDuration(item.durationSec)}` : ''}`
+                      : ` · ${item.width}×${item.height} px · ${formatMegapixels(item.width, item.height)}`}
                 </span>
               </div>
             </div>
@@ -858,7 +922,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 </button>
               )}
 
-              {onStageInTray && (
+              {!isMediaPlayback && onStageInTray && (
                 <button
                   type="button"
                   onClick={() => onStageInTray(item)}
@@ -871,7 +935,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 </button>
               )}
 
-              {onSendToImageEditor && (
+              {!isMediaPlayback && onSendToImageEditor && (
                 <button
                   type="button"
                   onClick={() => {
@@ -887,7 +951,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 </button>
               )}
 
-              {onSendToGemmaCaptioner && (
+              {!isMediaPlayback && onSendToGemmaCaptioner && (
                 <button
                   type="button"
                   onClick={() => {
@@ -903,7 +967,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 </button>
               )}
 
-              {onSendToImageGen && (
+              {!isMediaPlayback && onSendToImageGen && (
                 <button
                   type="button"
                   onClick={() => {
@@ -983,57 +1047,80 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               className={`relative flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-hidden transition-all duration-200 touch-none ${
                 isUiHidden
                   ? 'p-0'
-                  : items.length > 1
-                    ? 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-36 sm:pb-[9.5rem]'
-                    : 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-20'
+                  : isMediaPlayback
+                    ? items.length > 1
+                      ? 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-[calc(7.75rem+env(safe-area-inset-bottom))] sm:pb-24'
+                      : 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-6'
+                    : items.length > 1
+                      ? 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-36 sm:pb-[9.5rem]'
+                      : 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-20'
               } ${
-                zoom > 1.01
+                !isMediaPlayback && zoom > 1.01
                   ? isDragging
                     ? 'cursor-grabbing'
                     : 'cursor-grab'
                   : 'cursor-pointer'
               }`}
             >
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={item.id}
-                  initial={{ opacity: 0, scale: 0.985 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.985 }}
-                  transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-                  className="w-full h-full min-w-0 min-h-0 flex items-center justify-center pointer-events-none"
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {(() => {
-                    const isQuarterTurn = Math.abs(item.rotationDeg) % 180 !== 0;
-                    const hasBounds = stageBounds.w > 0 && stageBounds.h > 0;
-                    return (
-                      <img
-                        src={item.previewUrl}
-                        alt={item.filename}
-                        referrerPolicy="no-referrer"
-                        draggable={false}
-                        style={{
-                          transform: `translate3d(${effectiveTx}px, ${effectiveTy}px, 0) scale(${effectiveScale}) rotate(${item.rotationDeg}deg)`,
-                          ...(hasBounds
-                            ? {
-                                maxWidth: isQuarterTurn ? stageBounds.h : stageBounds.w,
-                                maxHeight: isQuarterTurn ? stageBounds.w : stageBounds.h,
-                              }
-                            : {}),
-                        }}
-                        className={`${
-                          hasBounds ? '' : 'max-w-full max-h-full '
-                        }w-auto h-auto object-contain rounded shadow-2xl pointer-events-none ${
-                          isDragging || isSwiping
-                            ? ''
-                            : 'transition-transform duration-180 ease-out'
-                        }`}
-                      />
-                    );
-                  })()}
-                </motion.div>
-              </AnimatePresence>
+              {isMediaPlayback ? (
+                <LightboxMediaPlayer
+                  item={item}
+                  kind={activeKind === 'audio' ? 'audio' : 'video'}
+                  isUiHidden={isUiHidden}
+                  hasMultipleItems={items.length > 1}
+                  autoPlayNext={autoPlayNext}
+                  onToggleAutoPlayNext={() => setAutoPlayNext((v) => !v)}
+                  onEndedNext={() => navigateBy(1)}
+                  onToggleUiHidden={toggleUiHidden}
+                  onMetadata={(meta) => onMediaMetadata?.(item.id, meta)}
+                  stageBounds={stageBounds}
+                  isSwiping={isSwiping}
+                  transformStyle={{
+                    transform: `translate3d(${swipeOffset.x}px, ${swipeOffset.y}px, 0) scale(${pullVisuals.scale})`,
+                  }}
+                />
+              ) : (
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={item.id}
+                    initial={{ opacity: 0, scale: 0.985 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.985 }}
+                    transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+                    className="w-full h-full min-w-0 min-h-0 flex items-center justify-center pointer-events-none"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {(() => {
+                      const isQuarterTurn = Math.abs(item.rotationDeg) % 180 !== 0;
+                      const hasBounds = stageBounds.w > 0 && stageBounds.h > 0;
+                      return (
+                        <img
+                          src={item.previewUrl}
+                          alt={item.filename}
+                          referrerPolicy="no-referrer"
+                          draggable={false}
+                          style={{
+                            transform: `translate3d(${effectiveTx}px, ${effectiveTy}px, 0) scale(${effectiveScale}) rotate(${item.rotationDeg}deg)`,
+                            ...(hasBounds
+                              ? {
+                                  maxWidth: isQuarterTurn ? stageBounds.h : stageBounds.w,
+                                  maxHeight: isQuarterTurn ? stageBounds.w : stageBounds.h,
+                                }
+                              : {}),
+                          }}
+                          className={`${
+                            hasBounds ? '' : 'max-w-full max-h-full '
+                          }w-auto h-auto object-contain rounded shadow-2xl pointer-events-none ${
+                            isDragging || isSwiping
+                              ? ''
+                              : 'transition-transform duration-180 ease-out'
+                          }`}
+                        />
+                      );
+                    })()}
+                  </motion.div>
+                </AnimatePresence>
+              )}
 
               {/* Desktop Prev / Next Overlay Navigation (mobile uses touch swipe gestures) */}
               {items.length > 1 && (
@@ -1097,7 +1184,8 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 )}
               </AnimatePresence>
 
-              {/* Desktop Bottom Floating Zoom & Viewer Controls */}
+              {/* Desktop Bottom Floating Zoom & Viewer Controls (Photos only) */}
+              {!isMediaPlayback && (
               <div
                 data-lightbox-chrome="true"
                 aria-hidden={isUiHidden}
@@ -1263,6 +1351,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                   )}
                 </div>
               </div>
+              )}
             </div>
 
             {/* Desktop Collapsible Right Metadata Sidebar */}
@@ -1329,6 +1418,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               {items.map((thumb) => {
                 const active = thumb.id === item.id;
                 const thumbSelected = Boolean(selectedIds?.has(thumb.id));
+                const thumbKind = getGalleryMediaKind(thumb);
                 return (
                   <button
                     key={thumb.id}
@@ -1339,7 +1429,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                       onSelectItem(thumb);
                     }}
                     aria-label={`View ${thumb.filename}`}
-                    className={`relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition-all cursor-pointer ${
+                    className={`relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition-all cursor-pointer flex items-center justify-center bg-[#18181D] ${
                       active
                         ? 'border-blue-500 scale-105 opacity-100'
                         : thumbSelected
@@ -1347,15 +1437,35 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                           : 'border-transparent opacity-55 hover:opacity-90'
                     }`}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={thumb.thumbnailUrl || thumb.previewUrl}
-                      alt={thumb.filename}
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      decoding="async"
-                      className="w-full h-full object-cover"
-                    />
+                    {thumbKind === 'video' && !thumb.thumbnailUrl ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 text-zinc-200 bg-gradient-to-br from-[#23232D] to-[#111116]">
+                        <Film className="w-4 h-4 text-blue-400" />
+                        <span className="text-[9px] font-mono uppercase">{thumb.format}</span>
+                      </div>
+                    ) : thumbKind === 'audio' ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 text-zinc-200 bg-gradient-to-br from-[#1C2230] to-[#111116]">
+                        <Music className="w-4 h-4 text-emerald-400" />
+                        <span className="text-[9px] font-mono uppercase">{thumb.format}</span>
+                      </div>
+                    ) : (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={thumb.thumbnailUrl || thumb.previewUrl}
+                        alt={thumb.filename}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    {thumbKind === 'video' && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center"
+                      >
+                        <Play className="w-2.5 h-2.5 fill-white ml-0.5" />
+                      </span>
+                    )}
                     {thumbSelected && (
                       <span
                         aria-hidden="true"
@@ -1384,6 +1494,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               <div className="h-14 px-3 border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto">
                 {items.map((thumb) => {
                   const active = thumb.id === item.id;
+                  const thumbKind = getGalleryMediaKind(thumb);
                   return (
                     <button
                       key={`m-${thumb.id}`}
@@ -1394,21 +1505,35 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                         onSelectItem(thumb);
                       }}
                       aria-label={`Jump to ${thumb.filename}`}
-                      className={`relative h-10 rounded overflow-hidden shrink-0 border transition-all cursor-pointer ${
+                      className={`relative h-10 rounded overflow-hidden shrink-0 border transition-all cursor-pointer flex items-center justify-center bg-[#18181D] ${
                         active
                           ? 'w-12 border-blue-500 ring-1 ring-blue-500/60 opacity-100'
                           : 'w-9 border-transparent opacity-55'
                       }`}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={thumb.thumbnailUrl || thumb.previewUrl}
-                        alt={thumb.filename}
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover"
-                      />
+                      {thumbKind === 'video' && !thumb.thumbnailUrl ? (
+                        <Film className="w-4 h-4 text-blue-400" />
+                      ) : thumbKind === 'audio' ? (
+                        <Music className="w-4 h-4 text-emerald-400" />
+                      ) : (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={thumb.thumbnailUrl || thumb.previewUrl}
+                          alt={thumb.filename}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                      {thumbKind === 'video' && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-black/75 text-white flex items-center justify-center"
+                        >
+                          <Play className="w-2 h-2 fill-white ml-px" />
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1431,7 +1556,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 </button>
               )}
 
-              {onSendToImageEditor && (
+              {!isMediaPlayback && onSendToImageEditor && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1445,16 +1570,18 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => onRotateItem(item.id)}
-                className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[10px] font-medium text-zinc-300 active:bg-white/[0.08] cursor-pointer"
-              >
-                <RotateCw className="w-4 h-4" />
-                <span>Rotate</span>
-              </button>
+              {activeKind !== 'audio' && (
+                <button
+                  type="button"
+                  onClick={() => onRotateItem(item.id)}
+                  className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[10px] font-medium text-zinc-300 active:bg-white/[0.08] cursor-pointer"
+                >
+                  <RotateCw className="w-4 h-4" />
+                  <span>Rotate</span>
+                </button>
+              )}
 
-              {items.length > 1 && (
+              {!isMediaPlayback && items.length > 1 && (
                 <button
                   type="button"
                   onClick={() => setIsSlideshow((s) => !s)}

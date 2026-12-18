@@ -22,6 +22,8 @@ import {
   normalizeSmbShareName,
   normalizeSmbSubPath,
   SMB_MAX_SAVED_PROFILES,
+  MAX_SMB_RANGE_CHUNK_BYTES,
+  parseHttpByteRange,
   parseLanSubnetCidr,
   parseLinuxArpTable,
   parseMdnsResponsePacket,
@@ -378,6 +380,7 @@ test('normalizeSmbDirectoryEntryName and classifySmbDirectoryEntries strip ./ pr
     sizeBytes: 204800,
     lastModified: 1730000000000,
     format: 'JPG',
+    mediaKind: 'image',
   });
 });
 
@@ -547,5 +550,98 @@ test('saved SMB settings helpers persist non-secret fields, drop passwords, and 
   });
   assert.equal(recents.length, SMB_MAX_SAVED_PROFILES);
   assert.equal(recents[0].host, '192.168.1.14');
+});
+
+test('classifySmbDirectoryEntries and mapSmbEntriesToGalleryItems support video/audio while keeping non-media separate', () => {
+  const classified = classifySmbDirectoryEntries(
+    [
+      { filename: './photo.jpg', type: 'File', fileSize: 1000, lastWriteTime: 1730000000000 },
+      { filename: './clip.mp4', type: 'File', fileSize: 25000, lastWriteTime: 1730000001000 },
+      { filename: './movie.webm', type: 'File', fileSize: 30000, lastWriteTime: 1730000002000 },
+      { filename: './song.mp3', type: 'File', fileSize: 8000, lastWriteTime: 1730000003000 },
+      { filename: './manual.pdf', type: 'File', fileSize: 4000, lastWriteTime: 1730000004000 },
+      { filename: './bundle.zip', type: 'File', fileSize: 9000, lastWriteTime: 1730000005000 },
+    ],
+    'Media',
+    50,
+    1730000000000
+  );
+
+  assert.equal(classified.imageCount, 4);
+  assert.equal(classified.otherFileCount, 2);
+  assert.deepEqual(
+    classified.otherFiles.map((f) => f.filename),
+    ['bundle.zip', 'manual.pdf']
+  );
+  assert.deepEqual(
+    classified.images.map((i) => ({ name: i.filename, kind: i.mediaKind, format: i.format })),
+    [
+      { name: 'clip.mp4', kind: 'video', format: 'MP4' },
+      { name: 'movie.webm', kind: 'video', format: 'WEBM' },
+      { name: 'photo.jpg', kind: 'image', format: 'JPG' },
+      { name: 'song.mp3', kind: 'audio', format: 'MP3' },
+    ]
+  );
+
+  const items = mapSmbEntriesToGalleryItems(classified.images, {
+    sessionId: '12345678-1234-4123-8123-123456789abc',
+    share: 'MediaShare',
+  });
+  const byName = new Map(items.map((item) => [item.filename, item]));
+  assert.equal(byName.get('photo.jpg')?.mediaKind, 'image');
+  assert.match(byName.get('photo.jpg')?.thumbnailUrl || '', /&thumb=1$/);
+  assert.equal(byName.get('clip.mp4')?.mediaKind, 'video');
+  assert.equal(byName.get('clip.mp4')?.thumbnailUrl, undefined);
+  assert.equal(byName.get('movie.webm')?.thumbnailUrl, undefined);
+  assert.equal(byName.get('song.mp3')?.mediaKind, 'audio');
+  assert.equal(byName.get('song.mp3')?.thumbnailUrl, undefined);
+});
+
+test('parseHttpByteRange validates exact, open-ended, suffix, and invalid Range headers', () => {
+  const fileSize = 50 * 1024 * 1024; // 50 MB
+
+  assert.deepEqual(parseHttpByteRange(null, fileSize), { kind: 'none' });
+  assert.deepEqual(parseHttpByteRange('   ', fileSize), { kind: 'none' });
+
+  // Exact span
+  assert.deepEqual(parseHttpByteRange('bytes=0-1023', fileSize), {
+    kind: 'range',
+    start: 0,
+    end: 1023,
+    contentLength: 1024,
+  });
+
+  // Open-ended range capped at MAX_SMB_RANGE_CHUNK_BYTES (16 MB)
+  assert.deepEqual(parseHttpByteRange('bytes=0-', fileSize), {
+    kind: 'range',
+    start: 0,
+    end: MAX_SMB_RANGE_CHUNK_BYTES - 1,
+    contentLength: MAX_SMB_RANGE_CHUNK_BYTES,
+  });
+
+  // End clamped to EOF
+  assert.deepEqual(parseHttpByteRange(`bytes=${fileSize - 10}-999999999`, fileSize), {
+    kind: 'range',
+    start: fileSize - 10,
+    end: fileSize - 1,
+    contentLength: 10,
+  });
+
+  // Suffix range
+  assert.deepEqual(parseHttpByteRange('bytes=-512', fileSize), {
+    kind: 'range',
+    start: fileSize - 512,
+    end: fileSize - 1,
+    contentLength: 512,
+  });
+
+  // Invalid / multi-range / out-of-bounds / zero-byte file
+  assert.deepEqual(parseHttpByteRange('bytes=0-10, 20-30', fileSize), { kind: 'invalid' });
+  assert.deepEqual(parseHttpByteRange('bytes=-', fileSize), { kind: 'invalid' });
+  assert.deepEqual(parseHttpByteRange('items=0-10', fileSize), { kind: 'invalid' });
+  assert.deepEqual(parseHttpByteRange('bytes=100-50', fileSize), { kind: 'invalid' });
+  assert.deepEqual(parseHttpByteRange(`bytes=${fileSize}-`, fileSize), { kind: 'invalid' });
+  assert.deepEqual(parseHttpByteRange('bytes=-0', fileSize), { kind: 'invalid' });
+  assert.deepEqual(parseHttpByteRange('bytes=0-10', 0), { kind: 'invalid' });
 });
 

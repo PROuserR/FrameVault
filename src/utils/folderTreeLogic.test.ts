@@ -232,3 +232,30 @@ test('indexItemsByFolder groups gallery items by normalized folder path in O(1) 
   assert.deepEqual(index.get('Portraits')?.map((i) => i.id), ['4']);
   assert.equal(index.get('Missing'), undefined);
 });
+
+test('buildFolderTree excludes video and audio items from folder coverUrls mosaic', () => {
+  const items: FolderGalleryItem[] = [
+    {
+      ...makeItem('v1', 'clip.mp4', 'Trips', 5000, '/thumb/v1.webp'),
+      mediaKind: 'video',
+      format: 'MP4',
+    },
+    {
+      ...makeItem('a1', 'song.mp3', 'Trips', 3000, '/thumb/a1.webp'),
+      mediaKind: 'audio',
+      format: 'MP3',
+    },
+    {
+      ...makeItem('i1', 'sunset.jpg', 'Trips', 2000, '/thumb/i1.webp'),
+      mediaKind: 'image',
+      format: 'JPG',
+    },
+  ];
+
+  const tree = buildFolderTree(items, 'Library');
+  const trips = findFolderNode(tree, 'Trips');
+  assert.ok(trips);
+  assert.equal(trips.totalCount, 3);
+  assert.deepEqual(trips.coverUrls, ['/thumb/i1.webp']);
+  assert.deepEqual(tree.coverUrls, ['/thumb/i1.webp']);
+});

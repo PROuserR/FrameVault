@@ -11,10 +11,12 @@
 
 import {
   buildFolderFileSignature,
-  extractImageFormat,
+  extractMediaFormat,
   extractSubfolderPath,
-  isSupportedGalleryImageFile,
+  getGalleryMediaKind,
+  isSupportedGalleryMediaFile,
   type FolderGalleryItem,
+  type GalleryMediaKind,
 } from './folderGalleryLogic';
 
 export type LanInterfaceKind = 'wifi' | 'ethernet' | 'vpn' | 'virtual' | 'other';
@@ -79,6 +81,7 @@ export interface SmbRemoteImageRecord {
   sizeBytes: number;
   lastModified: number;
   format: string;
+  mediaKind?: GalleryMediaKind;
   width?: number;
   height?: number;
 }
@@ -483,7 +486,7 @@ export function classifySmbDirectoryEntries(
           ? rawTime
           : nowMs;
 
-    if (!isSupportedGalleryImageFile({ name: cleanName })) {
+    if (!isSupportedGalleryMediaFile({ name: cleanName })) {
       otherFileCount++;
       if (otherFiles.length >= maxRemainingOtherFiles) {
         otherFilesTruncated = true;
@@ -505,6 +508,7 @@ export function classifySmbDirectoryEntries(
       continue;
     }
 
+    const mediaKind = getGalleryMediaKind({ name: cleanName });
     imageCount++;
     directImageBytes += sizeBytes;
 
@@ -519,7 +523,8 @@ export function classifySmbDirectoryEntries(
       subfolder,
       sizeBytes,
       lastModified,
-      format: extractImageFormat(cleanName),
+      format: extractMediaFormat(cleanName),
+      mediaKind,
     });
   }
 
@@ -735,10 +740,76 @@ export function parseSmb2NegotiateResponse(raw: Uint8Array): Smb2NegotiateInfo |
   };
 }
 
+export const MAX_SMB_RANGE_CHUNK_BYTES = 16 * 1024 * 1024; // 16 MB max window for open-ended Range requests
+
+export type ParsedByteRangeResult =
+  | { kind: 'none' }
+  | { kind: 'invalid' }
+  | { kind: 'range'; start: number; end: number; contentLength: number };
+
+/**
+ * Strictly parses a single HTTP `Range: bytes=start-end` header for seekable media streaming.
+ * Multi-range requests, malformed values, negative offsets, or out-of-bounds spans return `invalid`.
+ * Open-ended ranges (`bytes=start-`) are capped cleanly at `maxOpenEndedChunkBytes` so seeking
+ * releases SMB file handles promptly and bounds per-request stream lifetime.
+ */
+export function parseHttpByteRange(
+  rangeHeader: string | null | undefined,
+  fileSize: number,
+  maxOpenEndedChunkBytes = MAX_SMB_RANGE_CHUNK_BYTES
+): ParsedByteRangeResult {
+  if (!rangeHeader || !rangeHeader.trim()) return { kind: 'none' };
+  if (!Number.isFinite(fileSize) || fileSize <= 0) return { kind: 'invalid' };
+
+  const trimmed = rangeHeader.trim();
+  if (!/^bytes=/i.test(trimmed)) return { kind: 'invalid' };
+  const spec = trimmed.slice(6).trim();
+  if (!spec || spec.includes(',')) return { kind: 'invalid' };
+
+  const match = spec.match(/^(\d*)-(\d*)$/);
+  if (!match) return { kind: 'invalid' };
+
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return { kind: 'invalid' };
+
+  const safeCap = Math.max(64 * 1024, Math.floor(maxOpenEndedChunkBytes));
+  let start = 0;
+  let end = fileSize - 1;
+
+  if (!rawStart && rawEnd) {
+    // Suffix byte-range: bytes=-500 (last 500 bytes)
+    const suffixLen = Number(rawEnd);
+    if (!Number.isSafeInteger(suffixLen) || suffixLen <= 0) return { kind: 'invalid' };
+    start = Math.max(0, fileSize - suffixLen);
+    end = fileSize - 1;
+  } else {
+    start = Number(rawStart);
+    if (!Number.isSafeInteger(start) || start < 0 || start >= fileSize) {
+      return { kind: 'invalid' };
+    }
+    if (rawEnd) {
+      const parsedEnd = Number(rawEnd);
+      if (!Number.isSafeInteger(parsedEnd) || parsedEnd < start) {
+        return { kind: 'invalid' };
+      }
+      end = Math.min(fileSize - 1, parsedEnd);
+    } else {
+      end = Math.min(fileSize - 1, start + safeCap - 1);
+    }
+  }
+
+  return {
+    kind: 'range',
+    start,
+    end,
+    contentLength: end - start + 1,
+  };
+}
+
 /**
  * Converts SMB file records returned from `/api/smb/browse` into Folder Gallery items
- * whose `previewUrl` streams full-resolution originals and `thumbnailUrl` streams
- * compact 640px thumbnails over the opaque server SMB session ID (zero credentials in URLs).
+ * whose `previewUrl` streams full-resolution images/video/audio over the opaque server SMB session ID
+ * (zero credentials in URLs). Only image entries request `&thumb=1`.
  */
 export function mapSmbEntriesToGalleryItems(
   entries: SmbRemoteImageRecord[],
@@ -749,11 +820,12 @@ export function mapSmbEntriesToGalleryItems(
 ): FolderGalleryItem[] {
   const { sessionId, share } = options;
   return entries
-    .filter((entry) => isSupportedGalleryImageFile({ name: entry.filename }))
+    .filter((entry) => isSupportedGalleryMediaFile({ name: entry.filename }))
     .map((entry, idx) => {
       const cleanRel = entry.relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+      const mediaKind = entry.mediaKind || getGalleryMediaKind({ name: entry.filename });
       const fullUrl = `/api/smb/file?sessionId=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(cleanRel)}`;
-      const thumbUrl = `${fullUrl}&thumb=1`;
+      const thumbUrl = mediaKind === 'image' ? `${fullUrl}&thumb=1` : undefined;
       const subfolder =
         entry.subfolder || extractSubfolderPath(`${share}/${cleanRel}`);
       const sig = buildFolderFileSignature(
@@ -768,13 +840,14 @@ export function mapSmbEntriesToGalleryItems(
         relativePath: `${share}/${cleanRel}`,
         subfolder: subfolder || 'Root',
         previewUrl: fullUrl,
-        thumbnailUrl: thumbUrl,
+        ...(thumbUrl ? { thumbnailUrl: thumbUrl } : {}),
         fileSignature: sig,
         width: entry.width || 0,
         height: entry.height || 0,
         sizeBytes: entry.sizeBytes || 0,
         lastModified: entry.lastModified || Date.now(),
-        format: entry.format || extractImageFormat(entry.filename),
+        format: entry.format || extractMediaFormat(entry.filename),
+        mediaKind,
         starred: false,
         rotationDeg: 0,
       };
