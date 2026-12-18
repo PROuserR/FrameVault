@@ -7,6 +7,7 @@ import {
   deleteSmbSession,
   detectLocalLanInterfaces,
   formatFriendlySmbError,
+  getLanDiscoveryContext,
   getSmbSession,
   readSmbShareImage,
 } from './smbService.ts';
@@ -84,9 +85,28 @@ test('readSmbShareImage rejects expired sessions and non-image paths strictly', 
   }
 });
 
-test('detectLocalLanInterfaces returns array and formatFriendlySmbError translates NTSTATUS codes', () => {
+test('detectLocalLanInterfaces and getLanDiscoveryContext prioritize physical Wi-Fi subnets and provide presets', () => {
   const ifaces = detectLocalLanInterfaces();
   assert.ok(Array.isArray(ifaces));
+
+  const ctx = getLanDiscoveryContext([
+    {
+      name: 'wlan0',
+      ip: '192.168.1.25',
+      netmask: '255.255.255.0',
+      interfaceCidr: '192.168.1.0/24',
+      cidr: '192.168.1.0/24',
+      basePrefix: '192.168.1',
+      kind: 'wifi',
+      isPhysicalWifiOrLan: true,
+    },
+  ]);
+  assert.equal(ctx.hasPhysicalWifiOrLan, true);
+  assert.equal(ctx.wifiInterfaceCount, 1);
+  assert.deepEqual(ctx.recommendedSubnets, ['192.168.1.0/24']);
+  assert.ok(ctx.protocols.includes('netbios'));
+  assert.ok(ctx.protocols.includes('ws-discovery'));
+
   assert.match(
     formatFriendlySmbError({ code: 'STATUS_LOGON_FAILURE' }),
     /Authentication failed/

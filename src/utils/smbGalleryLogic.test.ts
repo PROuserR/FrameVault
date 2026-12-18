@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  COMMON_WIFI_SUBNET_PRESETS,
+  buildMdnsPtrQueryPacket,
+  buildNetbiosNodeStatusPacket,
   buildSmb2NegotiatePacket,
   buildVirtualSmbDeviceDescriptor,
+  buildWsDiscoveryProbeXml,
+  classifyNetworkInterfaceKind,
+  computeSweepCidrFromIpAndMask,
   formatSmbUncPath,
   isBlockedSmbHost,
   isValidSmbPort,
@@ -10,9 +16,13 @@ import {
   normalizeSmbShareName,
   normalizeSmbSubPath,
   parseLanSubnetCidr,
+  parseLinuxArpTable,
+  parseMdnsResponsePacket,
+  parseNetbiosNodeStatusResponse,
   parseSmb2DialectName,
   parseSmb2NegotiateResponse,
   parseSmbConnectionInput,
+  parseWsDiscoveryProbeMatch,
 } from './smbGalleryLogic';
 
 test('parseSmbConnectionInput parses smb:// URIs, Windows UNC paths, and host:port strings', () => {
@@ -62,7 +72,7 @@ test('isValidSmbPort only accepts safe SMB ports', () => {
   assert.equal(isValidSmbPort(5432), false);
 });
 
-test('parseLanSubnetCidr validates RFC1918 and CGNAT /24 ranges cleanly', () => {
+test('parseLanSubnetCidr validates RFC1918 and CGNAT /22-/32 ranges cleanly', () => {
   assert.deepEqual(parseLanSubnetCidr('192.168.1.50/24'), {
     basePrefix: '192.168.1',
     cidr: '192.168.1.0/24',
@@ -71,9 +81,151 @@ test('parseLanSubnetCidr validates RFC1918 and CGNAT /24 ranges cleanly', () => 
     basePrefix: '10.20.30',
     cidr: '10.20.30.0/24',
   });
+  assert.deepEqual(parseLanSubnetCidr('192.168.0.10/22'), {
+    basePrefix: '192.168.0',
+    cidr: '192.168.0.0/24',
+  });
   assert.equal(parseLanSubnetCidr('169.254.169.0/24'), null);
   assert.equal(parseLanSubnetCidr('8.8.8.0/24'), null);
   assert.equal(parseLanSubnetCidr('192.168.0.0/16'), null);
+});
+
+test('classifyNetworkInterfaceKind and computeSweepCidrFromIpAndMask detect Wi-Fi vs virtual bridges', () => {
+  assert.equal(classifyNetworkInterfaceKind('wlan0'), 'wifi');
+  assert.equal(classifyNetworkInterfaceKind('wlp3s0'), 'wifi');
+  assert.equal(classifyNetworkInterfaceKind('Wi-Fi'), 'wifi');
+  assert.equal(classifyNetworkInterfaceKind('en0'), 'wifi');
+  assert.equal(classifyNetworkInterfaceKind('eth0'), 'ethernet');
+  assert.equal(classifyNetworkInterfaceKind('docker0'), 'virtual');
+  assert.equal(classifyNetworkInterfaceKind('veth9a12b'), 'virtual');
+  assert.equal(classifyNetworkInterfaceKind('tailscale0'), 'vpn');
+
+  assert.deepEqual(computeSweepCidrFromIpAndMask('192.168.1.88', '255.255.255.0'), {
+    interfaceCidr: '192.168.1.0/24',
+    sweepCidr: '192.168.1.0/24',
+    basePrefix: '192.168.1',
+    prefixLength: 24,
+  });
+  assert.equal(computeSweepCidrFromIpAndMask('169.254.8.1', '255.255.255.255'), null);
+  assert.ok(COMMON_WIFI_SUBNET_PRESETS.some((p) => p.cidr === '192.168.1.0/24'));
+});
+
+test('NetBIOS NBSTAT packet builder and response parser extract device name and workgroup', () => {
+  const req = buildNetbiosNodeStatusPacket(0x1234);
+  assert.equal(req.byteLength, 50);
+  assert.equal(req[47], 0x21); // NBSTAT
+
+  // Synthetic NBSTAT response: header(12) + answer name(0x00 root) + RR(10) + numNames(1) + 2*18 entries
+  const rdataLen = 1 + 2 * 18;
+  const resp = new Uint8Array(12 + 1 + 10 + rdataLen);
+  const view = new DataView(resp.buffer);
+  view.setUint16(0, 0x1234, false);
+  view.setUint16(2, 0x8400, false); // Response
+  view.setUint16(6, 1, false); // ANCOUNT = 1
+
+  let off = 12;
+  resp[off++] = 0x00; // Root name
+  view.setUint16(off, 0x0021, false); // NBSTAT
+  view.setUint16(off + 2, 0x0001, false);
+  view.setUint16(off + 8, rdataLen, false);
+  off += 10;
+
+  resp[off++] = 2; // 2 NetBIOS names
+  const writeNbEntry = (start: number, name: string, suffix: number, flags: number) => {
+    const padded = name.padEnd(15, ' ');
+    for (let i = 0; i < 15; i++) resp[start + i] = padded.charCodeAt(i);
+    resp[start + 15] = suffix;
+    view.setUint16(start + 16, flags, false);
+  };
+  writeNbEntry(off, 'STUDIO-PC', 0x20, 0x0400);
+  writeNbEntry(off + 18, 'WORKGROUP', 0x00, 0x8400);
+
+  const parsed = parseNetbiosNodeStatusResponse(resp);
+  assert.ok(parsed);
+  assert.equal(parsed.deviceName, 'STUDIO-PC');
+  assert.equal(parsed.workgroup, 'WORKGROUP');
+  assert.equal(parsed.hasFileServerService, true);
+});
+
+test('mDNS PTR query builder & response decoder extract hostname, IPv4, port, and model', () => {
+  const query = buildMdnsPtrQueryPacket('_smb._tcp.local');
+  assert.ok(query.byteLength > 20);
+
+  // Build synthetic mDNS response with A record + TXT record
+  // Name: nas.local (03 'nas' 05 'local' 00)
+  const name = [0x03, 0x6e, 0x61, 0x73, 0x05, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x00];
+  const txtData = Array.from(new TextEncoder().encode('model=MacMini'));
+  const srvTarget = name;
+  const resp = new Uint8Array(
+    12 +
+      (name.length + 10 + 4) +
+      (name.length + 10 + 6 + srvTarget.length) +
+      (name.length + 10 + 1 + txtData.length)
+  );
+  const view = new DataView(resp.buffer);
+  view.setUint16(2, 0x8400, false); // DNS response
+  view.setUint16(6, 3, false); // 3 answers
+
+  let off = 12;
+  // A record
+  resp.set(name, off);
+  off += name.length;
+  view.setUint16(off, 1, false);
+  view.setUint16(off + 8, 4, false);
+  off += 10;
+  resp.set([192, 168, 1, 77], off);
+  off += 4;
+
+  // SRV record
+  resp.set(name, off);
+  off += name.length;
+  view.setUint16(off, 33, false);
+  view.setUint16(off + 8, 6 + srvTarget.length, false);
+  off += 10;
+  view.setUint16(off + 4, 445, false);
+  resp.set(srvTarget, off + 6);
+  off += 6 + srvTarget.length;
+
+  // TXT record
+  resp.set(name, off);
+  off += name.length;
+  view.setUint16(off, 16, false);
+  view.setUint16(off + 8, 1 + txtData.length, false);
+  off += 10;
+  resp[off++] = txtData.length;
+  resp.set(txtData, off);
+
+  const decoded = parseMdnsResponsePacket(resp, '192.168.1.77');
+  assert.ok(decoded);
+  assert.equal(decoded.ip, '192.168.1.77');
+  assert.equal(decoded.hostname, 'nas.local');
+  assert.equal(decoded.port, 445);
+  assert.equal(decoded.modelHint, 'MacMini');
+});
+
+test('WS-Discovery parser and Linux ARP table parser extract valid private Wi-Fi devices safely', () => {
+  const probeXml = buildWsDiscoveryProbeXml('1234-5678');
+  assert.match(probeXml, /wsdp:Device/);
+
+  const match = parseWsDiscoveryProbeMatch(
+    '<soap:Envelope><soap:Body><wsd:ProbeMatches><wsd:ProbeMatch><pub:Computer>WORKSTATION-01/Workgroup</pub:Computer></wsd:ProbeMatch></wsd:ProbeMatches></soap:Body></soap:Envelope>',
+    '192.168.1.55'
+  );
+  assert.deepEqual(match, { ip: '192.168.1.55', hostname: 'WORKSTATION-01' });
+
+  const arpSample = [
+    'IP address       HW type     Flags       HW address            Mask     Device',
+    '192.168.1.1      0x1         0x2         aa:bb:cc:dd:ee:01     *        wlan0',
+    '192.168.1.42     0x1         0x2         aa:bb:cc:dd:ee:42     *        wlan0',
+    '169.254.169.254  0x1         0x2         aa:bb:cc:dd:ee:ff     *        eth0',
+    '192.168.1.99     0x1         0x0         00:00:00:00:00:00     *        wlan0',
+  ].join('\n');
+
+  const parsedArp = parseLinuxArpTable(arpSample);
+  assert.equal(parsedArp.length, 2);
+  assert.equal(parsedArp[1].ip, '192.168.1.42');
+  assert.equal(parsedArp[1].interfaceName, 'wlan0');
+  assert.equal(parsedArp[1].interfaceKind, 'wifi');
 });
 
 test('normalizeSmbSubPath and normalizeSmbShareName reject path traversal and bad segments', () => {
@@ -95,7 +247,6 @@ test('SMB2 Negotiate packet builder and response parser decode dialects, securit
   assert.equal(packet[7], 0x42); // B
   assert.equal(parseSmb2DialectName(0x0311), 'SMB 3.1.1');
 
-  // Craft a synthetic valid SMB2 NEGOTIATE response (4 NetBIOS + 64 header + 65 body)
   const resp = new Uint8Array(4 + 64 + 65);
   const view = new DataView(resp.buffer);
   resp[3] = 64 + 65;
@@ -104,14 +255,14 @@ test('SMB2 Negotiate packet builder and response parser decode dialects, securit
   resp[6] = 0x4d;
   resp[7] = 0x42;
   view.setUint16(4 + 4, 64, true);
-  view.setUint32(4 + 8, 0, true); // STATUS_SUCCESS
-  view.setUint16(4 + 12, 0x0000, true); // SMB2 NEGOTIATE
+  view.setUint32(4 + 8, 0, true);
+  view.setUint16(4 + 12, 0x0000, true);
 
   const body = 4 + 64;
-  view.setUint16(body + 0, 65, true); // Response StructureSize
-  view.setUint16(body + 2, 0x01, true); // SecurityMode: signing enabled
-  view.setUint16(body + 4, 0x0311, true); // SMB 3.1.1
-  view.setUint32(body + 32, 8 * 1024 * 1024, true); // MaxReadSize
+  view.setUint16(body + 0, 65, true);
+  view.setUint16(body + 2, 0x01, true);
+  view.setUint16(body + 4, 0x0311, true);
+  view.setUint32(body + 32, 8 * 1024 * 1024, true);
 
   const parsed = parseSmb2NegotiateResponse(resp);
   assert.ok(parsed);
@@ -164,5 +315,6 @@ test('buildVirtualSmbDeviceDescriptor returns valid SMB 3.1.1 studio NAS descrip
   assert.equal(device.hostname, 'Studio-NAS.local');
   assert.equal(device.dialect, 'SMB 3.1.1');
   assert.equal(device.port, 445);
+  assert.equal(device.interfaceKind, 'wifi');
   assert.deepEqual(device.suggestedShares, ['Curated_Atelier', 'Editorial_Selects']);
 });

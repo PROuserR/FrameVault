@@ -491,14 +491,24 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
       '/api/smb/discover': {
         get: {
           tags: ['SMB Gallery'],
-          summary: 'Detect active local network interfaces for SMB subnet scanning',
-          responses: { '200': { description: 'Detected IPv4 LAN interfaces and CIDR ranges.' } },
+          summary: 'Detect local Wi-Fi/LAN network interfaces and discovery runtime context',
+          responses: { '200': { description: 'Prioritized IPv4 Wi-Fi/LAN interfaces, presets, and runtimeContext.' } },
         },
         post: {
           tags: ['SMB Gallery'],
-          summary: 'Scan LAN subnet or target host for SMB file-sharing services (port 445)',
-          requestBody: jsonBody({ type: 'object', properties: { subnetCidr: { type: 'string' }, targetHost: { type: 'string' }, port: { type: 'integer' } } }),
-          responses: { '200': { description: 'Discovered SMB hosts.' } },
+          summary: 'Scan Wi-Fi/LAN subnets or a target host for SMB devices via TCP 445/139, mDNS, NetBIOS NBSTAT, WS-Discovery, and ARP',
+          requestBody: jsonBody({
+            type: 'object',
+            properties: {
+              subnetCidr: { type: 'string' },
+              subnets: { type: 'array', items: { type: 'string' } },
+              targetHost: { type: 'string' },
+              port: { type: 'integer' },
+              includePort139: { type: 'boolean' },
+              includeCommonWifiSubnets: { type: 'boolean' },
+            },
+          }),
+          responses: { '200': { description: 'Discovered SMB hosts with dialect, NetBIOS, mDNS, and interface metadata.' } },
         },
       },
       '/api/smb/shares': {

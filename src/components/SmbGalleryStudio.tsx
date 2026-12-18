@@ -38,6 +38,7 @@ import {
   Star,
   Unplug,
   Users,
+  Wifi,
   X,
   ZoomIn,
   ZoomOut,
@@ -64,10 +65,12 @@ import {
   toggleListSortColumn,
 } from '../utils/folderGalleryLogic';
 import {
+  COMMON_WIFI_SUBNET_PRESETS,
   DEFAULT_COMMON_SMB_SHARES,
   formatSmbUncPath,
   mapSmbEntriesToGalleryItems,
   parseSmbConnectionInput,
+  type LanInterfaceKind,
   type SmbDiscoveredDevice,
   type SmbRemoteImageRecord,
   type SmbShareProbeResult,
@@ -88,8 +91,20 @@ import { MarqueeSelectionBox } from './MarqueeSelectionBox';
 interface LanInterfaceInfo {
   name: string;
   ip: string;
+  netmask?: string;
+  interfaceCidr?: string;
   cidr: string;
   basePrefix: string;
+  kind?: LanInterfaceKind;
+  isPhysicalWifiOrLan?: boolean;
+}
+
+interface LanRuntimeContextInfo {
+  isCloudOrIsolatedHost: boolean;
+  hasPhysicalWifiOrLan: boolean;
+  wifiInterfaceCount: number;
+  recommendedSubnets: string[];
+  protocols: string[];
 }
 
 interface SmbGalleryStudioProps {
@@ -131,10 +146,14 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
 }) => {
   // Discovery & Connection State
   const [interfaces, setInterfaces] = useState<LanInterfaceInfo[]>([]);
-  const [subnetCidr, setSubnetCidr] = useState<string>('');
+  const [runtimeContext, setRuntimeContext] = useState<LanRuntimeContextInfo | null>(null);
+  const [subnetCidr, setSubnetCidr] = useState<string>('192.168.1.0/24');
+  const [directProbeHost, setDirectProbeHost] = useState<string>('');
+  const [includePort139, setIncludePort139] = useState<boolean>(false);
   const [discoveredDevices, setDiscoveredDevices] = useState<SmbDiscoveredDevice[]>([]);
   const [scanSummaryText, setScanSummaryText] = useState<string>('');
   const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
+  const [isProbingDirectHost, setIsProbingDirectHost] = useState<boolean>(false);
 
   const [uncInput, setUncInput] = useState<string>('');
   const [host, setHost] = useState<string>('');
@@ -186,16 +205,23 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     activeSessionIdRef.current = sessionId;
   }, [sessionId]);
 
-  // Fetch detected LAN interfaces once on mount
+  // Fetch detected Wi-Fi / LAN interfaces once on mount
   useEffect(() => {
     let cancelled = false;
     fetch('/api/smb/discover')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (cancelled || !data || !Array.isArray(data.interfaces)) return;
-        setInterfaces(data.interfaces);
-        if (data.interfaces[0]?.cidr) {
-          setSubnetCidr((prev) => prev || data.interfaces[0].cidr);
+        if (cancelled || !data) return;
+        if (Array.isArray(data.interfaces)) {
+          setInterfaces(data.interfaces);
+        }
+        if (data.runtimeContext) {
+          setRuntimeContext(data.runtimeContext);
+        }
+        if (data.interfaces?.[0]?.cidr) {
+          setSubnetCidr(data.interfaces[0].cidr);
+        } else if (data.runtimeContext?.recommendedSubnets?.[0]) {
+          setSubnetCidr(data.runtimeContext.recommendedSubnets[0]);
         }
       })
       .catch(() => {
@@ -265,7 +291,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     onNotify?.(`Selected ${device.hostname || device.ip} (${device.dialect}).`);
   };
 
-  const handleScanLan = async () => {
+  const handleScanLan = async (cidrOverride?: string) => {
+    const activeSubnet = (cidrOverride ?? subnetCidr).trim();
+    if (cidrOverride) setSubnetCidr(cidrOverride);
     setIsDiscovering(true);
     setSmbError(null);
     setIsVirtualDemo(false);
@@ -274,8 +302,10 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          subnetCidr: subnetCidr.trim() || undefined,
+          subnetCidr: activeSubnet || undefined,
           port,
+          includePort139,
+          includeCommonWifiSubnets: !activeSubnet,
         }),
       });
       const data = await res.json();
@@ -288,6 +318,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       if (Array.isArray(data.interfaces) && data.interfaces.length > 0) {
         setInterfaces(data.interfaces);
       }
+      if (data.runtimeContext) {
+        setRuntimeContext(data.runtimeContext);
+      }
 
       const scannedLabel =
         data.scannedSubnets?.length > 0
@@ -299,7 +332,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         handleSelectDevice(found[0]);
       } else {
         setScanSummaryText(
-          `No external port 445 responders found on ${scannedLabel}. Connect by UNC/IP directly or test with Simulate Studio NAS.`
+          `No SMB responders found on ${scannedLabel}. Try another Wi-Fi subnet preset, probe a .local hostname directly, or click Simulate Studio NAS.`
         );
       }
     } catch (err: unknown) {
@@ -308,6 +341,57 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       onNotify?.(msg);
     } finally {
       setIsDiscovering(false);
+    }
+  };
+
+  const handleProbeDirectHost = async () => {
+    const cleanTarget = directProbeHost.trim();
+    if (!cleanTarget) {
+      setSmbError('Enter a Wi-Fi IP (e.g. 192.168.1.42) or hostname (e.g. Studio-NAS.local) to probe.');
+      return;
+    }
+    setIsProbingDirectHost(true);
+    setSmbError(null);
+    setIsVirtualDemo(false);
+    try {
+      const res = await fetch('/api/smb/discover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetHost: cleanTarget,
+          port,
+          includePort139,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Direct SMB host probe failed.');
+      }
+
+      const found: SmbDiscoveredDevice[] = Array.isArray(data.devices) ? data.devices : [];
+      if (found.length > 0) {
+        setDiscoveredDevices((prev) => {
+          const merged = [...found];
+          for (const item of prev) {
+            if (!merged.some((d) => d.id === item.id)) merged.push(item);
+          }
+          return merged;
+        });
+        setScanSummaryText(
+          `Verified ${found[0].hostname || found[0].ip} (${found[0].dialect}) on port ${found[0].port} in ${data.durationMs} ms`
+        );
+        handleSelectDevice(found[0]);
+      } else {
+        setScanSummaryText(
+          `No SMB2/SMB3 response from ${cleanTarget} on port ${port}${includePort139 ? ' or 139' : ''} (${data.durationMs} ms).`
+        );
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Direct SMB host probe failed.';
+      setSmbError(msg);
+      onNotify?.(msg);
+    } finally {
+      setIsProbingDirectHost(false);
     }
   };
 
@@ -780,23 +864,24 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       {/* Discovery & SMB Connection Workbench */}
       {(!isConnected || showConnectionWorkbench) && (
         <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl divide-y divide-[#E2E2DF]/75 dark:divide-white/[0.06] overflow-hidden">
-          {/* Section 1: Network Device Discovery */}
+          {/* Section 1: Wi-Fi & LAN SMB Device Discovery */}
           <div className="p-5 sm:p-6 space-y-4">
             <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
               <div className="space-y-1 min-w-0">
-                <h2 className="text-sm sm:text-base font-display font-bold text-[#111113] dark:text-[#F4F4F6]">
-                  1. Discover Devices on Your Network
+                <h2 className="text-sm sm:text-base font-display font-bold text-[#111113] dark:text-[#F4F4F6] flex items-center gap-2">
+                  <Wifi className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>1. Detect SMB Devices on Local Wi-Fi &amp; LAN</span>
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Probes local IPv4 subnets on TCP port 445 (SMB2/SMB3 Negotiate) and listens for mDNS{' '}
-                  <span className="font-mono">_smb._tcp.local</span> responders.
+                  Auto-detects Wi-Fi adapters and combines TCP 445 SMB2/SMB3 Negotiate, mDNS{' '}
+                  <span className="font-mono">_smb._tcp.local</span>, NetBIOS (UDP 137), WS-Discovery (UDP 3702), and ARP neighbor cache.
                 </p>
               </div>
 
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
                 <div className="flex items-center gap-1.5">
                   <label htmlFor="smb-subnet-input" className="sr-only">
-                    LAN Subnet CIDR
+                    Wi-Fi / LAN Subnet CIDR
                   </label>
                   <input
                     id="smb-subnet-input"
@@ -804,14 +889,14 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                     value={subnetCidr}
                     onChange={(e) => setSubnetCidr(e.target.value)}
                     placeholder="192.168.1.0/24"
-                    aria-label="LAN Subnet CIDR"
+                    aria-label="Wi-Fi or LAN Subnet CIDR"
                     className="w-36 h-9 px-3 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-mono text-[#111113] dark:text-[#F4F4F6] placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
 
                 <button
                   type="button"
-                  onClick={handleScanLan}
+                  onClick={() => handleScanLan()}
                   disabled={isDiscovering}
                   className="inline-flex items-center gap-1.5 h-9 px-3.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
@@ -820,7 +905,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                   ) : (
                     <Network className="w-3.5 h-3.5" />
                   )}
-                  <span>{isDiscovering ? 'Probing 445...' : 'Scan LAN'}</span>
+                  <span>{isDiscovering ? 'Scanning Wi-Fi...' : 'Scan Wi-Fi / LAN'}</span>
                 </button>
 
                 <button
@@ -834,15 +919,117 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
               </div>
             </div>
 
-            {(interfaces.length > 0 || scanSummaryText) && (
-              <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+            {/* Detected Network Adapters + Common Home Wi-Fi Subnets + Direct .local Probe */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {interfaces.length > 0 && (
-                  <span>
-                    Active LAN: {interfaces.map((i) => `${i.name} (${i.ip})`).join(' · ')}
-                  </span>
+                  <>
+                    <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mr-1">
+                      Adapters:
+                    </span>
+                    {interfaces.map((iface) => {
+                      const active = subnetCidr.trim() === iface.cidr;
+                      const kindTag =
+                        iface.kind === 'wifi'
+                          ? 'Wi-Fi'
+                          : iface.kind === 'ethernet'
+                            ? 'LAN'
+                            : iface.kind === 'vpn'
+                              ? 'VPN'
+                              : 'Net';
+                      return (
+                        <button
+                          key={`${iface.name}-${iface.cidr}`}
+                          type="button"
+                          onClick={() => setSubnetCidr(iface.cidr)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60'
+                          }`}
+                        >
+                          <span className="font-sans font-semibold">{kindTag}</span>
+                          <span>{iface.name}</span>
+                          <span className="opacity-80">({iface.cidr})</span>
+                        </button>
+                      );
+                    })}
+                  </>
                 )}
-                {interfaces.length > 0 && scanSummaryText && <span aria-hidden="true"> · </span>}
-                {scanSummaryText && <span>{scanSummaryText}</span>}
+
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 ml-0.5 mr-1">
+                  Wi-Fi Presets:
+                </span>
+                {COMMON_WIFI_SUBNET_PRESETS.slice(0, 5).map((preset) => {
+                  const active = subnetCidr.trim() === preset.cidr;
+                  return (
+                    <button
+                      key={preset.cidr}
+                      type="button"
+                      onClick={() => setSubnetCidr(preset.cidr)}
+                      title={preset.label}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#111113] dark:bg-white text-white dark:text-[#111113] font-semibold'
+                          : 'bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-zinc-600 dark:text-zinc-300 hover:border-blue-500/60'
+                      }`}
+                    >
+                      {preset.cidr}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Direct Hostname / .local / IP Probe & Port 139 fallback */}
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400 cursor-pointer whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={includePort139}
+                    onChange={(e) => setIncludePort139(e.target.checked)}
+                    className="accent-blue-600"
+                  />
+                  <span>Also check port 139</span>
+                </label>
+
+                <label htmlFor="smb-direct-probe-input" className="sr-only">
+                  Probe single Wi-Fi IP or .local hostname
+                </label>
+                <input
+                  id="smb-direct-probe-input"
+                  type="text"
+                  value={directProbeHost}
+                  onChange={(e) => setDirectProbeHost(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleProbeDirectHost();
+                    }
+                  }}
+                  placeholder="MacBook.local or 192.168.1.42"
+                  className="w-48 h-8 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-mono text-[#111113] dark:text-[#F4F4F6] placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                <button
+                  type="button"
+                  onClick={handleProbeDirectHost}
+                  disabled={isProbingDirectHost}
+                  className="h-8 px-2.5 rounded-lg bg-[#EEEEEC] dark:bg-[#18181D] border border-[#D5D5D0] dark:border-white/[0.12] hover:border-blue-500/60 disabled:opacity-50 text-[11px] font-semibold text-[#111113] dark:text-[#F4F4F6] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {isProbingDirectHost ? 'Probing...' : 'Probe Host'}
+                </button>
+              </div>
+            </div>
+
+            {runtimeContext?.isCloudOrIsolatedHost && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300/90 bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-500/20 rounded-xl px-3.5 py-2.5 leading-relaxed">
+                This session is currently served from an isolated/cloud host with no physical Wi-Fi adapter attached. To detect real Macs, Windows shares, or NAS drives on your home Wi-Fi (<span className="font-mono">192.168.x.x</span>), run FrameVault locally (<span className="font-mono">npm run dev</span>) on your Wi-Fi computer—or click{' '}
+                <span className="font-semibold">Simulate Studio NAS</span> to test the full SMB gallery workflow right now.
+              </p>
+            )}
+
+            {scanSummaryText && (
+              <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                {scanSummaryText}
               </p>
             )}
 
@@ -854,6 +1041,27 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {discoveredDevices.map((dev) => {
                   const isSelectedDev =
                     host === dev.ip || host.toLowerCase() === dev.hostname.toLowerCase();
+                  const methodSummary = (dev.discoveryMethods && dev.discoveryMethods.length > 0
+                    ? dev.discoveryMethods
+                    : [dev.discoverySource]
+                  )
+                    .map((m) =>
+                      m === 'mdns'
+                        ? 'mDNS'
+                        : m === 'netbios'
+                          ? 'NetBIOS'
+                          : m === 'ws-discovery'
+                            ? 'WS-Discovery'
+                            : m === 'tcp-139'
+                              ? 'Port 139'
+                              : m === 'arp'
+                                ? 'ARP'
+                                : m === 'virtual-demo'
+                                  ? 'Simulated Wi-Fi'
+                                  : 'TCP 445'
+                    )
+                    .join(' · ');
+
                   return (
                     <div
                       key={dev.id}
@@ -884,6 +1092,12 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                               ? 'Signing Supported'
                               : 'Open LAN'}
                         </p>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                          {dev.interfaceName ? `${dev.interfaceName} · ` : ''}
+                          {methodSummary}
+                          {dev.netbiosWorkgroup ? ` · ${dev.netbiosWorkgroup}` : ''}
+                          {dev.modelHint ? ` · ${dev.modelHint}` : ''}
+                        </p>
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#E2E2DF]/70 dark:border-white/[0.06]">
@@ -909,7 +1123,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             ) : (
               <div className="rounded-xl border border-dashed border-[#D5D5D0] dark:border-white/[0.12] bg-[#F6F6F4]/60 dark:bg-[#09090B]/45 px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                  Run <span className="font-semibold text-[#111113] dark:text-[#F4F4F6]">Scan LAN</span> on a local network with a Mac, Windows share, Samba server, or NAS—or click{' '}
+                  Pick a Wi-Fi subnet preset or enter your router range and click{' '}
+                  <span className="font-semibold text-[#111113] dark:text-[#F4F4F6]">Scan Wi-Fi / LAN</span> to discover Macs, Windows shares, Samba servers, or NAS drives—or click{' '}
                   <span className="font-semibold text-[#111113] dark:text-[#F4F4F6]">Simulate Studio NAS</span> to preview an SMB 3.1.1 device right now.
                 </p>
               </div>

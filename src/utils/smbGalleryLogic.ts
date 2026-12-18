@@ -17,13 +17,27 @@ import {
   type FolderGalleryItem,
 } from './folderGalleryLogic';
 
-export type SmbDiscoverySource = 'tcp-445' | 'mdns' | 'netbios' | 'manual' | 'virtual-demo';
+export type LanInterfaceKind = 'wifi' | 'ethernet' | 'vpn' | 'virtual' | 'other';
+
+export type SmbDiscoverySource =
+  | 'tcp-445'
+  | 'tcp-139'
+  | 'mdns'
+  | 'netbios'
+  | 'ws-discovery'
+  | 'arp'
+  | 'manual'
+  | 'virtual-demo';
 
 export interface SmbDiscoveredDevice {
   id: string;
   ip: string;
   hostname: string;
   netbiosName?: string;
+  netbiosWorkgroup?: string;
+  modelHint?: string;
+  interfaceName?: string;
+  interfaceKind?: LanInterfaceKind;
   port: number;
   dialect: string;
   dialectCode: number;
@@ -32,8 +46,23 @@ export interface SmbDiscoveredDevice {
   signingRequired: boolean;
   latencyMs: number;
   discoverySource: SmbDiscoverySource;
+  discoveryMethods?: SmbDiscoverySource[];
   suggestedShares: string[];
 }
+
+export interface WifiSubnetPreset {
+  cidr: string;
+  label: string;
+}
+
+export const COMMON_WIFI_SUBNET_PRESETS: readonly WifiSubnetPreset[] = [
+  { cidr: '192.168.1.0/24', label: '192.168.1.x · Home Wi-Fi' },
+  { cidr: '192.168.0.0/24', label: '192.168.0.x · Standard Router' },
+  { cidr: '192.168.50.0/24', label: '192.168.50.x · ASUS Wi-Fi' },
+  { cidr: '10.0.0.0/24', label: '10.0.0.x · Apple / Xfinity' },
+  { cidr: '192.168.68.0/24', label: '192.168.68.x · Mesh Wi-Fi' },
+  { cidr: '172.20.10.0/24', label: '172.20.10.x · Phone Hotspot' },
+] as const;
 
 export interface SmbShareProbeResult {
   share: string;
@@ -145,29 +174,98 @@ export function isBlockedSmbHost(rawHost: string): boolean {
   return false;
 }
 
-/** Validates an optional `/24` IPv4 LAN CIDR for active discovery sweeps. */
+/** Classifies an OS network adapter name into Wi-Fi, Ethernet, VPN, or virtual bridge. */
+export function classifyNetworkInterfaceKind(rawName: string): LanInterfaceKind {
+  const name = (rawName || '').trim().toLowerCase();
+  if (!name) return 'other';
+
+  if (
+    /^(docker|veth|br-|virbr|vboxnet|vmnet|vethernet|wsl|cni|flannel|podman|kube|hyperv|bridge)/i.test(
+      name
+    )
+  ) {
+    return 'virtual';
+  }
+  if (/^(tun|tap|utun|wg|tailscale|zerotier|ppp|nordlynx|proton|mullvad)/i.test(name)) {
+    return 'vpn';
+  }
+  if (
+    /^(wl|wlan|wlp|wlx|wifi|wi-fi|ath|ra\d|airport|en0$)/i.test(name) ||
+    name.includes('wi-fi') ||
+    name.includes('wifi') ||
+    name.includes('wireless') ||
+    name.includes('wlan')
+  ) {
+    return 'wifi';
+  }
+  if (/^(eth|enp|eno|ens|enx|en\d|em\d|ethernet|lan)/i.test(name)) {
+    return 'ethernet';
+  }
+  return 'other';
+}
+
+export function isPrivateLanIpv4(octets: number[]): boolean {
+  if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
+    return false;
+  }
+  const [a, b] = octets;
+  if (a === 127 || a === 0 || (a === 169 && b === 254) || a >= 224) return false;
+  return (
+    a === 10 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+/** Converts dotted IPv4 + optional netmask into interface CIDR and a safe `/24` LAN sweep block. */
+export function computeSweepCidrFromIpAndMask(
+  ip: string,
+  netmask?: string
+): { interfaceCidr: string; sweepCidr: string; basePrefix: string; prefixLength: number } | null {
+  const parts = (ip || '').trim().split('.').map((n) => Number(n));
+  if (!isPrivateLanIpv4(parts)) return null;
+
+  let prefixLength = 24;
+  if (netmask) {
+    const maskParts = netmask.trim().split('.').map((n) => Number(n));
+    if (maskParts.length === 4 && maskParts.every((o) => Number.isInteger(o) && o >= 0 && o <= 255)) {
+      const bits = maskParts
+        .map((o) => o.toString(2).padStart(8, '0'))
+        .join('');
+      if (/^1*0*$/.test(bits)) {
+        prefixLength = bits.indexOf('0') === -1 ? 32 : bits.indexOf('0');
+      }
+    }
+  }
+
+  const basePrefix = `${parts[0]}.${parts[1]}.${parts[2]}`;
+  const ipNum = ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+  const maskNum = prefixLength === 0 ? 0 : (0xffffffff << (32 - prefixLength)) >>> 0;
+  const netNum = (ipNum & maskNum) >>> 0;
+  const netIp = `${(netNum >>> 24) & 0xff}.${(netNum >>> 16) & 0xff}.${(netNum >>> 8) & 0xff}.${netNum & 0xff}`;
+
+  return {
+    interfaceCidr: `${netIp}/${prefixLength}`,
+    sweepCidr: `${basePrefix}.0/24`,
+    basePrefix,
+    prefixLength,
+  };
+}
+
+/** Validates an optional IPv4 LAN CIDR (`/22`–`/32` or bare LAN IP, swept safely over its `/24` host block). */
 export function parseLanSubnetCidr(rawCidr: string): { basePrefix: string; cidr: string } | null {
   const trimmed = (rawCidr || '').trim();
   const match = trimmed.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
   if (!match) return null;
 
   const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])];
-  if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return null;
+  if (!isPrivateLanIpv4(octets)) return null;
 
   const prefixLen = match[5] ? Number(match[5]) : 24;
-  if (!Number.isInteger(prefixLen) || prefixLen < 24 || prefixLen > 32) return null;
+  if (!Number.isInteger(prefixLen) || prefixLen < 22 || prefixLen > 32) return null;
 
   const [a, b, c] = octets;
-  if (a === 127 || a === 0 || (a === 169 && b === 254) || a >= 224) return null;
-
-  // Confine LAN discovery sweeps strictly to private RFC1918 or CGNAT subnets
-  const isPrivate =
-    a === 10 ||
-    (a === 192 && b === 168) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 100 && b >= 64 && b <= 127);
-  if (!isPrivate) return null;
-
   return {
     basePrefix: `${a}.${b}.${c}`,
     cidr: `${a}.${b}.${c}.0/24`,
@@ -466,6 +564,10 @@ export function buildVirtualSmbDeviceDescriptor(): SmbDiscoveredDevice {
     ip: '192.168.1.42',
     hostname: 'Studio-NAS.local',
     netbiosName: 'STUDIO-NAS',
+    netbiosWorkgroup: 'WORKGROUP',
+    modelHint: 'Synology DS923+ · Wi-Fi 6 Bridge',
+    interfaceName: 'Wi-Fi',
+    interfaceKind: 'wifi',
     port: 445,
     dialect: 'SMB 3.1.1',
     dialectCode: 0x0311,
@@ -474,6 +576,364 @@ export function buildVirtualSmbDeviceDescriptor(): SmbDiscoveredDevice {
     signingRequired: false,
     latencyMs: 6,
     discoverySource: 'virtual-demo',
+    discoveryMethods: ['mdns', 'netbios', 'tcp-445'],
     suggestedShares: ['Curated_Atelier', 'Editorial_Selects'],
   };
+}
+
+export interface NetbiosNameEntry {
+  name: string;
+  suffix: number;
+  isGroup: boolean;
+  isActive: boolean;
+}
+
+export interface NetbiosNodeStatusInfo {
+  deviceName?: string;
+  workgroup?: string;
+  hasFileServerService: boolean;
+  names: NetbiosNameEntry[];
+}
+
+/**
+ * Builds an RFC 1002 NetBIOS Name Service (UDP 137) wildcard `*` NBSTAT request packet.
+ */
+export function buildNetbiosNodeStatusPacket(transactionId = 0x4656): Uint8Array {
+  // Encoded `*` (0x2A followed by 15 x 0x00) in Half-ASCII = 'CK' + 30 x 'A'
+  const wildcardEncoded = 'CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  const packet = new Uint8Array(50);
+  const view = new DataView(packet.buffer);
+  view.setUint16(0, transactionId & 0xffff, false);
+  view.setUint16(2, 0x0000, false); // Standard query
+  view.setUint16(4, 1, false); // Questions: 1
+  // Answer / Authority / Additional = 0
+
+  // Question Name: length 32 + 32 ASCII bytes + terminating 0x00
+  packet[12] = 32;
+  for (let i = 0; i < 32; i++) {
+    packet[13 + i] = wildcardEncoded.charCodeAt(i);
+  }
+  packet[45] = 0x00;
+  view.setUint16(46, 0x0021, false); // QTYPE = NBSTAT (33)
+  view.setUint16(48, 0x0001, false); // QCLASS = IN (1)
+  return packet;
+}
+
+function readDnsNameSafely(
+  buf: Uint8Array,
+  startOffset: number
+): { name: string; nextOffset: number } | null {
+  const labels: string[] = [];
+  let offset = startOffset;
+  let jumped = false;
+  let nextOffset = startOffset;
+  const visited = new Set<number>();
+
+  while (offset < buf.byteLength) {
+    if (visited.has(offset)) return null;
+    visited.add(offset);
+
+    const len = buf[offset];
+    if (len === 0) {
+      if (!jumped) nextOffset = offset + 1;
+      return { name: labels.join('.'), nextOffset };
+    }
+    if ((len & 0xc0) === 0xc0) {
+      if (offset + 1 >= buf.byteLength) return null;
+      const ptr = ((len & 0x3f) << 8) | buf[offset + 1];
+      if (!jumped) nextOffset = offset + 2;
+      offset = ptr;
+      jumped = true;
+      continue;
+    }
+    if ((len & 0xc0) !== 0 || offset + 1 + len > buf.byteLength || labels.length > 32) {
+      return null;
+    }
+    let seg = '';
+    for (let i = 0; i < len; i++) {
+      seg += String.fromCharCode(buf[offset + 1 + i]);
+    }
+    labels.push(seg);
+    offset += 1 + len;
+    if (!jumped) nextOffset = offset;
+  }
+
+  return null;
+}
+
+/**
+ * Parses an incoming NetBIOS NBSTAT (UDP 137) Node Status response to extract machine name & workgroup.
+ */
+export function parseNetbiosNodeStatusResponse(raw: Uint8Array): NetbiosNodeStatusInfo | null {
+  if (!raw || raw.byteLength < 14) return null;
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const flags = view.getUint16(2, false);
+  const anCount = view.getUint16(6, false);
+  if ((flags & 0x8000) === 0 || anCount < 1) return null;
+
+  let offset = 12;
+  const qdCount = view.getUint16(4, false);
+  for (let i = 0; i < qdCount; i++) {
+    const qName = readDnsNameSafely(raw, offset);
+    if (!qName || qName.nextOffset + 4 > raw.byteLength) return null;
+    offset = qName.nextOffset + 4;
+  }
+
+  for (let a = 0; a < anCount; a++) {
+    const rName = readDnsNameSafely(raw, offset);
+    if (!rName || rName.nextOffset + 10 > raw.byteLength) return null;
+    offset = rName.nextOffset;
+
+    const rType = view.getUint16(offset, false);
+    const rdLength = view.getUint16(offset + 8, false);
+    offset += 10;
+    if (offset + rdLength > raw.byteLength) return null;
+
+    if (rType === 0x0021 && rdLength >= 1) {
+      const numNames = raw[offset];
+      const namesOffset = offset + 1;
+      const entries: NetbiosNameEntry[] = [];
+      let deviceName: string | undefined;
+      let workgroup: string | undefined;
+      let hasFileServerService = false;
+
+      for (let i = 0; i < numNames; i++) {
+        const entryStart = namesOffset + i * 18;
+        if (entryStart + 18 > offset + rdLength) break;
+
+        let rawName = '';
+        for (let j = 0; j < 15; j++) {
+          const ch = raw[entryStart + j];
+          if (ch >= 0x20 && ch <= 0x7e) rawName += String.fromCharCode(ch);
+        }
+        const cleanName = rawName.trim();
+        const suffix = raw[entryStart + 15];
+        const nameFlags = view.getUint16(entryStart + 16, false);
+        const isGroup = (nameFlags & 0x8000) !== 0;
+        const isActive = (nameFlags & 0x0400) !== 0;
+
+        if (!cleanName || cleanName.startsWith('__MSBROWSE__')) continue;
+        entries.push({ name: cleanName, suffix, isGroup, isActive });
+
+        if (!isGroup && suffix === 0x20) {
+          hasFileServerService = true;
+          if (!deviceName) deviceName = cleanName;
+        } else if (!isGroup && suffix === 0x00 && !deviceName) {
+          deviceName = cleanName;
+        } else if (isGroup && suffix === 0x00 && !workgroup) {
+          workgroup = cleanName;
+        }
+      }
+
+      if (entries.length > 0) {
+        return { deviceName, workgroup, hasFileServerService, names: entries };
+      }
+    }
+
+    offset += rdLength;
+  }
+
+  return null;
+}
+
+export interface MdnsDiscoveredRecord {
+  ip: string;
+  hostname?: string;
+  serviceInstance?: string;
+  port?: number;
+  modelHint?: string;
+}
+
+/**
+ * Builds a standard DNS/mDNS PTR query packet for e.g. `_smb._tcp.local`.
+ */
+export function buildMdnsPtrQueryPacket(serviceName = '_smb._tcp.local'): Uint8Array {
+  const labels = serviceName
+    .split('.')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const nameBytes: number[] = [];
+  for (const label of labels) {
+    const encoded = new TextEncoder().encode(label);
+    nameBytes.push(encoded.length & 0xff, ...encoded);
+  }
+  nameBytes.push(0x00);
+
+  const packet = new Uint8Array(12 + nameBytes.length + 4);
+  const view = new DataView(packet.buffer);
+  view.setUint16(4, 1, false); // Questions = 1
+  packet.set(nameBytes, 12);
+  view.setUint16(12 + nameBytes.length, 0x000c, false); // QTYPE = PTR
+  view.setUint16(12 + nameBytes.length + 2, 0x0001, false); // QCLASS = IN
+  return packet;
+}
+
+/**
+ * Parses an mDNS multicast response packet (PTR, SRV, A, TXT) safely with DNS pointer decompression.
+ */
+export function parseMdnsResponsePacket(
+  raw: Uint8Array,
+  senderIp: string
+): MdnsDiscoveredRecord | null {
+  if (!raw || raw.byteLength < 12) return null;
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  const flags = view.getUint16(2, false);
+  if ((flags & 0x8000) === 0) return null; // Not a DNS response
+
+  const qdCount = view.getUint16(4, false);
+  const anCount = view.getUint16(6, false);
+  const nsCount = view.getUint16(8, false);
+  const arCount = view.getUint16(10, false);
+
+  let offset = 12;
+  for (let i = 0; i < qdCount; i++) {
+    const q = readDnsNameSafely(raw, offset);
+    if (!q || q.nextOffset + 4 > raw.byteLength) return null;
+    offset = q.nextOffset + 4;
+  }
+
+  let hostname: string | undefined;
+  let serviceInstance: string | undefined;
+  let port: number | undefined;
+  let modelHint: string | undefined;
+  let resolvedIp: string | undefined;
+
+  const totalRr = Math.min(48, anCount + nsCount + arCount);
+  for (let i = 0; i < totalRr && offset < raw.byteLength; i++) {
+    const rrName = readDnsNameSafely(raw, offset);
+    if (!rrName || rrName.nextOffset + 10 > raw.byteLength) break;
+    offset = rrName.nextOffset;
+
+    const rType = view.getUint16(offset, false);
+    const rdLength = view.getUint16(offset + 8, false);
+    const rDataStart = offset + 10;
+    if (rDataStart + rdLength > raw.byteLength) break;
+
+    if (rType === 12) {
+      // PTR record
+      const target = readDnsNameSafely(raw, rDataStart);
+      if (target?.name && target.name.toLowerCase().includes('_smb._tcp.local')) {
+        serviceInstance = target.name.replace(/\._smb\.?.*$/i, '');
+        if (!hostname && serviceInstance && /^[A-Za-z0-9-]+$/.test(serviceInstance)) {
+          hostname = `${serviceInstance}.local`;
+        }
+      }
+    } else if (rType === 33 && rdLength >= 7) {
+      // SRV record: priority(2), weight(2), port(2), target
+      const srvPort = view.getUint16(rDataStart + 4, false);
+      const target = readDnsNameSafely(raw, rDataStart + 6);
+      if (isValidSmbPort(srvPort)) port = srvPort;
+      if (target?.name) hostname = target.name;
+    } else if (rType === 1 && rdLength === 4) {
+      // A record (IPv4)
+      const octets = [raw[rDataStart], raw[rDataStart + 1], raw[rDataStart + 2], raw[rDataStart + 3]];
+      if (isPrivateLanIpv4(octets)) {
+        resolvedIp = octets.join('.');
+      }
+    } else if (rType === 16 && rdLength > 0) {
+      // TXT record: length-prefixed strings
+      let tOff = rDataStart;
+      const tEnd = rDataStart + rdLength;
+      while (tOff < tEnd) {
+        const tLen = raw[tOff++];
+        if (tOff + tLen > tEnd) break;
+        let entry = '';
+        for (let k = 0; k < tLen; k++) {
+          const ch = raw[tOff + k];
+          if (ch >= 0x20 && ch <= 0x7e) entry += String.fromCharCode(ch);
+        }
+        if (entry.toLowerCase().startsWith('model=')) {
+          modelHint = entry.slice(6).trim() || modelHint;
+        }
+        tOff += tLen;
+      }
+    }
+
+    offset = rDataStart + rdLength;
+  }
+
+  const finalIp = resolvedIp || senderIp;
+  if (!finalIp || isBlockedSmbHost(finalIp)) return null;
+  if (!hostname && !serviceInstance && !resolvedIp) return null;
+
+  return {
+    ip: finalIp,
+    ...(hostname ? { hostname } : {}),
+    ...(serviceInstance ? { serviceInstance } : {}),
+    ...(port ? { port } : {}),
+    ...(modelHint ? { modelHint } : {}),
+  };
+}
+
+/** Builds a compact WS-Discovery SOAP UDP probe (port 3702) for Windows & NAS LAN shares. */
+export function buildWsDiscoveryProbeXml(messageUuid: string): string {
+  const safeId = messageUuid.replace(/[^a-zA-Z0-9-]/g, '');
+  return (
+    '<?xml version="1.0" encoding="utf-8"?>' +
+    '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope" ' +
+    'xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing" ' +
+    'xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery" ' +
+    'xmlns:wsdp="http://schemas.xmlsoap.org/ws/2006/02/devprof">' +
+    '<soap:Header>' +
+    '<wsa:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>' +
+    `<wsa:MessageID>urn:uuid:${safeId}</wsa:MessageID>` +
+    '<wsa:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To>' +
+    '</soap:Header>' +
+    '<soap:Body><wsd:Probe><wsd:Types>wsdp:Device</wsd:Types></wsd:Probe></soap:Body>' +
+    '</soap:Envelope>'
+  );
+}
+
+/** Extracts safe device name/model hints from a WS-Discovery ProbeMatch UDP response. */
+export function parseWsDiscoveryProbeMatch(
+  xmlText: string,
+  senderIp: string
+): { ip: string; hostname?: string; modelHint?: string } | null {
+  if (!senderIp || isBlockedSmbHost(senderIp) || !xmlText) return null;
+  if (!/ProbeMatches|Hello/i.test(xmlText)) return null;
+
+  const computerMatch = xmlText.match(/<(?:\w+:)?Computer>([^<]{1,64})<\/(?:\w+:)?Computer>/i);
+  const friendlyMatch = xmlText.match(
+    /<(?:\w+:)?FriendlyName>([^<]{1,64})<\/(?:\w+:)?FriendlyName>/i
+  );
+  const rawName = (computerMatch?.[1] || friendlyMatch?.[1] || '').trim();
+  const cleanHost = rawName ? rawName.split(/[/\\]/)[0].trim() : undefined;
+
+  return {
+    ip: senderIp,
+    ...(cleanHost && !isBlockedSmbHost(cleanHost) ? { hostname: cleanHost } : {}),
+    ...(friendlyMatch?.[1] ? { modelHint: friendlyMatch[1].trim() } : {}),
+  };
+}
+
+export interface ArpNeighborEntry {
+  ip: string;
+  interfaceName: string;
+  interfaceKind: LanInterfaceKind;
+  mac: string;
+}
+
+/** Parses `/proc/net/arp` safely into active private LAN neighbor entries. */
+export function parseLinuxArpTable(rawText: string): ArpNeighborEntry[] {
+  const results: ArpNeighborEntry[] = [];
+  const seen = new Set<string>();
+  const lines = (rawText || '').split(/\r?\n/);
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i].trim().split(/\s+/);
+    if (cols.length < 6) continue;
+    const [ip, , flags, mac, , iface] = cols;
+    if (flags === '0x0' || mac === '00:00:00:00:00:00') continue;
+    const octets = ip.split('.').map((n) => Number(n));
+    if (!isPrivateLanIpv4(octets) || seen.has(ip)) continue;
+    seen.add(ip);
+    results.push({
+      ip,
+      interfaceName: iface,
+      interfaceKind: classifyNetworkInterfaceKind(iface),
+      mac,
+    });
+  }
+
+  return results;
 }
