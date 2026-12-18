@@ -559,3 +559,63 @@ export function isLightboxTapGesture(
   return dist <= maxDist && elapsed >= 0 && elapsed <= maxDuration;
 }
 
+export type LightboxSwipeAction = 'prev' | 'next' | 'dismiss' | 'none';
+
+/**
+ * Classifies a completed touch swipe on the lightbox canvas at 1x zoom:
+ * - Horizontal swipe left -> 'next', right -> 'prev'
+ * - Vertical pull downward -> 'dismiss' (native gallery exit gesture)
+ */
+export function classifyLightboxSwipeGesture(
+  start: { x: number; y: number; timeMs: number } | null | undefined,
+  end: { x: number; y: number; timeMs: number },
+  options?: {
+    minHorizontalPx?: number;
+    minDismissPx?: number;
+    axisRatio?: number;
+    allowHorizontal?: boolean;
+  }
+): LightboxSwipeAction {
+  if (!start) return 'none';
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const absX = Math.abs(dx);
+  const absY = Math.abs(dy);
+  const elapsedMs = Math.max(16, end.timeMs - start.timeMs);
+  const vx = absX / elapsedMs;
+  const vy = absY / elapsedMs;
+
+  const axisRatio = options?.axisRatio ?? 1.25;
+  const minHoriz = options?.minHorizontalPx ?? 52;
+  const minDismiss = options?.minDismissPx ?? 78;
+  const allowHorizontal = options?.allowHorizontal ?? true;
+
+  if (allowHorizontal && absX > absY * axisRatio) {
+    if (absX >= minHoriz || (absX >= 28 && vx >= 0.45)) {
+      return dx < 0 ? 'next' : 'prev';
+    }
+  }
+
+  if (dy > 0 && absY > absX * axisRatio) {
+    if (dy >= minDismiss || (dy >= 40 && vy >= 0.52)) {
+      return 'dismiss';
+    }
+  }
+
+  return 'none';
+}
+
+/** Computes subtle scale and backdrop opacity while pulling an image downward to dismiss. */
+export function computePullDismissVisuals(pullY: number): {
+  scale: number;
+  backdropOpacity: number;
+} {
+  if (pullY <= 0) return { scale: 1, backdropOpacity: 1 };
+  const progress = Math.min(1, pullY / 260);
+  return {
+    scale: Number((1 - progress * 0.14).toFixed(3)),
+    backdropOpacity: Number((1 - progress * 0.58).toFixed(3)),
+  };
+}
+
+

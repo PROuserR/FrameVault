@@ -323,6 +323,8 @@ test('resolveTransformedDimensions and buildPresetAwareFolderArchivePaths apply 
 });
 
 import {
+  classifyLightboxSwipeGesture,
+  computePullDismissVisuals,
   hasActiveGalleryFilters,
   isLightboxTapGesture,
   summarizeSelectionStats,
@@ -404,5 +406,40 @@ test('isLightboxTapGesture distinguishes clicks/taps from drags and long presses
     false
   );
 });
+
+test('classifyLightboxSwipeGesture handles horizontal navigation, fast flicks, and pull-down dismiss', () => {
+  const s = { x: 200, y: 300, timeMs: 1000 };
+  // Swipe left -> next
+  assert.equal(classifyLightboxSwipeGesture(s, { x: 110, y: 305, timeMs: 1250 }), 'next');
+  // Swipe right -> prev
+  assert.equal(classifyLightboxSwipeGesture(s, { x: 295, y: 310, timeMs: 1250 }), 'prev');
+  // Fast short flick left -> next
+  assert.equal(classifyLightboxSwipeGesture(s, { x: 162, y: 302, timeMs: 1060 }), 'next');
+  // Pull down -> dismiss
+  assert.equal(classifyLightboxSwipeGesture(s, { x: 206, y: 410, timeMs: 1280 }), 'dismiss');
+  // Fast short flick down -> dismiss
+  assert.equal(classifyLightboxSwipeGesture(s, { x: 202, y: 355, timeMs: 1070 }), 'dismiss');
+  // Pull up does not dismiss
+  assert.equal(classifyLightboxSwipeGesture(s, { x: 200, y: 180, timeMs: 1250 }), 'none');
+  // Small jitter -> none
+  assert.equal(classifyLightboxSwipeGesture(s, { x: 214, y: 308, timeMs: 1200 }), 'none');
+  // Single-item gallery disables horizontal swipe while keeping dismiss
+  assert.equal(
+    classifyLightboxSwipeGesture(s, { x: 100, y: 300, timeMs: 1200 }, { allowHorizontal: false }),
+    'none'
+  );
+  assert.equal(
+    classifyLightboxSwipeGesture(s, { x: 200, y: 410, timeMs: 1200 }, { allowHorizontal: false }),
+    'dismiss'
+  );
+
+  // Pull-down visual feedback bounds
+  assert.deepEqual(computePullDismissVisuals(0), { scale: 1, backdropOpacity: 1 });
+  const mid = computePullDismissVisuals(130);
+  assert.equal(mid.scale, 0.93);
+  assert.equal(mid.backdropOpacity, 0.71);
+  assert.deepEqual(computePullDismissVisuals(500), { scale: 0.86, backdropOpacity: 0.42 });
+});
+
 
 
