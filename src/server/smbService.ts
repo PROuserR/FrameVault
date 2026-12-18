@@ -21,6 +21,7 @@ import {
   buildSmb2NegotiatePacket,
   buildWsDiscoveryProbeXml,
   classifyNetworkInterfaceKind,
+  classifySmbDirectoryEntries,
   computeSweepCidrFromIpAndMask,
   isBlockedSmbHost,
   isValidSmbPort,
@@ -36,16 +37,14 @@ import {
   type LanInterfaceKind,
   type MdnsDiscoveredRecord,
   type NetbiosNodeStatusInfo,
+  type RawSmbDirectoryEntry,
   type SmbDiscoveredDevice,
   type SmbDiscoverySource,
   type SmbRemoteImageRecord,
   type SmbShareProbeResult,
   type WifiSubnetPreset,
 } from '../utils/smbGalleryLogic.ts';
-import {
-  extractImageFormat,
-  isSupportedGalleryImageFile,
-} from '../utils/folderGalleryLogic.ts';
+import { isSupportedGalleryImageFile } from '../utils/folderGalleryLogic.ts';
 
 export interface LanInterfaceSummary {
   name: string;
@@ -105,19 +104,19 @@ const MAX_SESSIONS = 64;
 const MAX_SMB_READ_BYTES = 48 * 1024 * 1024; // 48 MB single-image cap
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const IGNORED_SMB_DIR_NAMES = new Set([
-  '.',
-  '..',
-  '@eaDir',
-  '$RECYCLE.BIN',
-  'System Volume Information',
-  '#recycle',
-  '.Trashes',
-  '.TemporaryItems',
-  '.Spotlight-V100',
-  'node_modules',
-  '.git',
-]);
+export interface SmbTreeDirectoryReader {
+  readDirectory: (dirPath?: string) => Promise<RawSmbDirectoryEntry[]>;
+}
+
+function isEmptySmbDirectoryError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; header?: { status?: number }; message?: string };
+  const status = e.header?.status;
+  // SMB2 STATUS_NO_MORE_FILES (0x80000006) or STATUS_NO_SUCH_FILE (0xC000000F)
+  if (status === 0x80000006 || status === 0xc000000f) return true;
+  const codeOrMsg = `${e.code || ''} ${e.message || ''}`;
+  return /STATUS_NO_MORE_FILES|STATUS_NO_SUCH_FILE/i.test(codeOrMsg);
+}
 
 type GlobalSmbSessionStore = typeof globalThis & {
   __framevaultSmbSessions?: Map<string, SmbStoredSession>;
@@ -949,14 +948,13 @@ export async function probeSmbShares(params: {
     for (const shareName of candidates) {
       try {
         const tree = await session.connectTree(shareName);
-        const entries = await tree.readDirectory('');
-        let imageCount = 0;
-        let folderCount = 0;
-        for (const entry of entries) {
-          if (IGNORED_SMB_DIR_NAMES.has(entry.filename) || entry.filename.startsWith('.')) continue;
-          if (entry.type === 'Directory') folderCount++;
-          else if (isSupportedGalleryImageFile({ name: entry.filename })) imageCount++;
+        let entries: RawSmbDirectoryEntry[] = [];
+        try {
+          entries = (await tree.readDirectory('')) as RawSmbDirectoryEntry[];
+        } catch (dirErr) {
+          if (!isEmptySmbDirectoryError(dirErr)) throw dirErr;
         }
+        const classified = classifySmbDirectoryEntries(entries);
         try {
           await tree.disconnect();
         } catch {
@@ -965,8 +963,8 @@ export async function probeSmbShares(params: {
         results.push({
           share: shareName,
           accessible: true,
-          sampleImageCount: imageCount,
-          sampleFolderCount: folderCount,
+          sampleImageCount: classified.imageCount,
+          sampleFolderCount: classified.folderCount,
         });
       } catch (err) {
         results.push({
@@ -987,6 +985,80 @@ export async function probeSmbShares(params: {
   }
 
   return results;
+}
+
+/**
+ * Recursively walks an already-connected SMB tree starting at `startSubPath`, normalizing
+ * `@miguel-cagide/smb2`'s `./`-prefixed directory entry names while filtering dotfiles and system folders.
+ */
+export async function walkSmbDirectoryTree(
+  tree: SmbTreeDirectoryReader,
+  startSubPath = '',
+  options: {
+    recursive?: boolean;
+    maxImages?: number;
+    maxDirs?: number;
+  } = {}
+): Promise<{
+  items: SmbRemoteImageRecord[];
+  scannedDirs: number;
+  truncated: boolean;
+}> {
+  const recursive = options.recursive ?? true;
+  const maxImages = Math.max(1, Math.min(800, Number(options.maxImages || 300)));
+  const maxDirs = Math.max(1, Number(options.maxDirs || 120));
+
+  const collected: SmbRemoteImageRecord[] = [];
+  let scannedDirs = 0;
+  let truncated = false;
+
+  const walkDir = async (currentRelPath: string) => {
+    if (collected.length >= maxImages || scannedDirs >= maxDirs) {
+      truncated = true;
+      return;
+    }
+    scannedDirs++;
+    const smbDirArg = currentRelPath ? currentRelPath.replace(/\//g, '\\') : '';
+
+    let entries: RawSmbDirectoryEntry[] = [];
+    try {
+      entries = (await tree.readDirectory(smbDirArg)) as RawSmbDirectoryEntry[];
+    } catch (dirErr) {
+      if (!isEmptySmbDirectoryError(dirErr)) throw dirErr;
+    }
+
+    const classified = classifySmbDirectoryEntries(
+      entries,
+      currentRelPath,
+      Math.max(0, maxImages - collected.length)
+    );
+    collected.push(...classified.images);
+    if (classified.truncated) {
+      truncated = true;
+    }
+
+    if (!recursive) return;
+
+    for (const childDir of classified.childDirs) {
+      if (collected.length >= maxImages || scannedDirs >= maxDirs) {
+        truncated = true;
+        break;
+      }
+      try {
+        await walkDir(childDir);
+      } catch {
+        // Skip inaccessible subfolders without failing the entire share browse
+      }
+    }
+  };
+
+  await walkDir(startSubPath);
+
+  return {
+    items: collected,
+    scannedDirs,
+    truncated,
+  };
 }
 
 /**
@@ -1031,77 +1103,20 @@ export async function browseSmbShareImages(params: {
     password,
   });
 
-  const collected: SmbRemoteImageRecord[] = [];
+  let collected: SmbRemoteImageRecord[] = [];
   let scannedDirs = 0;
   let truncated = false;
-  const MAX_DIRS = 120;
 
   try {
     const tree = await session.connectTree(share);
-
-    const walkDir = async (currentRelPath: string) => {
-      if (collected.length >= maxImages || scannedDirs >= MAX_DIRS) {
-        truncated = true;
-        return;
-      }
-      scannedDirs++;
-      const smbDirArg = currentRelPath ? currentRelPath.replace(/\//g, '\\') : '';
-      const entries = await tree.readDirectory(smbDirArg);
-      entries.sort((a, b) =>
-        a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: 'base' })
-      );
-
-      const childDirs: string[] = [];
-
-      for (const entry of entries) {
-        if (!entry.filename || IGNORED_SMB_DIR_NAMES.has(entry.filename) || entry.filename.startsWith('.')) {
-          continue;
-        }
-        const relEntryPath = currentRelPath
-          ? `${currentRelPath}/${entry.filename}`
-          : entry.filename;
-
-        if (entry.type === 'Directory') {
-          if (recursive) {
-            childDirs.push(relEntryPath);
-          }
-          continue;
-        }
-
-        if (!isSupportedGalleryImageFile({ name: entry.filename })) continue;
-        if (collected.length >= maxImages) {
-          truncated = true;
-          break;
-        }
-
-        const slashIdx = relEntryPath.lastIndexOf('/');
-        const subfolder = slashIdx > 0 ? relEntryPath.slice(0, slashIdx) : 'Root';
-
-        collected.push({
-          relativePath: relEntryPath,
-          filename: entry.filename,
-          subfolder,
-          sizeBytes: Number(entry.fileSize || 0),
-          lastModified:
-            entry.lastWriteTime instanceof Date ? entry.lastWriteTime.getTime() : Date.now(),
-          format: extractImageFormat(entry.filename),
-        });
-      }
-
-      for (const childDir of childDirs) {
-        if (collected.length >= maxImages || scannedDirs >= MAX_DIRS) {
-          truncated = true;
-          break;
-        }
-        try {
-          await walkDir(childDir);
-        } catch {
-          // Skip inaccessible subfolders without failing the entire share browse
-        }
-      }
-    };
-
-    await walkDir(subPath);
+    const walked = await walkSmbDirectoryTree(
+      tree as unknown as SmbTreeDirectoryReader,
+      subPath,
+      { recursive, maxImages, maxDirs: 120 }
+    );
+    collected = walked.items;
+    scannedDirs = walked.scannedDirs;
+    truncated = walked.truncated;
 
     try {
       await tree.disconnect();

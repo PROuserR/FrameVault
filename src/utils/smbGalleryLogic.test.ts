@@ -8,11 +8,14 @@ import {
   buildVirtualSmbDeviceDescriptor,
   buildWsDiscoveryProbeXml,
   classifyNetworkInterfaceKind,
+  classifySmbDirectoryEntries,
   computeSweepCidrFromIpAndMask,
   formatSmbUncPath,
   isBlockedSmbHost,
+  isSmbDirectoryEntry,
   isValidSmbPort,
   mapSmbEntriesToGalleryItems,
+  normalizeSmbDirectoryEntryName,
   normalizeSmbShareName,
   normalizeSmbSubPath,
   parseLanSubnetCidr,
@@ -23,6 +26,7 @@ import {
   parseSmb2NegotiateResponse,
   parseSmbConnectionInput,
   parseWsDiscoveryProbeMatch,
+  shouldIgnoreSmbDirectoryEntry,
 } from './smbGalleryLogic';
 
 test('parseSmbConnectionInput parses smb:// URIs, Windows UNC paths, and host:port strings', () => {
@@ -318,3 +322,54 @@ test('buildVirtualSmbDeviceDescriptor returns valid SMB 3.1.1 studio NAS descrip
   assert.equal(device.interfaceKind, 'wifi');
   assert.deepEqual(device.suggestedShares, ['Curated_Atelier', 'Editorial_Selects']);
 });
+
+test('normalizeSmbDirectoryEntryName and classifySmbDirectoryEntries strip ./ prefixes from @miguel-cagide/smb2 while filtering real dotfiles', () => {
+  assert.equal(normalizeSmbDirectoryEntryName('./Photos'), 'Photos');
+  assert.equal(normalizeSmbDirectoryEntryName('./IMG_001.JPG'), 'IMG_001.JPG');
+  assert.equal(normalizeSmbDirectoryEntryName('.\\.DS_Store'), '.DS_Store');
+  assert.equal(normalizeSmbDirectoryEntryName('.'), '');
+  assert.equal(normalizeSmbDirectoryEntryName('..'), '');
+  assert.equal(normalizeSmbDirectoryEntryName('./..'), '');
+
+  assert.equal(shouldIgnoreSmbDirectoryEntry('./Photos'), false);
+  assert.equal(shouldIgnoreSmbDirectoryEntry('./IMG_001.JPG'), false);
+  assert.equal(shouldIgnoreSmbDirectoryEntry('.DS_Store'), true);
+  assert.equal(shouldIgnoreSmbDirectoryEntry('./._IMG_001.JPG'), true);
+  assert.equal(shouldIgnoreSmbDirectoryEntry('./$RECYCLE.BIN'), true);
+  assert.equal(shouldIgnoreSmbDirectoryEntry('./@eaDir'), true);
+  assert.equal(shouldIgnoreSmbDirectoryEntry('./Thumbs.db'), true);
+
+  assert.equal(isSmbDirectoryEntry({ type: 'Directory' }), true);
+  assert.equal(isSmbDirectoryEntry({ type: 'File', fileAttributes: ['Directory'] }), true);
+  assert.equal(isSmbDirectoryEntry({ type: 'File', fileAttributes: ['Archive'] }), false);
+
+  const classified = classifySmbDirectoryEntries(
+    [
+      { filename: './SubAlbum', type: 'Directory' },
+      { filename: './Vacation', type: 'File', fileAttributes: ['Directory'] },
+      { filename: './.DS_Store', type: 'File' },
+      { filename: './._cover.jpg', type: 'File' },
+      { filename: './$RECYCLE.BIN', type: 'Directory' },
+      { filename: './@eaDir', type: 'Directory' },
+      { filename: './notes.txt', type: 'File', fileSize: 500 },
+      { filename: './cover.JPG', type: 'File', fileSize: 204800, lastWriteTime: new Date(1730000000000) },
+    ],
+    '',
+    50,
+    1730000000000
+  );
+
+  assert.equal(classified.folderCount, 2);
+  assert.equal(classified.imageCount, 1);
+  assert.deepEqual(classified.childDirs, ['SubAlbum', 'Vacation']);
+  assert.equal(classified.images.length, 1);
+  assert.deepEqual(classified.images[0], {
+    relativePath: 'cover.JPG',
+    filename: 'cover.JPG',
+    subfolder: 'Root',
+    sizeBytes: 204800,
+    lastModified: 1730000000000,
+    format: 'JPG',
+  });
+});
+

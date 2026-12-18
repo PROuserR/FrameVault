@@ -304,6 +304,156 @@ export function normalizeSmbShareName(rawShare: string): string {
   return share;
 }
 
+/** Lowercase set of OS/NAS metadata files and directories excluded from SMB photo galleries. */
+export const DEFAULT_IGNORED_SMB_ENTRY_NAMES = new Set<string>([
+  '.',
+  '..',
+  '@eadir',
+  '$recycle.bin',
+  'system volume information',
+  '#recycle',
+  '.trashes',
+  '.temporaryitems',
+  '.spotlight-v100',
+  '.trash-1000',
+  '.@__thumb',
+  'thumbs.db',
+  'desktop.ini',
+  'node_modules',
+  '.git',
+]);
+
+export interface RawSmbDirectoryEntry {
+  filename?: string;
+  type?: string;
+  fileAttributes?: string[];
+  // eslint-disable-next-line @typescript-eslint/no-wrapper-object-types
+  fileSize?: bigint | number | BigInt;
+  lastWriteTime?: Date | number;
+}
+
+/**
+ * Strips leading `./`, `.\`, or `/` prefixes injected by `@miguel-cagide/smb2`'s
+ * `QueryDirectory` parser (`util.toUnixFilePath`) so real folders and files are not
+ * mistaken for hidden dotfiles while preserving genuine dot-prefixed names like `.DS_Store`.
+ */
+export function normalizeSmbDirectoryEntryName(rawFilename: string): string {
+  let name = (rawFilename || '').replace(/\0/g, '').replace(/\\/g, '/');
+  while (name.startsWith('./') || name.startsWith('/')) {
+    if (name.startsWith('./')) {
+      name = name.slice(2);
+    } else {
+      name = name.slice(1);
+    }
+  }
+  name = name.replace(/\/+$/, '');
+  if (!name || name === '.' || name === '..' || name.startsWith('../')) {
+    return '';
+  }
+  return name;
+}
+
+/**
+ * Returns true if a normalized SMB directory entry is `.`/`..`, a genuine hidden dotfile
+ * (`.DS_Store`, `._resourcefork.jpg`), or known OS/NAS system metadata (`$RECYCLE.BIN`, `@eaDir`).
+ */
+export function shouldIgnoreSmbDirectoryEntry(rawOrCleanName: string): boolean {
+  const cleanName = normalizeSmbDirectoryEntryName(rawOrCleanName);
+  if (!cleanName) return true;
+  if (cleanName.startsWith('.')) return true;
+  return DEFAULT_IGNORED_SMB_ENTRY_NAMES.has(cleanName.toLowerCase());
+}
+
+/** Determines whether an SMB `QueryDirectory` entry represents a directory. */
+export function isSmbDirectoryEntry(entry: Pick<RawSmbDirectoryEntry, 'type' | 'fileAttributes'>): boolean {
+  if (entry.type === 'Directory') return true;
+  return Array.isArray(entry.fileAttributes) && entry.fileAttributes.includes('Directory');
+}
+
+export interface ClassifiedSmbDirectoryResult {
+  images: SmbRemoteImageRecord[];
+  childDirs: string[];
+  folderCount: number;
+  imageCount: number;
+  truncated: boolean;
+}
+
+/**
+ * Classifies raw SMB `QueryDirectory` entries for a single directory cleanly, stripping `./`
+ * prefixes, ignoring dotfiles/NAS metadata, sorting naturally, and collecting image files + child folders.
+ */
+export function classifySmbDirectoryEntries(
+  entries: RawSmbDirectoryEntry[],
+  currentRelPath = '',
+  maxRemaining = Number.POSITIVE_INFINITY,
+  nowMs = Date.now()
+): ClassifiedSmbDirectoryResult {
+  const normalizedEntries: Array<{ cleanName: string; entry: RawSmbDirectoryEntry }> = [];
+  for (const entry of entries || []) {
+    if (!entry?.filename) continue;
+    const cleanName = normalizeSmbDirectoryEntryName(entry.filename);
+    if (shouldIgnoreSmbDirectoryEntry(cleanName)) continue;
+    normalizedEntries.push({ cleanName, entry });
+  }
+
+  normalizedEntries.sort((a, b) =>
+    a.cleanName.localeCompare(b.cleanName, undefined, { numeric: true, sensitivity: 'base' })
+  );
+
+  const images: SmbRemoteImageRecord[] = [];
+  const childDirs: string[] = [];
+  let folderCount = 0;
+  let imageCount = 0;
+  let truncated = false;
+
+  const cleanRelBase = (currentRelPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+
+  for (const { cleanName, entry } of normalizedEntries) {
+    const relEntryPath = cleanRelBase ? `${cleanRelBase}/${cleanName}` : cleanName;
+
+    if (isSmbDirectoryEntry(entry)) {
+      folderCount++;
+      childDirs.push(relEntryPath);
+      continue;
+    }
+
+    if (!isSupportedGalleryImageFile({ name: cleanName })) continue;
+    imageCount++;
+
+    if (images.length >= maxRemaining) {
+      truncated = true;
+      continue;
+    }
+
+    const slashIdx = relEntryPath.lastIndexOf('/');
+    const subfolder = slashIdx > 0 ? relEntryPath.slice(0, slashIdx) : 'Root';
+    const rawTime = entry.lastWriteTime;
+    const lastModified =
+      rawTime instanceof Date
+        ? rawTime.getTime()
+        : typeof rawTime === 'number' && Number.isFinite(rawTime)
+          ? rawTime
+          : nowMs;
+
+    images.push({
+      relativePath: relEntryPath,
+      filename: cleanName,
+      subfolder,
+      sizeBytes: Number(entry.fileSize || 0),
+      lastModified,
+      format: extractImageFormat(cleanName),
+    });
+  }
+
+  return {
+    images,
+    childDirs,
+    folderCount,
+    imageCount,
+    truncated,
+  };
+}
+
 /**
  * Parses SMB URIs (`smb://user@nas.local:445/Photos/Sub`), UNC paths (`\\192.168.1.40\Photos\Sub`),
  * `//nas/share`, or bare `host[:port]` inputs.

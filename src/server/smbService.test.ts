@@ -10,6 +10,8 @@ import {
   getLanDiscoveryContext,
   getSmbSession,
   readSmbShareImage,
+  walkSmbDirectoryTree,
+  type SmbTreeDirectoryReader,
 } from './smbService.ts';
 
 test('assertValidSmbTarget enforces SMB host and port boundaries against SSRF', () => {
@@ -116,3 +118,72 @@ test('detectLocalLanInterfaces and getLanDiscoveryContext prioritize physical Wi
     /SMB share not found/
   );
 });
+
+test('walkSmbDirectoryTree discovers root and nested subfolder images from ./-prefixed SMB entries', async () => {
+  const mockFs: Record<string, Array<{ filename: string; type: 'Directory' | 'File'; fileSize?: number }>> = {
+    '': [
+      { filename: './hero.jpg', type: 'File', fileSize: 1200 },
+      { filename: './Vacation', type: 'Directory' },
+      { filename: './EmptyDir', type: 'Directory' },
+      { filename: './RestrictedDir', type: 'Directory' },
+      { filename: './.DS_Store', type: 'File', fileSize: 64 },
+      { filename: './._hero.jpg', type: 'File', fileSize: 4096 },
+      { filename: './$RECYCLE.BIN', type: 'Directory' },
+    ],
+    Vacation: [
+      { filename: './sunset.png', type: 'File', fileSize: 3400 },
+      { filename: './Day 1', type: 'Directory' },
+    ],
+    'Vacation\\Day 1': [
+      { filename: './macro.webp', type: 'File', fileSize: 5600 },
+    ],
+  };
+
+  const mockTree: SmbTreeDirectoryReader = {
+    async readDirectory(dirPath = '') {
+      if (dirPath === 'EmptyDir') {
+        throw Object.assign(new Error('No more files'), { header: { status: 0x80000006 } });
+      }
+      if (dirPath === 'RestrictedDir') {
+        throw Object.assign(new Error('Access denied'), { code: 'STATUS_ACCESS_DENIED' });
+      }
+      return mockFs[dirPath] || [];
+    },
+  };
+
+  const recursiveRes = await walkSmbDirectoryTree(mockTree, '', { recursive: true, maxImages: 50 });
+  assert.equal(recursiveRes.truncated, false);
+  assert.equal(recursiveRes.scannedDirs, 5);
+  assert.deepEqual(
+    recursiveRes.items.map((item) => ({
+      relativePath: item.relativePath,
+      filename: item.filename,
+      subfolder: item.subfolder,
+    })),
+    [
+      { relativePath: 'hero.jpg', filename: 'hero.jpg', subfolder: 'Root' },
+      { relativePath: 'Vacation/sunset.png', filename: 'sunset.png', subfolder: 'Vacation' },
+      { relativePath: 'Vacation/Day 1/macro.webp', filename: 'macro.webp', subfolder: 'Vacation/Day 1' },
+    ]
+  );
+
+  const nonRecursiveRes = await walkSmbDirectoryTree(mockTree, '', {
+    recursive: false,
+    maxImages: 50,
+  });
+  assert.equal(nonRecursiveRes.scannedDirs, 1);
+  assert.deepEqual(
+    nonRecursiveRes.items.map((i) => i.relativePath),
+    ['hero.jpg']
+  );
+
+  const subPathRes = await walkSmbDirectoryTree(mockTree, 'Vacation', {
+    recursive: true,
+    maxImages: 50,
+  });
+  assert.deepEqual(
+    subPathRes.items.map((i) => i.relativePath),
+    ['Vacation/sunset.png', 'Vacation/Day 1/macro.webp']
+  );
+});
+
