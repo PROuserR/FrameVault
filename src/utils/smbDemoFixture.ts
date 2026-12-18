@@ -23,26 +23,36 @@ export function getVirtualSmbDemoExhibition(): VirtualSmbDemoBundle {
   const dayMs = 86_400_000;
   const device = buildVirtualSmbDeviceDescriptor();
 
-  const curatedItems: FolderGalleryItem[] = ARTISTIC_SAMPLE_COLLECTION.map((bp, idx) => ({
-    id: `smb_demo_curated_${idx + 1}`,
-    filename: bp.filename,
-    relativePath: `Curated_Atelier/${bp.subfolder}/${bp.filename}`,
-    subfolder: bp.subfolder,
-    previewUrl: bp.previewUrl,
-    thumbnailUrl: bp.previewUrl,
-    fileSignature: buildFolderFileSignature(
-      `smb://Studio-NAS.local/Curated_Atelier/${bp.subfolder}/${bp.filename}`,
-      bp.sizeBytes,
-      1
-    ),
-    width: bp.width,
-    height: bp.height,
-    sizeBytes: bp.sizeBytes,
-    lastModified: now - bp.lastModifiedOffsetDays * dayMs,
-    format: bp.format,
-    starred: Boolean(bp.starred),
-    rotationDeg: 0,
-  }));
+  const nestedFolderMap: Record<string, string> = {
+    'Light & Glass': '2026/Light & Glass',
+    Horizons: '2026/Horizons',
+    Architecture: 'Exhibitions/Architecture',
+    'Atelier Portraits': 'Exhibitions/Atelier Portraits',
+  };
+
+  const curatedItems: FolderGalleryItem[] = ARTISTIC_SAMPLE_COLLECTION.map((bp, idx) => {
+    const nestedFolder = nestedFolderMap[bp.subfolder] || bp.subfolder;
+    return {
+      id: `smb_demo_curated_${idx + 1}`,
+      filename: bp.filename,
+      relativePath: `Curated_Atelier/${nestedFolder}/${bp.filename}`,
+      subfolder: nestedFolder,
+      previewUrl: bp.previewUrl,
+      thumbnailUrl: bp.previewUrl,
+      fileSignature: buildFolderFileSignature(
+        `smb://Studio-NAS.local/Curated_Atelier/${nestedFolder}/${bp.filename}`,
+        bp.sizeBytes,
+        1
+      ),
+      width: bp.width,
+      height: bp.height,
+      sizeBytes: bp.sizeBytes,
+      lastModified: now - bp.lastModifiedOffsetDays * dayMs,
+      format: bp.format,
+      starred: Boolean(bp.starred),
+      rotationDeg: 0,
+    };
+  });
 
   const portraitSelects: FolderGalleryItem[] = ARTISTIC_SAMPLE_COLLECTION.filter(
     (bp) => bp.subfolder === 'Atelier Portraits' || bp.subfolder === 'Architecture'

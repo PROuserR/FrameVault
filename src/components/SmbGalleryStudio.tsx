@@ -85,6 +85,20 @@ import {
 } from '../utils/scraperLogic';
 import { FolderGalleryCard } from './FolderGalleryCard';
 import { FolderLightboxModal } from './FolderLightboxModal';
+import {
+  FolderBreadcrumbBar,
+  FolderCardGrid,
+  FolderTreeSidebar,
+} from './SmbFolderExplorer';
+import {
+  buildFolderTree,
+  filterChildFoldersByQuery,
+  filterItemsForFolderView,
+  findFolderNode,
+  getAncestorFolderPaths,
+  getDefaultExpandedFolderPaths,
+  type FolderBrowseMode,
+} from '../utils/folderTreeLogic';
 import { useExplorerSelection } from '../hooks/useExplorerSelection';
 import { MarqueeSelectionBox } from './MarqueeSelectionBox';
 
@@ -192,10 +206,24 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [orientationFilter, setOrientationFilter] =
     useState<GalleryOrientationFilter>('all');
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
+  const [browseMode, setBrowseMode] = useState<FolderBrowseMode>('folders');
+  const [currentFolderPath, setCurrentFolderPath] = useState<string>('');
+  const [includeNestedInFolder, setIncludeNestedInFolder] = useState<boolean>(false);
+  const [showFolderSidebar, setShowFolderSidebar] = useState<boolean>(true);
+  const [expandedFolderPaths, setExpandedFolderPaths] = useState<Set<string>>(
+    () => new Set([''])
+  );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [lightboxItemId, setLightboxItemId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState<number>(60);
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
+
+  // Collapse folder sidebar by default on narrow mobile screens to preserve viewport space
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setShowFolderSidebar(false);
+    }
+  }, []);
 
   const galleryContainerRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -506,11 +534,16 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             it.subfolder.toLowerCase().includes(cleanFilter)
           );
         }
+        const demoTree = buildFolderTree(demoItems, activeShare);
         setSessionId(`virtual-${activeShare}`);
         setItems(demoItems);
         setConnectedUnc(formatSmbUncPath(demo.device.hostname, activeShare, subPath));
         setConnectedDialect(demo.device.dialect);
         setTruncatedNotice(false);
+        setBrowseMode('folders');
+        setCurrentFolderPath('');
+        setIncludeNestedInFolder(false);
+        setExpandedFolderPaths(getDefaultExpandedFolderPaths(demoTree, 2));
         setSelectedIds(new Set());
         setLightboxItemId(null);
         resetGalleryFilters();
@@ -547,10 +580,17 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         share: activeShare,
       });
 
+      const mountedTree = buildFolderTree(mapped, activeShare);
       setSessionId(sid);
       setItems(mapped);
       setConnectedUnc(formatSmbUncPath(activeHost, activeShare, subPath));
       setTruncatedNotice(Boolean(data.truncated));
+      setBrowseMode('folders');
+      setCurrentFolderPath('');
+      setIncludeNestedInFolder(false);
+      setExpandedFolderPaths(
+        getDefaultExpandedFolderPaths(mountedTree, mapped.length <= 200 ? 2 : 1)
+      );
       setSelectedIds(new Set());
       setLightboxItemId(null);
       resetGalleryFilters();
@@ -583,6 +623,10 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     setSessionId('');
     setItems([]);
     setConnectedUnc('');
+    setBrowseMode('folders');
+    setCurrentFolderPath('');
+    setIncludeNestedInFolder(false);
+    setExpandedFolderPaths(new Set(['']));
     setSelectedIds(new Set());
     setLightboxItemId(null);
     resetGalleryFilters();
@@ -605,6 +649,14 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   }, []);
 
   const subfolders = useMemo(() => summarizeSubfolders(items), [items]);
+  const folderTree = useMemo(
+    () => buildFolderTree(items, share || 'Share Root'),
+    [items, share]
+  );
+  const currentFolderNode = useMemo(
+    () => findFolderNode(folderTree, currentFolderPath) || folderTree,
+    [folderTree, currentFolderPath]
+  );
   const availableFormats = useMemo(() => extractAvailableFormats(items), [items]);
   const starredCount = useMemo(() => items.filter((i) => i.starred).length, [items]);
   const totalBytes = useMemo(
@@ -612,8 +664,58 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     [items]
   );
 
+  const handleNavigateFolder = useCallback((targetPath: string) => {
+    setBrowseMode('folders');
+    setCurrentFolderPath(targetPath);
+    setSubfolderFilter('all');
+    setSelectedIds(new Set());
+    setVisibleLimit(60);
+    setExpandedFolderPaths((prev) => {
+      const next = new Set(prev);
+      for (const anc of getAncestorFolderPaths(targetPath)) {
+        next.add(anc);
+      }
+      if (targetPath) next.add(targetPath);
+      return next;
+    });
+  }, []);
+
+  const handleToggleExpandFolder = useCallback((targetPath: string) => {
+    setExpandedFolderPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(targetPath)) next.delete(targetPath);
+      else next.add(targetPath);
+      return next;
+    });
+  }, []);
+
+  const handleChangeBrowseMode = useCallback((mode: FolderBrowseMode) => {
+    setBrowseMode(mode);
+    setSelectedIds(new Set());
+    setVisibleLimit(60);
+  }, []);
+
+  const hasAttributeOrSearchFilter = useMemo(
+    () =>
+      Boolean(searchQuery.trim()) ||
+      formatFilter !== 'all' ||
+      orientationFilter !== 'all' ||
+      favoritesOnly,
+    [searchQuery, formatFilter, orientationFilter, favoritesOnly]
+  );
+
+  const visibleChildFolders = useMemo(() => {
+    if (browseMode !== 'folders') return [];
+    return filterChildFoldersByQuery(currentFolderNode, searchQuery);
+  }, [browseMode, currentFolderNode, searchQuery]);
+
   const visibleItems = useMemo(() => {
-    const filtered = filterFolderGalleryItems(items, {
+    const folderScoped = filterItemsForFolderView(items, {
+      currentFolderPath,
+      mode: browseMode,
+      includeNestedInFolder: includeNestedInFolder || hasAttributeOrSearchFilter,
+    });
+    const filtered = filterFolderGalleryItems(folderScoped, {
       query: searchQuery,
       subfolder: subfolderFilter,
       formatFilter,
@@ -623,6 +725,10 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     return sortFolderGalleryItems(filtered, sortField, sortDirection);
   }, [
     items,
+    currentFolderPath,
+    browseMode,
+    includeNestedInFolder,
+    hasAttributeOrSearchFilter,
     searchQuery,
     subfolderFilter,
     formatFilter,
@@ -801,8 +907,11 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           <p className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
             {isConnected ? (
               <>
-                {connectedUnc} · {connectedDialect} · {visibleItems.length}
-                {visibleItems.length !== items.length ? ` of ${items.length}` : ''} images ·{' '}
+                {connectedUnc} · {connectedDialect} ·{' '}
+                {browseMode === 'flat' && visibleItems.length !== items.length
+                  ? `${visibleItems.length} of ${items.length} images`
+                  : `${items.length} images`}
+                {' · '}
                 {subfolders.length} folder{subfolders.length === 1 ? '' : 's'}
                 {totalBytes > 0 ? ` · ${formatBytesCompact(totalBytes)}` : ''}
                 {starredCount > 0 ? ` · ${starredCount} starred` : ''}
@@ -1397,48 +1506,20 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       {isConnected && items.length > 0 && (
         <>
           <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] overflow-hidden">
-            {/* Subfolder Album Tabs */}
-            {subfolders.length > 1 && subfolders.length <= 12 && (
-              <div
-                role="tablist"
-                aria-label="Filter remote share by subfolder"
-                className="px-3.5 py-2 flex items-center gap-1.5 overflow-x-auto bg-[#F6F6F4]/50 dark:bg-white/[0.01]"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={subfolderFilter === 'all'}
-                  onClick={() => setSubfolderFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    subfolderFilter === 'all'
-                      ? 'bg-[#111113] dark:bg-white text-white dark:text-[#111113]'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06]'
-                  }`}
-                >
-                  All <span className="font-mono tabular-nums opacity-75">({items.length})</span>
-                </button>
-                {subfolders.map((sf) => {
-                  const active = subfolderFilter === sf.name;
-                  return (
-                    <button
-                      key={sf.name}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setSubfolderFilter(sf.name)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'bg-[#111113] dark:bg-white text-white dark:text-[#111113]'
-                          : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      {sf.name}{' '}
-                      <span className="font-mono tabular-nums opacity-75">({sf.count})</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {/* Folder Breadcrumb Bar & Organization Mode Toggle */}
+            <FolderBreadcrumbBar
+              rootLabel={share || 'Share Root'}
+              currentFolderPath={currentFolderPath}
+              browseMode={browseMode}
+              includeNestedInFolder={includeNestedInFolder}
+              currentHasSubfolders={currentFolderNode.subfolderCount > 0}
+              showSidebar={showFolderSidebar}
+              totalCount={items.length}
+              onToggleSidebar={() => setShowFolderSidebar((v) => !v)}
+              onNavigateFolder={handleNavigateFolder}
+              onChangeBrowseMode={handleChangeBrowseMode}
+              onToggleIncludeNested={() => setIncludeNestedInFolder((v) => !v)}
+            />
 
             {/* Row 1: Search, Filters, Sort, Zoom & Layout Switch */}
             <div className="p-3 sm:px-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -1464,22 +1545,6 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                     </button>
                   )}
                 </div>
-
-                {subfolders.length > 12 && (
-                  <select
-                    aria-label="Filter by subfolder"
-                    value={subfolderFilter}
-                    onChange={(e) => setSubfolderFilter(e.target.value)}
-                    className="h-8.5 px-2.5 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600 max-w-[160px]"
-                  >
-                    <option value="all">All Folders ({items.length})</option>
-                    {subfolders.map((sf) => (
-                      <option key={sf.name} value={sf.name}>
-                        {sf.name} ({sf.count})
-                      </option>
-                    ))}
-                  </select>
-                )}
 
                 {availableFormats.length > 1 && (
                   <select
@@ -1822,27 +1887,90 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             </div>
           </div>
 
-          {/* Empty Filter State OR Marquee Gallery */}
-          {visibleItems.length === 0 ? (
-            <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-10 text-center space-y-3">
-              <p className="text-sm font-medium text-[#111113] dark:text-[#F4F4F6]">
-                No remote photos match your current filter.
-              </p>
-              <button
-                type="button"
-                onClick={resetGalleryFilters}
-                className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
-              >
-                Reset Filters
-              </button>
-            </div>
-          ) : (
-            <div
-              ref={galleryContainerRef}
-              onMouseDown={handleContainerMouseDown}
-              onClickCapture={handleContainerClickCapture}
-              className="relative select-none"
-            >
+          {/* Folder Tree Sidebar + Subfolder Cards & Marquee Gallery */}
+          <div
+            className={`grid grid-cols-1 gap-5 items-start ${
+              showFolderSidebar ? 'lg:grid-cols-[248px_minmax(0,1fr)]' : ''
+            }`}
+          >
+            {showFolderSidebar && (
+              <FolderTreeSidebar
+                root={folderTree}
+                currentFolderPath={currentFolderPath}
+                browseMode={browseMode}
+                expandedPaths={expandedFolderPaths}
+                onSelectFolder={handleNavigateFolder}
+                onSelectAllFlat={() => handleChangeBrowseMode('flat')}
+                onToggleExpand={handleToggleExpandFolder}
+              />
+            )}
+
+            <div className="min-w-0 space-y-5">
+              {browseMode === 'folders' && visibleChildFolders.length > 0 && (
+                <FolderCardGrid
+                  folders={visibleChildFolders}
+                  onOpenFolder={handleNavigateFolder}
+                />
+              )}
+
+              {visibleItems.length === 0 ? (
+                visibleChildFolders.length === 0 ? (
+                  <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-10 text-center space-y-3">
+                    <p className="text-sm font-medium text-[#111113] dark:text-[#F4F4F6]">
+                      {activeFiltersApplied
+                        ? 'No remote photos match your current filter.'
+                        : 'This folder has no photos directly inside.'}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {activeFiltersApplied && (
+                        <button
+                          type="button"
+                          onClick={resetGalleryFilters}
+                          className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
+                      {browseMode === 'folders' && currentFolderPath && (
+                        <button
+                          type="button"
+                          onClick={() => handleNavigateFolder('')}
+                          className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60 transition-colors cursor-pointer"
+                        >
+                          Back to Share Root
+                        </button>
+                      )}
+                      {browseMode === 'folders' && (
+                        <button
+                          type="button"
+                          onClick={() => handleChangeBrowseMode('flat')}
+                          className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60 transition-colors cursor-pointer"
+                        >
+                          View All Flat
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : null
+              ) : (
+                <div className="space-y-2.5">
+                  {browseMode === 'folders' && visibleChildFolders.length > 0 && (
+                    <h2 className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 px-0.5">
+                      {includeNestedInFolder || hasAttributeOrSearchFilter
+                        ? 'Matching Photos'
+                        : 'Photos in this Folder'}{' '}
+                      <span className="font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+                        ({visibleItems.length})
+                      </span>
+                    </h2>
+                  )}
+
+                  <div
+                    ref={galleryContainerRef}
+                    onMouseDown={handleContainerMouseDown}
+                    onClickCapture={handleContainerClickCapture}
+                    className="relative select-none"
+                  >
               <MarqueeSelectionBox
                 box={dragBox}
                 selectedCount={selectedIds.size}
@@ -2100,8 +2228,11 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                   </button>
                 </div>
               )}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </>
       )}
 
