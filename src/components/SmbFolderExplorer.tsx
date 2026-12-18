@@ -10,11 +10,14 @@ import {
   ChevronDown,
   ChevronRight,
   CornerLeftUp,
+  Download,
+  FileText,
   Folder,
   FolderOpen,
   FolderTree,
   Layers,
   LayoutGrid,
+  Lock,
   PanelLeft,
 } from 'lucide-react';
 import {
@@ -24,6 +27,11 @@ import {
   type FolderBrowseMode,
   type FolderTreeNode,
 } from '../utils/folderTreeLogic';
+import { formatGalleryDate } from '../utils/folderGalleryLogic';
+import {
+  buildSmbFileDownloadUrl,
+  type SmbRemoteFileRecord,
+} from '../utils/smbGalleryLogic';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
 
 interface FolderCoverTileProps {
@@ -362,9 +370,13 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
               className={`font-mono tabular-nums text-[11px] shrink-0 ${
                 isActive ? 'text-blue-700 dark:text-blue-300' : 'text-zinc-400 dark:text-zinc-500'
               }`}
-              title={`${node.totalCount} total photo(s) inside ${node.name}`}
+              title={`${node.totalCount} photo(s)${node.totalOtherFileCount ? `, ${node.totalOtherFileCount} other file(s)` : ''} inside ${node.name}`}
             >
-              {node.totalCount}
+              {node.folderSkipped
+                ? '—'
+                : node.totalCount > 0
+                  ? node.totalCount
+                  : node.totalOtherFileCount || 0}
             </span>
           </button>
         </div>
@@ -428,8 +440,19 @@ interface FolderCardGridProps {
   onOpenFolder: (path: string) => void;
 }
 
+const FOLDER_CARDS_INITIAL_BATCH = 48;
+
 export const FolderCardGrid: React.FC<FolderCardGridProps> = ({ folders, onOpenFolder }) => {
+  const [visibleFoldersLimit, setVisibleFoldersLimit] = useState<number>(FOLDER_CARDS_INITIAL_BATCH);
+
+  useEffect(() => {
+    setVisibleFoldersLimit(FOLDER_CARDS_INITIAL_BATCH);
+  }, [folders.length]);
+
   if (folders.length === 0) return null;
+
+  const renderedFolders = folders.slice(0, visibleFoldersLimit);
+  const remainingFolders = Math.max(0, folders.length - renderedFolders.length);
 
   return (
     <section aria-label="Subfolders" className="space-y-2.5">
@@ -443,7 +466,7 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({ folders, onOpenF
         data-testid="smb-folder-grid"
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"
       >
-        {folders.map((folder) => {
+        {renderedFolders.map((folder) => {
           const metaText = formatFolderMetaSummary(folder);
           return (
             <button
@@ -453,8 +476,13 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({ folders, onOpenF
               aria-label={`Open folder ${folder.name} (${metaText})`}
               className="group text-left fv-surface border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 rounded-xl overflow-hidden transition-transform duration-150 ease-out hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
-              <div className="aspect-[16/10] bg-[#EEEEEC] dark:bg-[#09090B] overflow-hidden border-b border-[#E2E2DF]/70 dark:border-white/[0.06]">
+              <div className="aspect-[16/10] bg-[#EEEEEC] dark:bg-[#09090B] overflow-hidden border-b border-[#E2E2DF]/70 dark:border-white/[0.06] relative">
                 <FolderMosaicPreview node={folder} />
+                {folder.folderSkipped && (
+                  <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                    <Lock className="w-5 h-5 text-white/90" />
+                  </div>
+                )}
               </div>
 
               <div className="p-2.5 space-y-0.5 min-w-0">
@@ -467,12 +495,127 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({ folders, onOpenF
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums truncate">
                   {metaText}
                   {folder.totalBytes > 0 ? ` · ${formatBytesCompact(folder.totalBytes)}` : ''}
+                  {folder.folderTruncated ? ' · partial' : ''}
                 </p>
               </div>
             </button>
           );
         })}
       </div>
+
+      {remainingFolders > 0 && (
+        <div className="pt-1 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setVisibleFoldersLimit((prev) => prev + FOLDER_CARDS_INITIAL_BATCH)}
+            className="px-4 py-1.5 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] transition-colors cursor-pointer"
+          >
+            Show Next {Math.min(FOLDER_CARDS_INITIAL_BATCH, remainingFolders)} Folders ({remainingFolders} remaining)
+          </button>
+        </div>
+      )}
+    </section>
+  );
+};
+
+interface OtherFilesSectionProps {
+  files: SmbRemoteFileRecord[];
+  sessionId: string;
+  isVirtualDemo: boolean;
+}
+
+const OTHER_FILES_INITIAL_BATCH = 60;
+
+export const OtherFilesSection: React.FC<OtherFilesSectionProps> = ({
+  files,
+  sessionId,
+  isVirtualDemo,
+}) => {
+  const [visibleLimit, setVisibleLimit] = useState<number>(OTHER_FILES_INITIAL_BATCH);
+
+  useEffect(() => {
+    setVisibleLimit(OTHER_FILES_INITIAL_BATCH);
+  }, [files.length]);
+
+  if (files.length === 0) return null;
+
+  const renderedFiles = files.slice(0, visibleLimit);
+  const remaining = Math.max(0, files.length - renderedFiles.length);
+
+  return (
+    <section aria-label="Other files in folder" className="space-y-2.5">
+      <h2 className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 px-0.5">
+        Other Files <span className="font-mono tabular-nums text-zinc-400 dark:text-zinc-500">({files.length})</span>
+      </h2>
+
+      <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                <th className="py-2 pl-4 pr-3">File</th>
+                <th className="py-2 px-3 hidden sm:table-cell">Type</th>
+                <th className="py-2 px-3 hidden md:table-cell">Size</th>
+                <th className="py-2 px-3 hidden lg:table-cell">Modified</th>
+                <th className="py-2 pl-3 pr-4 text-right">Download</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] text-xs">
+              {renderedFiles.map((file) => (
+                <tr
+                  key={file.relativePath}
+                  className="hover:bg-[#F6F6F4] dark:hover:bg-white/[0.03] transition-colors"
+                >
+                  <td className="py-2 pl-4 pr-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <span className="font-medium text-[#111113] dark:text-[#F4F4F6] truncate max-w-[260px]">
+                        {file.filename}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="py-2 px-3 hidden sm:table-cell font-mono text-zinc-500 dark:text-zinc-400">
+                    {file.ext}
+                  </td>
+                  <td className="py-2 px-3 hidden md:table-cell font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {formatBytesCompact(file.sizeBytes)}
+                  </td>
+                  <td className="py-2 px-3 hidden lg:table-cell font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {formatGalleryDate(file.lastModified)}
+                  </td>
+                  <td className="py-2 pl-3 pr-4 text-right">
+                    {!isVirtualDemo && sessionId ? (
+                      <a
+                        href={buildSmbFileDownloadUrl(sessionId, file.relativePath)}
+                        download={file.filename}
+                        aria-label={`Download ${file.filename}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6F6F4] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 text-[11px] font-semibold text-[#111113] dark:text-[#F4F4F6] transition-colors"
+                      >
+                        <Download className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                        <span>Save</span>
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-zinc-400 font-mono">Demo</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {remaining > 0 && (
+        <div className="pt-1 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setVisibleLimit((prev) => prev + OTHER_FILES_INITIAL_BATCH)}
+            className="px-4 py-1.5 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] transition-colors cursor-pointer"
+          >
+            Load Next {Math.min(OTHER_FILES_INITIAL_BATCH, remaining)} Files ({remaining} remaining)
+          </button>
+        </div>
+      )}
     </section>
   );
 };

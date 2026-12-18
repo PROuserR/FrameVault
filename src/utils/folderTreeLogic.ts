@@ -30,8 +30,26 @@ export interface FolderTreeNode {
   subfolderCount: number;
   /** Up to 4 preview thumbnail URLs (direct photos prioritized, then descendants) for folder mosaics. */
   coverUrls: string[];
+  /** Number of non-image regular files directly inside this folder. */
+  directOtherFileCount?: number;
+  /** Total non-image regular files inside this folder AND all descendant subfolders. */
+  totalOtherFileCount?: number;
+  /** True when the remote server reported this folder was partially capped during bulk scan. */
+  folderTruncated?: boolean;
+  /** True when the remote server denied access to this folder. */
+  folderSkipped?: boolean;
   /** Sorted direct child subfolder nodes. */
   children: FolderTreeNode[];
+}
+
+export interface FolderSeedMetadata {
+  path: string;
+  directImageCount?: number;
+  directOtherFileCount?: number;
+  directBytes?: number;
+  coverUrls?: string[];
+  truncated?: boolean;
+  skipped?: boolean;
 }
 
 export interface FolderBreadcrumb {
@@ -69,7 +87,8 @@ export function buildFolderTree(
     FolderGalleryItem,
     'subfolder' | 'sizeBytes' | 'thumbnailUrl' | 'previewUrl' | 'filename'
   >[],
-  rootLabel = 'Root'
+  rootLabel = 'Root',
+  extraFolders?: FolderSeedMetadata[]
 ): FolderTreeNode {
   const root: FolderTreeNode = {
     path: '',
@@ -80,6 +99,8 @@ export function buildFolderTree(
     totalBytes: 0,
     subfolderCount: 0,
     coverUrls: [],
+    directOtherFileCount: 0,
+    totalOtherFileCount: 0,
     children: [],
   };
 
@@ -108,6 +129,8 @@ export function buildFolderTree(
           totalBytes: 0,
           subfolderCount: 0,
           coverUrls: [],
+          directOtherFileCount: 0,
+          totalOtherFileCount: 0,
           children: [],
         };
         nodeMap.set(accum, child);
@@ -134,16 +157,45 @@ export function buildFolderTree(
     }
   }
 
+  // Merge explicitly discovered remote folders (preserves empty, non-image-only, skipped, or capped folders)
+  if (extraFolders && extraFolders.length > 0) {
+    for (const seed of extraFolders) {
+      const folderPath = normalizeFolderNodePath(seed.path);
+      const node = ensureNode(folderPath);
+      if (typeof seed.directImageCount === 'number' && seed.directImageCount > node.directCount) {
+        node.directCount = seed.directImageCount;
+      }
+      if (typeof seed.directOtherFileCount === 'number' && seed.directOtherFileCount > (node.directOtherFileCount || 0)) {
+        node.directOtherFileCount = seed.directOtherFileCount;
+      }
+      if (typeof seed.directBytes === 'number' && seed.directBytes > (directBytesMap.get(folderPath) || 0)) {
+        directBytesMap.set(folderPath, seed.directBytes);
+      }
+      if (seed.truncated) node.folderTruncated = true;
+      if (seed.skipped) node.folderSkipped = true;
+      if (Array.isArray(seed.coverUrls) && node.coverUrls.length < 4) {
+        for (const url of seed.coverUrls) {
+          if (node.coverUrls.length >= 4) break;
+          if (url && !node.coverUrls.includes(url)) {
+            node.coverUrls.push(url);
+          }
+        }
+      }
+    }
+  }
+
   const finalizeNode = (node: FolderTreeNode): void => {
     node.children.sort((a, b) => naturalCompare(a.name, b.name));
     node.subfolderCount = node.children.length;
 
     let totalCount = node.directCount;
+    let totalOtherFileCount = node.directOtherFileCount || 0;
     let totalBytes = directBytesMap.get(node.path) || 0;
 
     for (const child of node.children) {
       finalizeNode(child);
       totalCount += child.totalCount;
+      totalOtherFileCount += child.totalOtherFileCount || 0;
       totalBytes += child.totalBytes;
 
       if (node.coverUrls.length < 4) {
@@ -157,11 +209,37 @@ export function buildFolderTree(
     }
 
     node.totalCount = totalCount;
+    node.totalOtherFileCount = totalOtherFileCount;
     node.totalBytes = totalBytes;
   };
 
   finalizeNode(root);
   return root;
+}
+
+/** Counts total non-root folder nodes inside a built folder tree. */
+export function countFolderTreeNodes(root: FolderTreeNode): number {
+  let count = 0;
+  const walk = (node: FolderTreeNode) => {
+    for (const child of node.children) {
+      count += 1;
+      walk(child);
+    }
+  };
+  walk(root);
+  return count;
+}
+
+/** Builds an O(1) lookup map of normalized folder path -> direct items in that folder. */
+export function indexItemsByFolder<T extends { subfolder?: string }>(items: T[]): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const key = normalizeFolderNodePath(item.subfolder);
+    const bucket = map.get(key);
+    if (bucket) bucket.push(item);
+    else map.set(key, [item]);
+  }
+  return map;
 }
 
 /** Finds a folder node by normalized path inside a built folder tree. */
@@ -282,17 +360,29 @@ export function filterChildFoldersByQuery(
 }
 
 /** Formats a folder summary string cleanly (no pill capsules, unboxed metadata). */
-export function formatFolderMetaSummary(node: Pick<FolderTreeNode, 'directCount' | 'totalCount' | 'subfolderCount'>): string {
+export function formatFolderMetaSummary(
+  node: Pick<
+    FolderTreeNode,
+    'directCount' | 'totalCount' | 'subfolderCount' | 'totalOtherFileCount' | 'folderSkipped'
+  >
+): string {
+  if (node.folderSkipped) return 'Access restricted';
   const parts: string[] = [];
   if (node.subfolderCount > 0) {
     parts.push(`${node.subfolderCount} folder${node.subfolderCount === 1 ? '' : 's'}`);
   }
-  if (node.totalCount === 0) {
+  const otherTotal = node.totalOtherFileCount || 0;
+  if (node.totalCount === 0 && otherTotal === 0) {
     parts.push('Empty');
-  } else if (node.subfolderCount > 0 && node.directCount > 0 && node.directCount !== node.totalCount) {
-    parts.push(`${node.directCount} direct · ${node.totalCount} total`);
-  } else {
-    parts.push(`${node.totalCount} photo${node.totalCount === 1 ? '' : 's'}`);
+  } else if (node.totalCount > 0) {
+    if (node.subfolderCount > 0 && node.directCount > 0 && node.directCount !== node.totalCount) {
+      parts.push(`${node.directCount} direct · ${node.totalCount} total`);
+    } else {
+      parts.push(`${node.totalCount} photo${node.totalCount === 1 ? '' : 's'}`);
+    }
+  }
+  if (otherTotal > 0) {
+    parts.push(`${otherTotal} file${otherTotal === 1 ? '' : 's'}`);
   }
   return parts.join(' · ');
 }

@@ -67,11 +67,21 @@ import {
 import {
   COMMON_WIFI_SUBNET_PRESETS,
   DEFAULT_COMMON_SMB_SHARES,
+  DEFAULT_SMB_MAX_DIRS,
+  DEFAULT_SMB_MAX_IMAGES,
+  SMB_SAVED_SETTINGS_STORAGE_KEY,
+  buildSmbThumbnailUrl,
   formatSmbUncPath,
   mapSmbEntriesToGalleryItems,
+  parseSavedSmbPreferences,
   parseSmbConnectionInput,
+  serializeSavedSmbPreferences,
+  upsertRecentSmbProfile,
   type LanInterfaceKind,
+  type SavedSmbConnectionProfile,
   type SmbDiscoveredDevice,
+  type SmbRemoteFileRecord,
+  type SmbRemoteFolderRecord,
   type SmbRemoteImageRecord,
   type SmbShareProbeResult,
 } from '../utils/smbGalleryLogic';
@@ -89,15 +99,20 @@ import {
   FolderBreadcrumbBar,
   FolderCardGrid,
   FolderTreeSidebar,
+  OtherFilesSection,
 } from './SmbFolderExplorer';
 import {
   buildFolderTree,
+  countFolderTreeNodes,
   filterChildFoldersByQuery,
   filterItemsForFolderView,
   findFolderNode,
   getAncestorFolderPaths,
   getDefaultExpandedFolderPaths,
+  indexItemsByFolder,
+  normalizeFolderNodePath,
   type FolderBrowseMode,
+  type FolderSeedMetadata,
 } from '../utils/folderTreeLogic';
 import { useExplorerSelection } from '../hooks/useExplorerSelection';
 import { MarqueeSelectionBox } from './MarqueeSelectionBox';
@@ -181,6 +196,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [recursive, setRecursive] = useState<boolean>(true);
 
   const [probedShares, setProbedShares] = useState<SmbShareProbeResult[]>([]);
+  const [recentProfiles, setRecentProfiles] = useState<SavedSmbConnectionProfile[]>([]);
+  const [hasSavedSettings, setHasSavedSettings] = useState<boolean>(false);
   const [isProbingShares, setIsProbingShares] = useState<boolean>(false);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [smbError, setSmbError] = useState<string | null>(null);
@@ -192,7 +209,11 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [connectedUnc, setConnectedUnc] = useState<string>('');
   const [connectedDialect, setConnectedDialect] = useState<string>('SMB2 / SMB3');
   const [items, setItems] = useState<FolderGalleryItem[]>([]);
+  const [otherFiles, setOtherFiles] = useState<SmbRemoteFileRecord[]>([]);
+  const [remoteFolders, setRemoteFolders] = useState<SmbRemoteFolderRecord[]>([]);
   const [truncatedNotice, setTruncatedNotice] = useState<boolean>(false);
+  const [foldersTruncatedNotice, setFoldersTruncatedNotice] = useState<boolean>(false);
+  const [isLoadingFolder, setIsLoadingFolder] = useState<boolean>(false);
 
   // Gallery View, Filter, Sort & Selection State
   const [layoutMode, setLayoutMode] = useState<GalleryLayoutMode>('grid');
@@ -228,10 +249,114 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const galleryContainerRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const activeSessionIdRef = useRef<string>('');
+  const hasHydratedSettingsRef = useRef<boolean>(false);
+  const hasSavedSubnetRef = useRef<boolean>(false);
+  const isVirtualDemoRef = useRef<boolean>(false);
 
   useEffect(() => {
     activeSessionIdRef.current = sessionId;
   }, [sessionId]);
+
+  useEffect(() => {
+    isVirtualDemoRef.current = isVirtualDemo;
+  }, [isVirtualDemo]);
+
+  // Restore saved non-secret SMB hostname & connection settings from localStorage
+  useEffect(() => {
+    try {
+      const saved = parseSavedSmbPreferences(
+        window.localStorage.getItem(SMB_SAVED_SETTINGS_STORAGE_KEY)
+      );
+      if (saved) {
+        if (saved.host) setHost(saved.host);
+        setPort(saved.port || 445);
+        if (saved.share) setShare(saved.share);
+        if (saved.subPath) setSubPath(saved.subPath);
+        if (saved.username) setUsername(saved.username);
+        if (saved.domain) setDomain(saved.domain);
+        setRecursive(saved.recursive);
+        if (saved.subnetCidr) {
+          hasSavedSubnetRef.current = true;
+          setSubnetCidr(saved.subnetCidr);
+        }
+        if (saved.directProbeHost) setDirectProbeHost(saved.directProbeHost);
+        setIncludePort139(saved.includePort139);
+        if (saved.host) {
+          setUncInput(formatSmbUncPath(saved.host, saved.share, saved.subPath));
+        }
+        if (saved.recentProfiles.length > 0) {
+          setRecentProfiles(saved.recentProfiles);
+        }
+        setHasSavedSettings(
+          Boolean(
+            saved.host ||
+              saved.share ||
+              saved.username ||
+              saved.domain ||
+              saved.directProbeHost ||
+              saved.recentProfiles.length > 0
+          )
+        );
+      }
+    } catch {
+      // Ignore storage access errors (private mode / quota)
+    } finally {
+      hasHydratedSettingsRef.current = true;
+    }
+  }, []);
+
+  // Auto-save non-secret SMB hostname & settings whenever they change (never stores password or virtual demo)
+  useEffect(() => {
+    if (!hasHydratedSettingsRef.current || isVirtualDemoRef.current) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const hasAny = Boolean(
+          host.trim() ||
+            share.trim() ||
+            subPath.trim() ||
+            username.trim() ||
+            domain.trim() ||
+            directProbeHost.trim() ||
+            recentProfiles.length > 0
+        );
+        if (!hasAny && !subnetCidr.trim() && !includePort139 && recursive) {
+          window.localStorage.removeItem(SMB_SAVED_SETTINGS_STORAGE_KEY);
+          setHasSavedSettings(false);
+          return;
+        }
+        const serialized = serializeSavedSmbPreferences({
+          host,
+          port,
+          share,
+          subPath,
+          username,
+          domain,
+          recursive,
+          subnetCidr,
+          directProbeHost,
+          includePort139,
+          recentProfiles,
+        });
+        window.localStorage.setItem(SMB_SAVED_SETTINGS_STORAGE_KEY, serialized);
+        setHasSavedSettings(hasAny);
+      } catch {
+        // Ignore storage write errors
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [
+    host,
+    port,
+    share,
+    subPath,
+    username,
+    domain,
+    recursive,
+    subnetCidr,
+    directProbeHost,
+    includePort139,
+    recentProfiles,
+  ]);
 
   // Fetch detected Wi-Fi / LAN interfaces once on mount
   useEffect(() => {
@@ -246,10 +371,12 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         if (data.runtimeContext) {
           setRuntimeContext(data.runtimeContext);
         }
-        if (data.interfaces?.[0]?.cidr) {
-          setSubnetCidr(data.interfaces[0].cidr);
-        } else if (data.runtimeContext?.recommendedSubnets?.[0]) {
-          setSubnetCidr(data.runtimeContext.recommendedSubnets[0]);
+        if (!hasSavedSubnetRef.current) {
+          if (data.interfaces?.[0]?.cidr) {
+            setSubnetCidr(data.interfaces[0].cidr);
+          } else if (data.runtimeContext?.recommendedSubnets?.[0]) {
+            setSubnetCidr(data.runtimeContext.recommendedSubnets[0]);
+          }
         }
       })
       .catch(() => {
@@ -281,14 +408,57 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   }, []);
 
   const handleUncInputChange = (val: string) => {
-    setUncInput(val);
+    // Strip any accidental user:pass@ password portion if pasted into the URI field
+    const sanitizedForInput = val.replace(/^(smb:\/\/[^/:@\s]+):[^@\s]*@/i, '$1@');
+    setUncInput(sanitizedForInput);
     setSmbError(null);
     const parsed = parseSmbConnectionInput(val);
-    if (parsed.host) setHost(parsed.host);
+    if (parsed.host) {
+      setIsVirtualDemo(false);
+      setHost(parsed.host);
+    }
     if (parsed.port) setPort(parsed.port);
     if (parsed.share) setShare(parsed.share);
     if (parsed.path !== undefined) setSubPath(parsed.path);
     if (parsed.username) setUsername(parsed.username);
+  };
+
+  const handleApplySavedProfile = (profile: SavedSmbConnectionProfile) => {
+    setSmbError(null);
+    setIsVirtualDemo(false);
+    setHost(profile.host);
+    setPort(profile.port || 445);
+    setShare(profile.share);
+    setSubPath(profile.subPath);
+    setUsername(profile.username);
+    setDomain(profile.domain);
+    setRecursive(profile.recursive);
+    setUncInput(formatSmbUncPath(profile.host, profile.share, profile.subPath));
+    onNotify?.(`Loaded saved host ${profile.host}${profile.share ? ` · ${profile.share}` : ''}.`);
+  };
+
+  const handleClearSavedSettings = () => {
+    try {
+      window.localStorage.removeItem(SMB_SAVED_SETTINGS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setIsVirtualDemo(false);
+    setUncInput('');
+    setHost('');
+    setPort(445);
+    setShare('');
+    setSubPath('');
+    setUsername('');
+    setPassword('');
+    setDomain('');
+    setRecursive(true);
+    setDirectProbeHost('');
+    setIncludePort139(false);
+    setRecentProfiles([]);
+    setHasSavedSettings(false);
+    hasSavedSubnetRef.current = false;
+    onNotify?.('Cleared saved SMB hostname and settings.');
   };
 
   const handleSelectDevice = (device: SmbDiscoveredDevice) => {
@@ -537,9 +707,12 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         const demoTree = buildFolderTree(demoItems, activeShare);
         setSessionId(`virtual-${activeShare}`);
         setItems(demoItems);
+        setOtherFiles([]);
+        setRemoteFolders([]);
         setConnectedUnc(formatSmbUncPath(demo.device.hostname, activeShare, subPath));
         setConnectedDialect(demo.device.dialect);
         setTruncatedNotice(false);
+        setFoldersTruncatedNotice(false);
         setBrowseMode('folders');
         setCurrentFolderPath('');
         setIncludeNestedInFolder(false);
@@ -565,7 +738,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           username: username.trim() || 'guest',
           password,
           recursive,
-          maxImages: 300,
+          maxImages: DEFAULT_SMB_MAX_IMAGES,
+          maxDirs: DEFAULT_SMB_MAX_DIRS,
+          includeOtherFiles: true,
         }),
       });
       const data = await res.json();
@@ -575,21 +750,44 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
 
       const sid = String(data.sessionId || '');
       const records: SmbRemoteImageRecord[] = Array.isArray(data.items) ? data.items : [];
+      const fileRecords: SmbRemoteFileRecord[] = Array.isArray(data.otherFiles)
+        ? data.otherFiles
+        : [];
+      const folderRecords: SmbRemoteFolderRecord[] = Array.isArray(data.folders)
+        ? data.folders
+        : [];
       const mapped = mapSmbEntriesToGalleryItems(records, {
         sessionId: sid,
         share: activeShare,
       });
 
-      const mountedTree = buildFolderTree(mapped, activeShare);
+      const seeds: FolderSeedMetadata[] = folderRecords.map((f) => ({
+        path: f.path,
+        directImageCount: f.directImageCount,
+        directOtherFileCount: f.directOtherFileCount,
+        directBytes: f.directBytes,
+        truncated: f.truncated,
+        skipped: f.skipped,
+        coverUrls: f.coverPaths?.map((p) => buildSmbThumbnailUrl(sid, p)),
+      }));
+
+      const mountedTree = buildFolderTree(mapped, activeShare, seeds);
+      const totalFolderCount = countFolderTreeNodes(mountedTree);
       setSessionId(sid);
       setItems(mapped);
+      setOtherFiles(fileRecords);
+      setRemoteFolders(folderRecords);
       setConnectedUnc(formatSmbUncPath(activeHost, activeShare, subPath));
       setTruncatedNotice(Boolean(data.truncated));
+      setFoldersTruncatedNotice(Boolean(data.foldersTruncated));
       setBrowseMode('folders');
       setCurrentFolderPath('');
       setIncludeNestedInFolder(false);
       setExpandedFolderPaths(
-        getDefaultExpandedFolderPaths(mountedTree, mapped.length <= 200 ? 2 : 1)
+        getDefaultExpandedFolderPaths(
+          mountedTree,
+          totalFolderCount <= 30 && mapped.length <= 200 ? 2 : 1
+        )
       );
       setSelectedIds(new Set());
       setLightboxItemId(null);
@@ -597,11 +795,24 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       setVisibleLimit(60);
       setShowConnectionWorkbench(false);
 
-      if (mapped.length === 0) {
-        onNotify?.(`Connected to ${activeShare}, but no supported image files were found.`);
+      // Save successfully connected real SMB host & settings to recents (never password)
+      setRecentProfiles((prev) =>
+        upsertRecentSmbProfile(prev, {
+          host: activeHost,
+          port,
+          share: activeShare,
+          subPath: subPath.trim(),
+          username: username.trim(),
+          domain: domain.trim(),
+          recursive,
+        })
+      );
+
+      if (mapped.length === 0 && fileRecords.length === 0 && totalFolderCount === 0) {
+        onNotify?.(`Connected to ${activeShare}, but no folders or files were found.`);
       } else {
         onNotify?.(
-          `Mounted ${formatSmbUncPath(activeHost, activeShare)} (${mapped.length} images).`
+          `Mounted ${formatSmbUncPath(activeHost, activeShare)} (${totalFolderCount} folders · ${mapped.length} images${fileRecords.length > 0 ? ` · ${fileRecords.length} files` : ''}).`
         );
       }
     } catch (err: unknown) {
@@ -613,6 +824,85 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     }
   };
 
+  const handleLoadFullFolder = useCallback(
+    async (targetFolderPath: string) => {
+      if (!sessionId || isVirtualDemo || isLoadingFolder) return;
+      setIsLoadingFolder(true);
+      setSmbError(null);
+      try {
+        const res = await fetch('/api/smb/browse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            share,
+            subPath: targetFolderPath,
+            recursive: false,
+            maxImages: 25000,
+            maxDirs: 100,
+            includeOtherFiles: true,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'Could not load remaining files in this folder.');
+        }
+
+        const records: SmbRemoteImageRecord[] = Array.isArray(data.items) ? data.items : [];
+        const fileRecords: SmbRemoteFileRecord[] = Array.isArray(data.otherFiles)
+          ? data.otherFiles
+          : [];
+        const mapped = mapSmbEntriesToGalleryItems(records, {
+          sessionId,
+          share,
+        });
+
+        setItems((prev) => {
+          const existingPaths = new Set(prev.map((it) => it.relativePath));
+          const merged = [...prev];
+          for (const nextItem of mapped) {
+            if (!existingPaths.has(nextItem.relativePath)) {
+              existingPaths.add(nextItem.relativePath);
+              merged.push(nextItem);
+            }
+          }
+          return merged;
+        });
+
+        if (fileRecords.length > 0) {
+          setOtherFiles((prev) => {
+            const existing = new Set(prev.map((f) => f.relativePath));
+            const merged = [...prev];
+            for (const f of fileRecords) {
+              if (!existing.has(f.relativePath)) {
+                existing.add(f.relativePath);
+                merged.push(f);
+              }
+            }
+            return merged;
+          });
+        }
+
+        const normalizedTarget = normalizeFolderNodePath(targetFolderPath);
+        setRemoteFolders((prev) =>
+          prev.map((f) =>
+            normalizeFolderNodePath(f.path) === normalizedTarget
+              ? { ...f, truncated: false, directImageCount: Math.max(f.directImageCount, mapped.length) }
+              : f
+          )
+        );
+        onNotify?.(`Loaded ${mapped.length} image(s) from ${targetFolderPath || share}.`);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to load folder.';
+        setSmbError(msg);
+        onNotify?.(msg);
+      } finally {
+        setIsLoadingFolder(false);
+      }
+    },
+    [sessionId, isVirtualDemo, isLoadingFolder, share, onNotify]
+  );
+
   const handleDisconnectShare = async () => {
     const sid = sessionId;
     if (sid && !sid.startsWith('virtual-')) {
@@ -622,6 +912,10 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     }
     setSessionId('');
     setItems([]);
+    setOtherFiles([]);
+    setRemoteFolders([]);
+    setTruncatedNotice(false);
+    setFoldersTruncatedNotice(false);
     setConnectedUnc('');
     setBrowseMode('folders');
     setCurrentFolderPath('');
@@ -649,19 +943,43 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   }, []);
 
   const subfolders = useMemo(() => summarizeSubfolders(items), [items]);
+  const folderSeeds = useMemo<FolderSeedMetadata[]>(() => {
+    if (remoteFolders.length === 0) return [];
+    return remoteFolders.map((f) => ({
+      path: f.path,
+      directImageCount: f.directImageCount,
+      directOtherFileCount: f.directOtherFileCount,
+      directBytes: f.directBytes,
+      truncated: f.truncated,
+      skipped: f.skipped,
+      coverUrls:
+        sessionId && !isVirtualDemo && f.coverPaths?.length
+          ? f.coverPaths.map((p) => buildSmbThumbnailUrl(sessionId, p))
+          : undefined,
+    }));
+  }, [remoteFolders, sessionId, isVirtualDemo]);
   const folderTree = useMemo(
-    () => buildFolderTree(items, share || 'Share Root'),
-    [items, share]
+    () => buildFolderTree(items, share || 'Share Root', folderSeeds),
+    [items, share, folderSeeds]
+  );
+  const totalFolderCount = useMemo(
+    () => countFolderTreeNodes(folderTree),
+    [folderTree]
   );
   const currentFolderNode = useMemo(
     () => findFolderNode(folderTree, currentFolderPath) || folderTree,
     [folderTree, currentFolderPath]
   );
+  const itemsByFolderMap = useMemo(() => indexItemsByFolder(items), [items]);
+  const otherFilesByFolderMap = useMemo(() => indexItemsByFolder(otherFiles), [otherFiles]);
   const availableFormats = useMemo(() => extractAvailableFormats(items), [items]);
   const starredCount = useMemo(() => items.filter((i) => i.starred).length, [items]);
   const totalBytes = useMemo(
-    () => items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0),
-    [items]
+    () =>
+      folderTree.totalBytes > 0
+        ? folderTree.totalBytes
+        : items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0),
+    [folderTree.totalBytes, items]
   );
 
   const handleNavigateFolder = useCallback((targetPath: string) => {
@@ -710,11 +1028,16 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   }, [browseMode, currentFolderNode, searchQuery]);
 
   const visibleItems = useMemo(() => {
-    const folderScoped = filterItemsForFolderView(items, {
-      currentFolderPath,
-      mode: browseMode,
-      includeNestedInFolder: includeNestedInFolder || hasAttributeOrSearchFilter,
-    });
+    const scopeNested = includeNestedInFolder || hasAttributeOrSearchFilter;
+    // O(1) lookup for direct folder browsing on large 10k+ image shares
+    const folderScoped =
+      browseMode === 'folders' && !scopeNested
+        ? itemsByFolderMap.get(normalizeFolderNodePath(currentFolderPath)) || []
+        : filterItemsForFolderView(items, {
+            currentFolderPath,
+            mode: browseMode,
+            includeNestedInFolder: scopeNested,
+          });
     const filtered = filterFolderGalleryItems(folderScoped, {
       query: searchQuery,
       subfolder: subfolderFilter,
@@ -725,6 +1048,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     return sortFolderGalleryItems(filtered, sortField, sortDirection);
   }, [
     items,
+    itemsByFolderMap,
     currentFolderPath,
     browseMode,
     includeNestedInFolder,
@@ -737,6 +1061,18 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     sortField,
     sortDirection,
   ]);
+
+  const visibleOtherFiles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const base =
+      browseMode === 'flat'
+        ? otherFiles
+        : otherFilesByFolderMap.get(normalizeFolderNodePath(currentFolderPath)) || [];
+    if (!q) return base;
+    return base.filter(
+      (f) => f.filename.toLowerCase().includes(q) || f.ext.toLowerCase().includes(q)
+    );
+  }, [otherFiles, otherFilesByFolderMap, browseMode, currentFolderPath, searchQuery]);
 
   const orderedVisibleIds = useMemo(() => visibleItems.map((it) => it.id), [visibleItems]);
 
@@ -910,12 +1246,13 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {connectedUnc} · {connectedDialect} ·{' '}
                 {browseMode === 'flat' && visibleItems.length !== items.length
                   ? `${visibleItems.length} of ${items.length} images`
-                  : `${items.length} images`}
+                  : `${folderTree.totalCount || items.length} images`}
                 {' · '}
-                {subfolders.length} folder{subfolders.length === 1 ? '' : 's'}
+                {totalFolderCount || subfolders.length} folder{(totalFolderCount || subfolders.length) === 1 ? '' : 's'}
+                {otherFiles.length > 0 ? ` · ${otherFiles.length} file${otherFiles.length === 1 ? '' : 's'}` : ''}
                 {totalBytes > 0 ? ` · ${formatBytesCompact(totalBytes)}` : ''}
                 {starredCount > 0 ? ` · ${starredCount} starred` : ''}
-                {truncatedNotice ? ' · Capped at 300' : ''}
+                {truncatedNotice || foldersTruncatedNotice ? ' · Partial index' : ''}
               </>
             ) : (
               'SMB2 / SMB3 · Port 445 · LAN Device Discovery · Stream & Curate Remote NAS Shares'
@@ -1250,11 +1587,54 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span>
-                    Credentials live only in temporary server RAM per session and are never placed in URLs or browser storage.
+                    Hostname and settings auto-save in this browser. Passwords stay in temporary server RAM only and are never saved.
                   </span>
                 </p>
               </div>
+              {hasSavedSettings && (
+                <button
+                  type="button"
+                  onClick={handleClearSavedSettings}
+                  className="inline-flex items-center gap-1.5 self-start sm:self-auto px-2.5 py-1.5 rounded-lg border border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-500/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Clear Saved</span>
+                </button>
+              )}
             </div>
+
+            {/* Saved Recent Hosts Quick-Fill Row */}
+            {recentProfiles.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mr-1">
+                  Saved hosts:
+                </span>
+                {recentProfiles.map((profile) => {
+                  const label = profile.share
+                    ? `${profile.host} / ${profile.share}`
+                    : profile.host;
+                  const isActiveProfile =
+                    host.trim().toLowerCase() === profile.host.toLowerCase() &&
+                    share.trim().toLowerCase() === profile.share.toLowerCase() &&
+                    subPath.trim().toLowerCase() === profile.subPath.toLowerCase();
+                  return (
+                    <button
+                      key={`${profile.host}:${profile.port}/${profile.share}/${profile.subPath}/${profile.username}`}
+                      type="button"
+                      onClick={() => handleApplySavedProfile(profile)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        isActiveProfile
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500'
+                      }`}
+                    >
+                      <Server className="w-3 h-3 opacity-80" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Quick UNC / URI Paste Row */}
             <div>
@@ -1503,7 +1883,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       )}
 
       {/* Connected Online Gallery Content */}
-      {isConnected && items.length > 0 && (
+      {isConnected && (items.length > 0 || otherFiles.length > 0 || totalFolderCount > 0) && (
         <>
           <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] overflow-hidden">
             {/* Folder Breadcrumb Bar & Organization Mode Toggle */}
@@ -1906,6 +2286,23 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             )}
 
             <div className="min-w-0 space-y-5">
+              {browseMode === 'folders' && currentFolderNode.folderTruncated && !isVirtualDemo && (
+                <div className="fv-surface border border-blue-500/30 bg-blue-50/40 dark:bg-blue-950/20 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-700 dark:text-zinc-300">
+                    This folder was partially indexed during the share-wide scan.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isLoadingFolder}
+                    onClick={() => handleLoadFullFolder(currentFolderPath)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {isLoadingFolder && <Loader2 className="w-3 h-3 animate-spin" />}
+                    <span>{isLoadingFolder ? 'Loading...' : 'Load All in Folder'}</span>
+                  </button>
+                </div>
+              )}
+
               {browseMode === 'folders' && visibleChildFolders.length > 0 && (
                 <FolderCardGrid
                   folders={visibleChildFolders}
@@ -1914,12 +2311,14 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
               )}
 
               {visibleItems.length === 0 ? (
-                visibleChildFolders.length === 0 ? (
+                visibleChildFolders.length === 0 && visibleOtherFiles.length === 0 ? (
                   <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-10 text-center space-y-3">
                     <p className="text-sm font-medium text-[#111113] dark:text-[#F4F4F6]">
                       {activeFiltersApplied
                         ? 'No remote photos match your current filter.'
-                        : 'This folder has no photos directly inside.'}
+                        : currentFolderNode.folderSkipped
+                          ? 'Access to this folder was denied by the SMB server.'
+                          : 'This folder has no photos directly inside.'}
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       {activeFiltersApplied && (
@@ -2231,15 +2630,23 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                   </div>
                 </div>
               )}
+
+              {visibleOtherFiles.length > 0 && (
+                <OtherFilesSection
+                  files={visibleOtherFiles}
+                  sessionId={sessionId}
+                  isVirtualDemo={isVirtualDemo}
+                />
+              )}
             </div>
           </div>
         </>
       )}
 
-      {isConnected && items.length === 0 && (
+      {isConnected && items.length === 0 && otherFiles.length === 0 && totalFolderCount === 0 && (
         <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-10 text-center space-y-2">
           <p className="text-sm font-semibold text-[#111113] dark:text-[#F4F4F6]">
-            No supported images found in {connectedUnc || share}
+            No folders or files found in {connectedUnc || share}
           </p>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
             Enable subfolder scanning, verify read permissions, or pick a different share above.

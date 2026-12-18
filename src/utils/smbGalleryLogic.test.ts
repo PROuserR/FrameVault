@@ -5,6 +5,8 @@ import {
   buildMdnsPtrQueryPacket,
   buildNetbiosNodeStatusPacket,
   buildSmb2NegotiatePacket,
+  buildSmbFileDownloadUrl,
+  buildSmbThumbnailUrl,
   buildVirtualSmbDeviceDescriptor,
   buildWsDiscoveryProbeXml,
   classifyNetworkInterfaceKind,
@@ -12,21 +14,27 @@ import {
   computeSweepCidrFromIpAndMask,
   formatSmbUncPath,
   isBlockedSmbHost,
+  isHiddenOrSystemSmbPath,
   isSmbDirectoryEntry,
   isValidSmbPort,
   mapSmbEntriesToGalleryItems,
   normalizeSmbDirectoryEntryName,
   normalizeSmbShareName,
   normalizeSmbSubPath,
+  SMB_MAX_SAVED_PROFILES,
   parseLanSubnetCidr,
   parseLinuxArpTable,
   parseMdnsResponsePacket,
   parseNetbiosNodeStatusResponse,
+  parseSavedSmbPreferences,
   parseSmb2DialectName,
   parseSmb2NegotiateResponse,
   parseSmbConnectionInput,
   parseWsDiscoveryProbeMatch,
+  sanitizeSavedSmbProfile,
+  serializeSavedSmbPreferences,
   shouldIgnoreSmbDirectoryEntry,
+  upsertRecentSmbProfile,
 } from './smbGalleryLogic';
 
 test('parseSmbConnectionInput parses smb:// URIs, Windows UNC paths, and host:port strings', () => {
@@ -371,5 +379,173 @@ test('normalizeSmbDirectoryEntryName and classifySmbDirectoryEntries strip ./ pr
     lastModified: 1730000000000,
     format: 'JPG',
   });
+});
+
+test('isHiddenOrSystemSmbPath and SMB URL builders enforce safe paths and clean query params', () => {
+  assert.equal(isHiddenOrSystemSmbPath('config/.env'), true);
+  assert.equal(isHiddenOrSystemSmbPath('Photos/._cover.jpg'), true);
+  assert.equal(isHiddenOrSystemSmbPath('Photos/.DS_Store'), true);
+  assert.equal(isHiddenOrSystemSmbPath('$RECYCLE.BIN/file.dat'), true);
+  assert.equal(isHiddenOrSystemSmbPath('Albums/@eaDir/thumb.jpg'), true);
+  assert.equal(isHiddenOrSystemSmbPath('Photos/Thumbs.db'), true);
+  assert.equal(isHiddenOrSystemSmbPath('Photos/2026/Studio Shot.JPG'), false);
+
+  const sessionId = '12345678-1234-4123-8123-123456789abc';
+  const dlUrl = buildSmbFileDownloadUrl(sessionId, 'Docs/Project Brief.pdf');
+  assert.equal(
+    dlUrl,
+    `/api/smb/file?sessionId=${encodeURIComponent(sessionId)}&path=${encodeURIComponent('Docs/Project Brief.pdf')}&download=1`
+  );
+  const thumbUrl = buildSmbThumbnailUrl(sessionId, 'Albums/Set 1/cover.jpg');
+  assert.equal(
+    thumbUrl,
+    `/api/smb/file?sessionId=${encodeURIComponent(sessionId)}&path=${encodeURIComponent('Albums/Set 1/cover.jpg')}&thumb=1`
+  );
+});
+
+test('classifySmbDirectoryEntries tracks non-image files, exact byte totals, and truncation flags', () => {
+  const classified = classifySmbDirectoryEntries(
+    [
+      { filename: './img1.jpg', type: 'File', fileSize: 1000, lastWriteTime: 1730000000000 },
+      { filename: './img2.png', type: 'File', fileSize: 2000, lastWriteTime: 1730000000000 },
+      { filename: './manual.pdf', type: 'File', fileSize: 5000, lastWriteTime: 1730000001000 },
+      { filename: './archive.zip', type: 'File', fileSize: 9000, lastWriteTime: 1730000002000 },
+      { filename: './SubFolder', type: 'Directory' },
+    ],
+    'Library/2026',
+    1,
+    1730000000000,
+    1
+  );
+
+  assert.equal(classified.imageCount, 2);
+  assert.equal(classified.images.length, 1);
+  assert.equal(classified.truncated, true);
+  assert.equal(classified.otherFileCount, 2);
+  assert.equal(classified.otherFiles.length, 1);
+  assert.equal(classified.otherFilesTruncated, true);
+  assert.equal(classified.directImageBytes, 3000);
+  assert.equal(classified.totalFileBytes, 17000);
+  assert.equal(classified.folderCount, 1);
+  assert.deepEqual(classified.childDirs, ['Library/2026/SubFolder']);
+  assert.deepEqual(classified.otherFiles[0], {
+    relativePath: 'Library/2026/archive.zip',
+    filename: 'archive.zip',
+    subfolder: 'Library/2026',
+    sizeBytes: 9000,
+    lastModified: 1730000002000,
+    ext: 'ZIP',
+  });
+});
+
+test('saved SMB settings helpers persist non-secret fields, drop passwords, and guard against bad values', () => {
+  const sanitized = sanitizeSavedSmbProfile({
+    host: 'My-NAS.local',
+    port: 22, // invalid SMB port -> defaults to 445
+    share: '/Photos/',
+    subPath: '../../secret', // traversal -> cleared
+    username: 'alex',
+    password: 'super-secret-password', // must NEVER be kept
+    domain: 'HOME',
+    recursive: false,
+  });
+
+  assert.deepEqual(sanitized, {
+    host: 'My-NAS.local',
+    port: 445,
+    share: 'Photos',
+    subPath: '',
+    username: 'alex',
+    domain: 'HOME',
+    recursive: false,
+  });
+  assert.equal('password' in (sanitized || {}), false);
+
+  assert.equal(
+    sanitizeSavedSmbProfile({ host: '127.0.0.1', port: 445, share: 'Photos' }, { requireHost: true }),
+    null
+  );
+
+  // Round-trip serialization strictly strips injected password keys and preserves recency order
+  const serialized = serializeSavedSmbPreferences({
+    host: '192.168.1.50',
+    port: 445,
+    share: 'Editorial',
+    subPath: '2026/Raw',
+    username: 'studio',
+    domain: 'WORKGROUP',
+    recursive: true,
+    subnetCidr: '192.168.1.44/24',
+    directProbeHost: 'Studio-Box.local',
+    includePort139: true,
+    // Inject a password field via cast to confirm stripping
+    ...({ password: 'never-store-this' } as Record<string, unknown>),
+    recentProfiles: [
+      {
+        host: '192.168.1.50',
+        port: 445,
+        share: 'Editorial',
+        subPath: '2026/Raw',
+        username: 'studio',
+        domain: 'WORKGROUP',
+        recursive: true,
+      },
+      {
+        host: '192.168.1.60',
+        port: 445,
+        share: 'Archive',
+        subPath: '',
+        username: 'guest',
+        domain: '',
+        recursive: false,
+      },
+    ],
+  });
+
+  assert.equal(serialized.includes('never-store-this'), false);
+  const parsed = parseSavedSmbPreferences(serialized);
+  assert.ok(parsed);
+  assert.equal(parsed.host, '192.168.1.50');
+  assert.equal(parsed.share, 'Editorial');
+  assert.equal(parsed.subPath, '2026/Raw');
+  assert.equal(parsed.subnetCidr, '192.168.1.0/24');
+  assert.equal(parsed.directProbeHost, 'Studio-Box.local');
+  assert.equal(parsed.includePort139, true);
+  assert.deepEqual(
+    parsed.recentProfiles.map((p) => p.host),
+    ['192.168.1.50', '192.168.1.60']
+  );
+
+  // Corrupted JSON returns null cleanly
+  assert.equal(parseSavedSmbPreferences('{bad json'), null);
+  assert.equal(parseSavedSmbPreferences(null), null);
+
+  // Deduplication promotes existing entry to index 0 and caps at SMB_MAX_SAVED_PROFILES
+  let recents: ReturnType<typeof upsertRecentSmbProfile> = [];
+  for (let i = 1; i <= SMB_MAX_SAVED_PROFILES + 2; i++) {
+    recents = upsertRecentSmbProfile(recents, {
+      host: `192.168.1.${10 + i}`,
+      port: 445,
+      share: `Share${i}`,
+      subPath: '',
+      username: 'user',
+      domain: '',
+      recursive: true,
+    });
+  }
+  assert.equal(recents.length, SMB_MAX_SAVED_PROFILES);
+  assert.equal(recents[0].host, `192.168.1.${10 + SMB_MAX_SAVED_PROFILES + 2}`);
+
+  recents = upsertRecentSmbProfile(recents, {
+    host: `192.168.1.${10 + 4}`,
+    port: 445,
+    share: 'share4',
+    subPath: '',
+    username: 'USER',
+    domain: '',
+    recursive: true,
+  });
+  assert.equal(recents.length, SMB_MAX_SAVED_PROFILES);
+  assert.equal(recents[0].host, '192.168.1.14');
 });
 

@@ -83,6 +83,36 @@ export interface SmbRemoteImageRecord {
   height?: number;
 }
 
+export interface SmbRemoteFileRecord {
+  relativePath: string;
+  filename: string;
+  subfolder: string;
+  sizeBytes: number;
+  lastModified: number;
+  ext: string;
+}
+
+export interface SmbRemoteFolderRecord {
+  path: string;
+  name: string;
+  parentPath: string;
+  directImageCount: number;
+  directOtherFileCount: number;
+  directSubfolderCount: number;
+  directBytes: number;
+  skipped?: boolean;
+  truncated?: boolean;
+  error?: string;
+  coverPaths?: string[];
+}
+
+export const DEFAULT_SMB_MAX_IMAGES = 10_000;
+export const HARD_CAP_SMB_MAX_IMAGES = 50_000;
+export const DEFAULT_SMB_MAX_DIRS = 2_000;
+export const HARD_CAP_SMB_MAX_DIRS = 10_000;
+export const DEFAULT_SMB_MAX_OTHER_FILES = 5_000;
+export const HARD_CAP_SMB_MAX_OTHER_FILES = 25_000;
+
 export interface ParsedSmbInput {
   host: string;
   port: number;
@@ -370,23 +400,42 @@ export function isSmbDirectoryEntry(entry: Pick<RawSmbDirectoryEntry, 'type' | '
   return Array.isArray(entry.fileAttributes) && entry.fileAttributes.includes('Directory');
 }
 
+/** Returns true if any segment of a normalized relative SMB path is hidden (`.env`, `.git`) or system metadata. */
+export function isHiddenOrSystemSmbPath(relativePath: string): boolean {
+  const cleaned = (relativePath || '').replace(/\0/g, '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!cleaned) return true;
+  const segments = cleaned.split('/').filter(Boolean);
+  for (const seg of segments) {
+    if (seg === '.' || seg === '..' || seg.startsWith('.')) return true;
+    if (DEFAULT_IGNORED_SMB_ENTRY_NAMES.has(seg.toLowerCase())) return true;
+  }
+  return false;
+}
+
 export interface ClassifiedSmbDirectoryResult {
   images: SmbRemoteImageRecord[];
+  otherFiles: SmbRemoteFileRecord[];
   childDirs: string[];
   folderCount: number;
   imageCount: number;
+  otherFileCount: number;
+  directImageBytes: number;
+  totalFileBytes: number;
   truncated: boolean;
+  otherFilesTruncated: boolean;
 }
 
 /**
  * Classifies raw SMB `QueryDirectory` entries for a single directory cleanly, stripping `./`
- * prefixes, ignoring dotfiles/NAS metadata, sorting naturally, and collecting image files + child folders.
+ * prefixes, ignoring dotfiles/NAS metadata, sorting naturally, and collecting image files,
+ * non-image regular files, exact counts/bytes, and child folders.
  */
 export function classifySmbDirectoryEntries(
   entries: RawSmbDirectoryEntry[],
   currentRelPath = '',
   maxRemaining = Number.POSITIVE_INFINITY,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  maxRemainingOtherFiles = Number.POSITIVE_INFINITY
 ): ClassifiedSmbDirectoryResult {
   const normalizedEntries: Array<{ cleanName: string; entry: RawSmbDirectoryEntry }> = [];
   for (const entry of entries || []) {
@@ -401,10 +450,15 @@ export function classifySmbDirectoryEntries(
   );
 
   const images: SmbRemoteImageRecord[] = [];
+  const otherFiles: SmbRemoteFileRecord[] = [];
   const childDirs: string[] = [];
   let folderCount = 0;
   let imageCount = 0;
+  let otherFileCount = 0;
+  let directImageBytes = 0;
+  let totalFileBytes = 0;
   let truncated = false;
+  let otherFilesTruncated = false;
 
   const cleanRelBase = (currentRelPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 
@@ -417,14 +471,8 @@ export function classifySmbDirectoryEntries(
       continue;
     }
 
-    if (!isSupportedGalleryImageFile({ name: cleanName })) continue;
-    imageCount++;
-
-    if (images.length >= maxRemaining) {
-      truncated = true;
-      continue;
-    }
-
+    const sizeBytes = Math.max(0, Number(entry.fileSize || 0));
+    totalFileBytes += sizeBytes;
     const slashIdx = relEntryPath.lastIndexOf('/');
     const subfolder = slashIdx > 0 ? relEntryPath.slice(0, slashIdx) : 'Root';
     const rawTime = entry.lastWriteTime;
@@ -435,11 +483,41 @@ export function classifySmbDirectoryEntries(
           ? rawTime
           : nowMs;
 
+    if (!isSupportedGalleryImageFile({ name: cleanName })) {
+      otherFileCount++;
+      if (otherFiles.length >= maxRemainingOtherFiles) {
+        otherFilesTruncated = true;
+        continue;
+      }
+      const dotIdx = cleanName.lastIndexOf('.');
+      const ext =
+        dotIdx > 0 && dotIdx < cleanName.length - 1
+          ? cleanName.slice(dotIdx + 1).toUpperCase().slice(0, 8)
+          : 'FILE';
+      otherFiles.push({
+        relativePath: relEntryPath,
+        filename: cleanName,
+        subfolder,
+        sizeBytes,
+        lastModified,
+        ext,
+      });
+      continue;
+    }
+
+    imageCount++;
+    directImageBytes += sizeBytes;
+
+    if (images.length >= maxRemaining) {
+      truncated = true;
+      continue;
+    }
+
     images.push({
       relativePath: relEntryPath,
       filename: cleanName,
       subfolder,
-      sizeBytes: Number(entry.fileSize || 0),
+      sizeBytes,
       lastModified,
       format: extractImageFormat(cleanName),
     });
@@ -447,10 +525,15 @@ export function classifySmbDirectoryEntries(
 
   return {
     images,
+    otherFiles,
     childDirs,
     folderCount,
     imageCount,
+    otherFileCount,
+    directImageBytes,
+    totalFileBytes,
     truncated,
+    otherFilesTruncated,
   };
 }
 
@@ -696,6 +779,18 @@ export function mapSmbEntriesToGalleryItems(
         rotationDeg: 0,
       };
     });
+}
+
+/** Builds a credential-free SMB file download URL served strictly as an attachment. */
+export function buildSmbFileDownloadUrl(sessionId: string, relativePath: string): string {
+  const cleanRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  return `/api/smb/file?sessionId=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(cleanRel)}&download=1`;
+}
+
+/** Builds a credential-free SMB thumbnail URL for folder mosaic previews. */
+export function buildSmbThumbnailUrl(sessionId: string, relativePath: string): string {
+  const cleanRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  return `/api/smb/file?sessionId=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(cleanRel)}&thumb=1`;
 }
 
 export interface VirtualSmbDemoBundle {
@@ -1087,3 +1182,170 @@ export function parseLinuxArpTable(rawText: string): ArpNeighborEntry[] {
 
   return results;
 }
+
+export const SMB_SAVED_SETTINGS_STORAGE_KEY = 'framevault:smb-settings:v1';
+export const SMB_MAX_SAVED_PROFILES = 5;
+
+export interface SavedSmbConnectionProfile {
+  host: string;
+  port: number;
+  share: string;
+  subPath: string;
+  username: string;
+  domain: string;
+  recursive: boolean;
+}
+
+export interface SavedSmbPreferences extends SavedSmbConnectionProfile {
+  subnetCidr: string;
+  directProbeHost: string;
+  includePort139: boolean;
+  recentProfiles: SavedSmbConnectionProfile[];
+}
+
+function clampString(val: unknown, maxLen: number): string {
+  return typeof val === 'string' ? val.trim().slice(0, maxLen) : '';
+}
+
+/**
+ * Strictly whitelists non-secret SMB connection settings.
+ * Passwords or unexpected credential keys are always dropped.
+ */
+export function sanitizeSavedSmbProfile(
+  raw: unknown,
+  options: { requireHost?: boolean } = {}
+): SavedSmbConnectionProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const rawHost = clampString(obj.host, 253);
+  if (options.requireHost && !rawHost) return null;
+  const host = rawHost && !isBlockedSmbHost(rawHost) ? rawHost : '';
+  if (options.requireHost && !host) return null;
+
+  const numPort = Number(obj.port);
+  const port = isValidSmbPort(numPort) ? numPort : 445;
+
+  const share = clampString(obj.share, 128).replace(/^[/\\]+|[/\\]+$/g, '');
+  let subPath = clampString(obj.subPath, 512).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  try {
+    subPath = subPath ? normalizeSmbSubPath(subPath) : '';
+  } catch {
+    subPath = '';
+  }
+
+  return {
+    host,
+    port,
+    share,
+    subPath,
+    username: clampString(obj.username, 128),
+    domain: clampString(obj.domain, 128),
+    recursive: typeof obj.recursive === 'boolean' ? obj.recursive : true,
+  };
+}
+
+export function upsertRecentSmbProfile(
+  existing: SavedSmbConnectionProfile[],
+  candidate: SavedSmbConnectionProfile,
+  maxItems = SMB_MAX_SAVED_PROFILES
+): SavedSmbConnectionProfile[] {
+  const clean = sanitizeSavedSmbProfile(candidate, { requireHost: true });
+  if (!clean) return existing.slice(0, maxItems);
+
+  const keyOf = (p: SavedSmbConnectionProfile) =>
+    `${p.host.toLowerCase()}|${p.port}|${p.share.toLowerCase()}|${p.subPath.toLowerCase()}|${p.username.toLowerCase()}|${p.domain.toLowerCase()}`;
+
+  const nextKey = keyOf(clean);
+  const out: SavedSmbConnectionProfile[] = [clean];
+  for (const item of existing) {
+    const valid = sanitizeSavedSmbProfile(item, { requireHost: true });
+    if (!valid) continue;
+    if (keyOf(valid) === nextKey) continue;
+    out.push(valid);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+export function serializeSavedSmbPreferences(input: SavedSmbPreferences): string {
+  const base = sanitizeSavedSmbProfile(input) || {
+    host: '',
+    port: 445,
+    share: '',
+    subPath: '',
+    username: '',
+    domain: '',
+    recursive: true,
+  };
+
+  const rawSubnet = clampString(input.subnetCidr, 32);
+  const parsedSubnet = rawSubnet ? parseLanSubnetCidr(rawSubnet) : null;
+  const rawProbe = clampString(input.directProbeHost, 253);
+  const directProbeHost = rawProbe && !isBlockedSmbHost(rawProbe) ? rawProbe : '';
+
+  const dedupedRecents: SavedSmbConnectionProfile[] = [];
+  if (Array.isArray(input.recentProfiles)) {
+    for (let i = input.recentProfiles.length - 1; i >= 0; i--) {
+      const merged = upsertRecentSmbProfile(
+        dedupedRecents,
+        input.recentProfiles[i],
+        SMB_MAX_SAVED_PROFILES
+      );
+      dedupedRecents.length = 0;
+      dedupedRecents.push(...merged);
+    }
+  }
+
+  const payload: SavedSmbPreferences = {
+    ...base,
+    subnetCidr: parsedSubnet ? parsedSubnet.cidr : rawSubnet === '' ? '' : '192.168.1.0/24',
+    directProbeHost,
+    includePort139: Boolean(input.includePort139),
+    recentProfiles: dedupedRecents,
+  };
+
+  return JSON.stringify(payload);
+}
+
+export function parseSavedSmbPreferences(
+  rawJson: string | null | undefined
+): SavedSmbPreferences | null {
+  if (!rawJson || typeof rawJson !== 'string') return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const obj = parsed as Record<string, unknown>;
+
+  const base = sanitizeSavedSmbProfile(obj);
+  if (!base) return null;
+
+  const rawSubnet = clampString(obj.subnetCidr, 32);
+  const parsedSubnet = rawSubnet ? parseLanSubnetCidr(rawSubnet) : null;
+  const rawProbe = clampString(obj.directProbeHost, 253);
+  const directProbeHost = rawProbe && !isBlockedSmbHost(rawProbe) ? rawProbe : '';
+
+  const recentProfiles: SavedSmbConnectionProfile[] = [];
+  if (Array.isArray(obj.recentProfiles)) {
+    // Process in reverse so original order is preserved with upsert prepending
+    for (let i = obj.recentProfiles.length - 1; i >= 0; i--) {
+      const valid = sanitizeSavedSmbProfile(obj.recentProfiles[i], { requireHost: true });
+      if (!valid) continue;
+      const merged = upsertRecentSmbProfile(recentProfiles, valid, SMB_MAX_SAVED_PROFILES);
+      recentProfiles.length = 0;
+      recentProfiles.push(...merged);
+    }
+  }
+
+  return {
+    ...base,
+    subnetCidr: parsedSubnet ? parsedSubnet.cidr : '',
+    directProbeHost,
+    includePort139: Boolean(obj.includePort139),
+    recentProfiles,
+  };
+}
+

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { FolderGalleryItem } from './folderGalleryLogic';
 import {
   buildFolderTree,
+  countFolderTreeNodes,
   filterChildFoldersByQuery,
   filterItemsForFolderView,
   findFolderNode,
@@ -11,6 +12,7 @@ import {
   getDefaultExpandedFolderPaths,
   getFolderBreadcrumbs,
   getParentFolderPath,
+  indexItemsByFolder,
   normalizeFolderNodePath,
 } from './folderTreeLogic';
 
@@ -168,4 +170,65 @@ test('filterChildFoldersByQuery and formatFolderMetaSummary behave predictably',
     filterChildFoldersByQuery(year, 'sum').map((c) => c.name),
     ['Summer']
   );
+});
+
+test('buildFolderTree seeds empty, non-image-only, skipped, and truncated folders with accurate counts', () => {
+  const items = [makeItem('1', 'a.jpg', 'Photos', 500)];
+  const tree = buildFolderTree(items, 'Share', [
+    { path: 'EmptyFolder', directImageCount: 0, directOtherFileCount: 0, directBytes: 0 },
+    { path: 'Docs', directImageCount: 0, directOtherFileCount: 4, directBytes: 12000 },
+    { path: 'Private', directImageCount: 0, directOtherFileCount: 0, directBytes: 0, skipped: true },
+    {
+      path: 'HugeArchive/2025',
+      directImageCount: 1500,
+      directOtherFileCount: 2,
+      directBytes: 9_000_000,
+      truncated: true,
+      coverUrls: ['/thumb/seed-1.webp', '/thumb/seed-2.webp'],
+    },
+  ]);
+
+  assert.equal(countFolderTreeNodes(tree), 6); // 6 folders excluding root
+  assert.equal(tree.totalCount, 1501);
+  assert.equal(tree.totalOtherFileCount, 6);
+  assert.equal(tree.totalBytes, 9_012_500);
+
+  const emptyNode = findFolderNode(tree, 'EmptyFolder');
+  assert.ok(emptyNode);
+  assert.equal(formatFolderMetaSummary(emptyNode), 'Empty');
+
+  const docsNode = findFolderNode(tree, 'Docs');
+  assert.ok(docsNode);
+  assert.equal(docsNode.totalOtherFileCount, 4);
+  assert.equal(formatFolderMetaSummary(docsNode), '4 files');
+
+  const skippedNode = findFolderNode(tree, 'Private');
+  assert.ok(skippedNode);
+  assert.equal(skippedNode.folderSkipped, true);
+  assert.equal(formatFolderMetaSummary(skippedNode), 'Access restricted');
+
+  const hugeNode = findFolderNode(tree, 'HugeArchive/2025');
+  assert.ok(hugeNode);
+  assert.equal(hugeNode.folderTruncated, true);
+  assert.deepEqual(hugeNode.coverUrls, ['/thumb/seed-1.webp', '/thumb/seed-2.webp']);
+
+  const parentHuge = findFolderNode(tree, 'HugeArchive');
+  assert.ok(parentHuge);
+  assert.equal(parentHuge.totalCount, 1500);
+  assert.equal(parentHuge.totalOtherFileCount, 2);
+  assert.deepEqual(parentHuge.coverUrls, ['/thumb/seed-1.webp', '/thumb/seed-2.webp']);
+});
+
+test('indexItemsByFolder groups gallery items by normalized folder path in O(1) lookup map', () => {
+  const items = [
+    makeItem('1', 'root.jpg', 'Root'),
+    makeItem('2', 'a.jpg', '2026/Summer'),
+    makeItem('3', 'b.jpg', '2026/Summer'),
+    makeItem('4', 'c.jpg', 'Portraits'),
+  ];
+  const index = indexItemsByFolder(items);
+  assert.deepEqual(index.get('')?.map((i) => i.id), ['1']);
+  assert.deepEqual(index.get('2026/Summer')?.map((i) => i.id), ['2', '3']);
+  assert.deepEqual(index.get('Portraits')?.map((i) => i.id), ['4']);
+  assert.equal(index.get('Missing'), undefined);
 });
