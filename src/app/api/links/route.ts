@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractImagesFromHtml } from '@/utils/htmlExtractor';
 import { SAMPLE_PRESETS } from '@/utils/samplePages';
-import { DEFAULT_USER_AGENT } from '@/server/fetchHelpers';
+import {
+  DEFAULT_USER_AGENT,
+  explainUnsafeExternalUrl,
+  isSafePublicExternalUrl,
+} from '@/server/fetchHelpers';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,6 +33,12 @@ async function handleLinks(req: NextRequest) {
           images = extractImagesFromHtml(jessiePreset.html, jessiePreset.url).images;
         }
       } else {
+        if (!isSafePublicExternalUrl(url)) {
+          return NextResponse.json(
+            { error: explainUnsafeExternalUrl(url) },
+            { status: 400 }
+          );
+        }
         let liveFetchUrl = url;
         if (/imagefap\.com\/pictures\//i.test(liveFetchUrl) && !liveFetchUrl.includes('view=')) {
           liveFetchUrl += (liveFetchUrl.includes('?') ? '&' : '?') + 'view=2';

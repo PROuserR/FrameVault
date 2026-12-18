@@ -117,6 +117,7 @@ export const DeploymentDocs: React.FC = () => {
   const [selectedFormat, setSelectedFormat] = useState<'webp' | 'png' | 'jpeg'>('webp');
   const [isTestingHealth, setIsTestingHealth] = useState(false);
   const [isTestingProcess, setIsTestingProcess] = useState(false);
+  const [isTestingEndpoint, setIsTestingEndpoint] = useState<string | null>(null);
   const [apiTestResult, setApiTestResult] = useState<{
     endpoint: string;
     status: number;
@@ -206,6 +207,86 @@ export const DeploymentDocs: React.FC = () => {
       });
     } finally {
       setIsTestingProcess(false);
+    }
+  };
+
+  const handleTestExtraEndpoint = async (kind: 'presets' | 'gif' | 'workflow') => {
+    setIsTestingEndpoint(kind);
+    try {
+      if (kind === 'presets') {
+        const parsed = await fetchApiJson('/api/presets?category=aspect');
+        setApiTestResult({
+          endpoint: 'GET /api/presets?category=aspect',
+          status: parsed.status,
+          summary: parsed.ok
+            ? `Loaded ${parsed.data?.data?.presets?.length ?? 0} famous aspect presets`
+            : 'Preset lookup failed',
+          jsonPreview: JSON.stringify(parsed.data, null, 2),
+          error: parsed.error || undefined,
+        });
+      } else if (kind === 'workflow') {
+        const parsed = await fetchApiJson('/api/ai/workflow', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'plan',
+            useLlm: false,
+            prompt:
+              'Generate 12 images about a blonde woman character: first 4 are illustration concepts, next 4 are front view portraits, and last 4 are street lifestyle scenes.',
+          }),
+        });
+        setApiTestResult({
+          endpoint: 'POST /api/ai/workflow (plan)',
+          status: parsed.status,
+          summary: parsed.ok
+            ? `Planned ${parsed.data?.plan?.stages?.length ?? 0} stages · ${parsed.data?.summary?.total ?? 0} steps`
+            : 'Workflow planning failed',
+          jsonPreview: JSON.stringify(parsed.data?.plan || parsed.data, null, 2),
+          error: parsed.error || undefined,
+        });
+      } else {
+        const frame1 = createValidGradientSamplePng();
+        const parsed = await fetchApiJson('/api/gif', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            frames: [frame1, frame1],
+            fps: 4,
+            playbackOrder: 'boomerang',
+            maxEdge: 120,
+            captionText: 'FrameVault API',
+            responseType: 'json',
+          }),
+        });
+        const data = parsed.data || {};
+        const redacted = { ...data };
+        if (typeof redacted.imageBase64 === 'string') {
+          redacted.imageBase64 = `<base64 ${redacted.imageBase64.length} chars>`;
+        }
+        if (typeof redacted.dataUri === 'string') {
+          redacted.dataUri = `<dataUri ${redacted.dataUri.length} chars>`;
+        }
+        setApiTestResult({
+          endpoint: 'POST /api/gif',
+          status: parsed.status,
+          summary: parsed.ok
+            ? `Encoded ${data.width}×${data.height} GIF (${data.sequenceStepCount} steps, ${data.sizeBytes} bytes)`
+            : 'GIF encoding failed',
+          jsonPreview: JSON.stringify(redacted, null, 2),
+          outputDataUri: typeof data.dataUri === 'string' ? data.dataUri : undefined,
+          error: parsed.error || undefined,
+        });
+      }
+    } catch (err: any) {
+      setApiTestResult({
+        endpoint: kind,
+        status: 500,
+        summary: 'Request failed',
+        jsonPreview: '',
+        error: err?.message || 'Request failed',
+      });
+    } finally {
+      setIsTestingEndpoint(null);
     }
   };
 
@@ -389,6 +470,100 @@ archive = requests.post(
     timeout=60,
 )
 open("framevault_archive.zip", "wb").write(archive.content)`;
+
+  const gifSnippet =
+    snippetLang === 'curl'
+      ? `curl -X POST http://localhost:3000/api/gif \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "frames": ["https://example.com/1.jpg", "https://example.com/2.jpg"],
+    "fps": 6,
+    "playbackOrder": "boomerang",
+    "maxEdge": 480,
+    "captionText": "Made with FrameVault"
+  }' --output animation.gif`
+      : snippetLang === 'typescript'
+        ? `const res = await fetch('http://localhost:3000/api/gif', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    frames: ['https://example.com/1.jpg', 'https://example.com/2.jpg'],
+    fps: 6,
+    playbackOrder: 'boomerang',
+    responseType: 'json',
+  }),
+});
+const { dataUri, durationMs } = await res.json();`
+        : `import requests
+
+gif = requests.post(
+    "http://localhost:3000/api/gif",
+    json={"frames": ["https://example.com/1.jpg", "https://example.com/2.jpg"], "fps": 6, "playbackOrder": "boomerang"},
+    timeout=60,
+)
+open("animation.gif", "wb").write(gif.content)`;
+
+  const workflowSnippet =
+    snippetLang === 'curl'
+      ? `curl -X POST http://localhost:3000/api/ai/workflow \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "action": "plan",
+    "prompt": "Generate 50 images about a blonde woman: first 10 illustration concepts, next 10 front view, and so on."
+  }'`
+      : snippetLang === 'typescript'
+        ? `const res = await fetch('http://localhost:3000/api/ai/workflow', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    action: 'plan',
+    prompt: 'Generate 50 images about a blonde woman: first 10 illustration concepts, next 10 front view, and so on.',
+  }),
+});
+const { plan, items } = await res.json();`
+        : `import requests
+
+wf = requests.post(
+    "http://localhost:3000/api/ai/workflow",
+    json={"action": "plan", "prompt": "Generate 50 images about a blonde woman: first 10 illustration concepts, next 10 front view."},
+    timeout=30,
+).json()`;
+
+  const tasksSnippet =
+    snippetLang === 'curl'
+      ? `curl -X POST http://localhost:3000/api/tasks/gallery \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "action": "run",
+    "linksText": "https://en.wikipedia.org/wiki/Yosemite_National_Park\\nhttps://example.com/gallery-2"
+  }'`
+      : snippetLang === 'typescript'
+        ? `const res = await fetch('http://localhost:3000/api/tasks/gallery', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    action: 'run',
+    linksText: 'https://en.wikipedia.org/wiki/Yosemite_National_Park\\nhttps://example.com/gallery-2',
+  }),
+});
+const { tasks, mergedImages } = await res.json();`
+        : `import requests
+
+batch = requests.post(
+    "http://localhost:3000/api/tasks/gallery",
+    json={"action": "run", "linksText": "https://en.wikipedia.org/wiki/Yosemite_National_Park"},
+    timeout=60,
+).json()`;
+
+  const presetsSnippet =
+    snippetLang === 'curl'
+      ? `curl http://localhost:3000/api/presets?category=aspect`
+      : snippetLang === 'typescript'
+        ? `const res = await fetch('http://localhost:3000/api/presets?category=aspect');
+const { data } = await res.json();`
+        : `import requests
+
+presets = requests.get("http://localhost:3000/api/presets", params={"category": "aspect"}, timeout=15).json()`;
 
   return (
     <div className="space-y-6 min-w-0 max-w-full">
@@ -810,6 +985,36 @@ open("framevault_archive.zip", "wb").write(archive.content)`;
 
                   <button
                     type="button"
+                    onClick={() => handleTestExtraEndpoint('presets')}
+                    disabled={isTestingEndpoint !== null}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#E2E2DF] dark:border-white/[0.08] bg-white dark:bg-[#18181D] text-zinc-800 dark:text-zinc-100 hover:border-blue-500/60 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isTestingEndpoint === 'presets' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 text-blue-500" />}
+                    <span>Test /api/presets</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleTestExtraEndpoint('workflow')}
+                    disabled={isTestingEndpoint !== null}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#E2E2DF] dark:border-white/[0.08] bg-white dark:bg-[#18181D] text-zinc-800 dark:text-zinc-100 hover:border-blue-500/60 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isTestingEndpoint === 'workflow' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 text-violet-500" />}
+                    <span>Test /api/ai/workflow</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleTestExtraEndpoint('gif')}
+                    disabled={isTestingEndpoint !== null}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#E2E2DF] dark:border-white/[0.08] bg-white dark:bg-[#18181D] text-zinc-800 dark:text-zinc-100 hover:border-blue-500/60 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isTestingEndpoint === 'gif' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 text-amber-500" />}
+                    <span>Test /api/gif</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleTestProcess}
                     disabled={isTestingProcess}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 cursor-pointer"
@@ -922,6 +1127,34 @@ open("framevault_archive.zip", "wb").write(archive.content)`;
                     path: '/api/download-zip',
                     desc: 'Builds compressed .zip archives cleanly (supports NDJSON progress streaming and GET Range 206 resume).',
                     code: archiveSnippet,
+                  },
+                  {
+                    id: 'api-gif',
+                    method: 'POST',
+                    path: '/api/gif',
+                    desc: 'Creates animated GIF89a sequences from frame URLs/uploads with boomerang ordering, crossfades, and captions.',
+                    code: gifSnippet,
+                  },
+                  {
+                    id: 'api-workflow',
+                    method: 'POST',
+                    path: '/api/ai/workflow',
+                    desc: 'Plans and executes multi-stage AI Gallery Workflows (e.g. 50-image character datasets or reference-consistent edits).',
+                    code: workflowSnippet,
+                  },
+                  {
+                    id: 'api-tasks',
+                    method: 'POST',
+                    path: '/api/tasks/gallery',
+                    desc: 'Parses multi-line URL lists into sequential Gallery Tasks and extracts full-resolution masters from each.',
+                    code: tasksSnippet,
+                  },
+                  {
+                    id: 'api-presets',
+                    method: 'GET',
+                    path: '/api/presets',
+                    desc: 'Returns famous aspect presets (Instagram, iPhone Wallpaper), color presets, studio themes, AI styles, and workflow templates.',
+                    code: presetsSnippet,
                   },
                 ].map((item) => (
                   <div key={item.id} className="space-y-2 min-w-0">

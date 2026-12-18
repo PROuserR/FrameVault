@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { COLOR_PRESETS, DEFAULT_ADJUSTMENTS } from '@/utils/imageFilterLogic';
+import { FAMOUS_ASPECT_PRESETS } from '@/utils/famousAspectPresets';
 import { HumanFaceFilterError } from '@/server/humanFaceFilterService';
 import {
   decodeInputBase64Image,
@@ -17,7 +18,7 @@ export const dynamic = 'force-dynamic';
 /**
  * GET /api/process
  * Returns the parameter contract, supported color presets, adjustment keys,
- * and output formats accepted by `POST /api/process`.
+ * famous aspect presets, transforms, and output formats accepted by `POST /api/process`.
  */
 export async function GET() {
   return NextResponse.json({
@@ -29,7 +30,17 @@ export async function GET() {
       label: p.label,
       tagline: p.tagline,
     })),
+    aspectPresets: FAMOUS_ASPECT_PRESETS.map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: p.category,
+      ratioLabel: p.ratioLabel,
+      exportWidth: p.exportWidth,
+      exportHeight: p.exportHeight,
+    })),
     adjustmentKeys: Object.keys(DEFAULT_ADJUSTMENTS),
+    transforms: ['rotate', 'flipH', 'flipV'],
+    textOverlayPositions: ['top', 'center', 'bottom'],
     resizeModes: ['original', 'exact', 'maxEdge', 'percent'],
     resizeFits: ['cover', 'contain', 'fill'],
     outputFormats: ['keep', 'jpeg', 'png', 'webp', 'avif'],

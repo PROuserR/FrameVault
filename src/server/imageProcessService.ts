@@ -21,14 +21,18 @@ import {
 } from '../utils/imageFilterLogic.ts';
 import {
   clampCropRect,
+  computeAspectLockedCrop,
   computeTargetDimensions,
   denormalizeCropRect,
+  ASPECT_RATIO_VALUES,
+  type AspectRatioPreset,
   type CropRect,
   type NormalizedCropRect,
   type ResizeConfig,
   type ResizeFit,
   type ResizeMode,
 } from '../utils/imageTransformLogic.ts';
+import { FAMOUS_ASPECT_PRESETS } from '../utils/famousAspectPresets.ts';
 import {
   analyzeImagesForHumanFaces,
   decodeBase64DataImage,
@@ -75,9 +79,27 @@ export interface ProcessResizeInput {
   fit?: ResizeFit;
 }
 
+export interface ProcessTransformInput {
+  rotate?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+}
+
+export interface ProcessTextOverlayInput {
+  text: string;
+  position?: 'top' | 'center' | 'bottom';
+  color?: string;
+  bgColor?: string;
+  fontSize?: number;
+}
+
 export interface ProcessImageRequestOptions {
   preset: ColorPresetId;
   adjustments: ImageAdjustmentState;
+  aspectPreset?: string;
+  applyAspectExportSize?: boolean;
+  transform?: ProcessTransformInput;
+  textOverlay?: ProcessTextOverlayInput;
   crop?: ProcessCropInput;
   resize: ResizeConfig;
   format: ProcessOutputFormat;
@@ -229,9 +251,68 @@ export function parseProcessRequestOptions(raw: Record<string, any> = {}): Proce
       ? 'json'
       : 'binary';
 
+  let aspectPreset: string | undefined;
+  const rawAspect = typeof raw.aspectPreset === 'string' ? raw.aspectPreset.trim() : '';
+  if (rawAspect) {
+    const famousMatch = FAMOUS_ASPECT_PRESETS.find((p) => p.id === rawAspect);
+    if (famousMatch) {
+      aspectPreset = famousMatch.id;
+    } else if (rawAspect in ASPECT_RATIO_VALUES && rawAspect !== 'free') {
+      aspectPreset = rawAspect;
+    }
+  }
+
+  let transform: ProcessTransformInput | undefined;
+  if (raw.transform && typeof raw.transform === 'object') {
+    const rot = Number(raw.transform.rotate ?? 0);
+    const flipH = Boolean(raw.transform.flipH);
+    const flipV = Boolean(raw.transform.flipV);
+    if ((Number.isFinite(rot) && rot !== 0) || flipH || flipV) {
+      transform = {
+        rotate: Number.isFinite(rot) ? Math.max(-360, Math.min(360, rot)) : 0,
+        flipH,
+        flipV,
+      };
+    }
+  }
+
+  let textOverlay: ProcessTextOverlayInput | undefined;
+  if (raw.textOverlay && typeof raw.textOverlay === 'object' && typeof raw.textOverlay.text === 'string') {
+    const cleanedText = raw.textOverlay.text.trim().slice(0, 140);
+    if (cleanedText) {
+      const pos =
+        raw.textOverlay.position === 'top' || raw.textOverlay.position === 'center'
+          ? raw.textOverlay.position
+          : 'bottom';
+      const color =
+        typeof raw.textOverlay.color === 'string' && /^#[0-9a-f]{6}$/i.test(raw.textOverlay.color.trim())
+          ? raw.textOverlay.color.trim()
+          : '#FFFFFF';
+      const bgColor =
+        typeof raw.textOverlay.bgColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.textOverlay.bgColor.trim())
+          ? raw.textOverlay.bgColor.trim()
+          : '#09090B';
+      const fontSizeRaw = Number(raw.textOverlay.fontSize ?? 0);
+      textOverlay = {
+        text: cleanedText,
+        position: pos,
+        color,
+        bgColor,
+        fontSize:
+          Number.isFinite(fontSizeRaw) && fontSizeRaw > 0
+            ? Math.round(clampNum(fontSizeRaw, 12, 160))
+            : undefined,
+      };
+    }
+  }
+
   return {
     preset,
     adjustments,
+    aspectPreset,
+    applyAspectExportSize: Boolean(raw.applyAspectExportSize),
+    transform,
+    textOverlay,
     crop,
     resize,
     format,
@@ -391,18 +472,38 @@ export async function processImageBuffer(
   }
 
   let pipeline = baseSharp;
-  let workingW = srcW;
-  let workingH = srcH;
+
+  // Apply explicit geometric transforms (flip / flop / arbitrary rotate)
+  if (options.transform) {
+    if (options.transform.flipV) {
+      pipeline = pipeline.flip();
+    }
+    if (options.transform.flipH) {
+      pipeline = pipeline.flop();
+    }
+    if (options.transform.rotate && options.transform.rotate !== 0) {
+      pipeline = pipeline.rotate(options.transform.rotate, { background: '#09090B' });
+      const rotMeta = await pipeline.clone().toBuffer({ resolveWithObject: true });
+      pipeline = sharp(rotMeta.data);
+      orientedMeta.width = rotMeta.info.width;
+      orientedMeta.height = rotMeta.info.height;
+    }
+  }
+
+  const effectiveSrcW = orientedMeta.width || srcW;
+  const effectiveSrcH = orientedMeta.height || srcH;
+  let workingW = effectiveSrcW;
+  let workingH = effectiveSrcH;
 
   if (options.crop) {
-    const resolvedCrop = resolvePixelOrNormalizedCrop(options.crop, srcW, srcH);
+    const resolvedCrop = resolvePixelOrNormalizedCrop(options.crop, effectiveSrcW, effectiveSrcH);
     if (
       resolvedCrop.width > 0 &&
       resolvedCrop.height > 0 &&
       (resolvedCrop.x > 0 ||
         resolvedCrop.y > 0 ||
-        resolvedCrop.width < srcW ||
-        resolvedCrop.height < srcH)
+        resolvedCrop.width < effectiveSrcW ||
+        resolvedCrop.height < effectiveSrcH)
     ) {
       pipeline = pipeline.extract({
         left: resolvedCrop.x,
@@ -413,9 +514,51 @@ export async function processImageBuffer(
       workingW = resolvedCrop.width;
       workingH = resolvedCrop.height;
     }
+  } else if (options.aspectPreset) {
+    const famousMatch = FAMOUS_ASPECT_PRESETS.find((p) => p.id === options.aspectPreset);
+    const cropAspectId: AspectRatioPreset = famousMatch
+      ? famousMatch.cropAspectId
+      : ((options.aspectPreset as AspectRatioPreset) || 'free');
+    const autoCrop = computeAspectLockedCrop(effectiveSrcW, effectiveSrcH, cropAspectId);
+    if (
+      autoCrop.width > 0 &&
+      autoCrop.height > 0 &&
+      (autoCrop.x > 0 ||
+        autoCrop.y > 0 ||
+        autoCrop.width < effectiveSrcW ||
+        autoCrop.height < effectiveSrcH)
+    ) {
+      pipeline = pipeline.extract({
+        left: autoCrop.x,
+        top: autoCrop.y,
+        width: autoCrop.width,
+        height: autoCrop.height,
+      });
+      workingW = autoCrop.width;
+      workingH = autoCrop.height;
+    }
   }
 
-  const targetDims = computeTargetDimensions(workingW, workingH, options.resize);
+  let effectiveResize = options.resize;
+  if (
+    options.applyAspectExportSize &&
+    options.aspectPreset &&
+    options.resize.mode === 'original'
+  ) {
+    const famousMatch = FAMOUS_ASPECT_PRESETS.find((p) => p.id === options.aspectPreset);
+    if (famousMatch) {
+      effectiveResize = {
+        ...options.resize,
+        mode: 'exact',
+        width: famousMatch.exportWidth,
+        height: famousMatch.exportHeight,
+        lockAspect: false,
+        fit: 'cover',
+      };
+    }
+  }
+
+  const targetDims = computeTargetDimensions(workingW, workingH, effectiveResize);
   const clampedW = Math.min(MAX_PROCESS_DIMENSION, Math.max(1, targetDims.width));
   const clampedH = Math.min(MAX_PROCESS_DIMENSION, Math.max(1, targetDims.height));
 
@@ -429,8 +572,10 @@ export async function processImageBuffer(
           : targetDims.fit === 'contain'
             ? 'inside'
             : 'fill',
-      withoutEnlargement: options.resize.mode === 'maxEdge',
+      withoutEnlargement: effectiveResize.mode === 'maxEdge',
     });
+    workingW = clampedW;
+    workingH = clampedH;
   }
 
   // Apply Gaussian blur via sharp if requested
@@ -477,6 +622,35 @@ export async function processImageBuffer(
         channels: 4,
       },
     });
+    workingW = info.width;
+    workingH = info.height;
+  }
+
+  if (options.textOverlay?.text) {
+    const safeText = options.textOverlay.text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+    const fontSize =
+      options.textOverlay.fontSize || Math.max(14, Math.min(72, Math.round(workingW * 0.042)));
+    const barH = Math.round(fontSize * 1.9);
+    const yBar =
+      options.textOverlay.position === 'top'
+        ? 0
+        : options.textOverlay.position === 'center'
+          ? Math.max(0, Math.round((workingH - barH) / 2))
+          : Math.max(0, workingH - barH);
+    const yText = yBar + Math.round(barH * 0.68);
+    const svgOverlay = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${workingW}" height="${workingH}">` +
+        `<rect x="0" y="${yBar}" width="${workingW}" height="${barH}" fill="${options.textOverlay.bgColor || '#09090B'}" fill-opacity="0.72"/>` +
+        `<text x="${Math.round(workingW / 2)}" y="${yText}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="${fontSize}" font-weight="700" fill="${options.textOverlay.color || '#FFFFFF'}">${safeText}</text>` +
+        `</svg>`,
+      'utf8'
+    );
+    pipeline = pipeline.composite([{ input: svgOverlay, top: 0, left: 0 }]);
   }
 
   let targetFmt: Exclude<ProcessOutputFormat, 'keep'>;

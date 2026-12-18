@@ -15,6 +15,13 @@ import {
   mapDimensionsToGeminiAspectRatio,
   ONLINE_GEMINI_IMAGE_MODELS,
 } from '@/utils/localImageGenConfig';
+import { FAMOUS_ASPECT_PRESETS } from '@/utils/famousAspectPresets';
+import {
+  composeStyledNegativePrompt,
+  composeStyledPrompt,
+  IMAGE_GEN_STYLES,
+} from '@/utils/imageGenStyles';
+import { normalizeIntensity, normalizeStyleIdsList } from '@/utils/promptArchitectLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,6 +30,20 @@ export async function GET() {
   return NextResponse.json({
     configured: isGeminiApiKeyConfigured(),
     models: ONLINE_GEMINI_IMAGE_MODELS,
+    famousAspectPresets: FAMOUS_ASPECT_PRESETS.map((p) => ({
+      id: p.id,
+      name: p.name,
+      category: p.category,
+      ratioLabel: p.ratioLabel,
+      genWidth: p.genWidth,
+      genHeight: p.genHeight,
+    })),
+    styles: IMAGE_GEN_STYLES.map((s) => ({
+      id: s.id,
+      name: s.name,
+      category: s.category,
+      tagline: s.tagline,
+    })),
   });
 }
 
@@ -31,10 +52,26 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const model = typeof body?.model === 'string' ? body.model : undefined;
     const mode = body?.mode === 'img2img' ? 'img2img' : 'txt2img';
-    const prompt = String(body?.prompt || '');
-    const negativePrompt = String(body?.negativePrompt || '');
-    const width = Number(body?.width || 1024);
-    const height = Number(body?.height || 1024);
+    const rawPrompt = String(body?.prompt || '');
+    const rawNegativePrompt = String(body?.negativePrompt || '');
+    const styleIds = normalizeStyleIdsList(body?.styleIds);
+    const styleIntensity = normalizeIntensity(body?.styleIntensity, 'balanced');
+    const prompt =
+      styleIds.length > 0 && rawPrompt.trim()
+        ? composeStyledPrompt(rawPrompt, styleIds, styleIntensity)
+        : rawPrompt;
+    const negativePrompt =
+      styleIds.length > 0
+        ? composeStyledNegativePrompt(rawNegativePrompt, styleIds)
+        : rawNegativePrompt;
+
+    const famousPreset =
+      typeof body?.famousAspectPresetId === 'string'
+        ? FAMOUS_ASPECT_PRESETS.find((p) => p.id === body.famousAspectPresetId.trim())
+        : undefined;
+
+    const width = Number(body?.width || famousPreset?.genWidth || 1024);
+    const height = Number(body?.height || famousPreset?.genHeight || 1024);
     const aspectRatio = (
       typeof body?.aspectRatio === 'string' &&
       ['1:1', '3:4', '4:3', '9:16', '16:9'].includes(body.aspectRatio)
