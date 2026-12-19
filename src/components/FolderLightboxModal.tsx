@@ -105,6 +105,8 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const tapStartRef = useRef<{ x: number; y: number; timeMs: number } | null>(null);
   const tapToggleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playerFullscreenActiveRef = useRef<boolean>(false);
+  const playerFullscreenExitedAtRef = useRef<number>(0);
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swipeStartRef = useRef<{
     x: number;
@@ -300,6 +302,13 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
       if (e.key === 'Escape') {
+        if (
+          playerFullscreenActiveRef.current ||
+          Date.now() - playerFullscreenExitedAtRef.current < 400
+        ) {
+          e.preventDefault();
+          return;
+        }
         e.preventDefault();
         if (showInfo) {
           setShowInfo(false);
@@ -600,11 +609,11 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   };
 
   const handleDoubleClick = () => {
-    if (isMediaPlayback) return;
     if (tapToggleTimerRef.current) {
       clearTimeout(tapToggleTimerRef.current);
       tapToggleTimerRef.current = null;
     }
+    if (isMediaPlayback) return;
     if (zoom > 1.05) {
       setZoom(1);
       setPan({ x: 0, y: 0 });
@@ -1071,6 +1080,14 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                   autoPlayNext={autoPlayNext}
                   onToggleAutoPlayNext={() => setAutoPlayNext((v) => !v)}
                   onEndedNext={() => navigateBy(1)}
+                  onPrevItem={() => navigateBy(-1)}
+                  onNextItem={() => navigateBy(1)}
+                  onFullscreenChange={(isFs) => {
+                    if (playerFullscreenActiveRef.current && !isFs) {
+                      playerFullscreenExitedAtRef.current = Date.now();
+                    }
+                    playerFullscreenActiveRef.current = isFs;
+                  }}
                   onToggleUiHidden={toggleUiHidden}
                   onMetadata={(meta) => onMediaMetadata?.(item.id, meta)}
                   stageBounds={stageBounds}
