@@ -1,0 +1,195 @@
+'use client';
+
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { motion } from 'motion/react';
+import { FolderOpen, Network } from 'lucide-react';
+import type { ScrapedImage } from '../utils/scraperLogic';
+
+export type GallerySourceId = 'local' | 'smb';
+
+const PanelFallback = () => (
+  <div className="fv-surface rounded-2xl p-6 min-h-[260px] flex items-center justify-center">
+    <div className="flex items-center gap-2.5 text-xs font-mono text-[#71717A] dark:text-[#A1A1AA]">
+      <span className="w-2 h-2 rounded-full bg-[#2F6BFF] animate-pulse" />
+      <span>Loading gallery source...</span>
+    </div>
+  </div>
+);
+
+const FolderGalleryStudio = dynamic(
+  () => import('./FolderGalleryStudio').then((m) => m.FolderGalleryStudio),
+  { ssr: false, loading: PanelFallback }
+);
+
+const SmbGalleryStudio = dynamic(
+  () => import('./SmbGalleryStudio').then((m) => m.SmbGalleryStudio),
+  { ssr: false, loading: PanelFallback }
+);
+
+interface UnifiedGalleryStudioProps {
+  requestedSource?: GallerySourceId | null;
+  onClearRequestedSource?: () => void;
+  onNotify?: (msg: string) => void;
+  onSendToImageEditor?: (images: ScrapedImage[]) => void;
+  onSendToGifMaker?: (images: ScrapedImage[]) => void;
+  onSendToHumanClassifier?: (images: ScrapedImage[]) => void;
+  onSendToGemmaCaptioner?: (images: ScrapedImage[]) => void;
+  onSendToImageGen?: (target: ScrapedImage | ScrapedImage[]) => void;
+  onStageInTray?: (images: ScrapedImage[]) => void;
+}
+
+const SOURCE_OPTIONS: Array<{
+  id: GallerySourceId;
+  label: string;
+  shortLabel: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  { id: 'local', label: 'Local Folder', shortLabel: 'Local', icon: FolderOpen },
+  { id: 'smb', label: 'Online SMB', shortLabel: 'SMB', icon: Network },
+];
+
+export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
+  requestedSource,
+  onClearRequestedSource,
+  onNotify,
+  onSendToImageEditor,
+  onSendToGifMaker,
+  onSendToHumanClassifier,
+  onSendToGemmaCaptioner,
+  onSendToImageGen,
+  onStageInTray,
+}) => {
+  const [activeSource, setActiveSource] = useState<GallerySourceId>(
+    requestedSource === 'smb' ? 'smb' : 'local'
+  );
+  const [visitedSources, setVisitedSources] = useState<Set<GallerySourceId>>(
+    () => new Set<GallerySourceId>([requestedSource === 'smb' ? 'smb' : 'local'])
+  );
+
+  const selectSource = useCallback((source: GallerySourceId) => {
+    setActiveSource(source);
+    setVisitedSources((prev) => {
+      if (prev.has(source)) return prev;
+      const next = new Set(prev);
+      next.add(source);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!requestedSource) return;
+    selectSource(requestedSource);
+    onClearRequestedSource?.();
+  }, [requestedSource, selectSource, onClearRequestedSource]);
+
+  return (
+    <section aria-label="Unified Gallery Studio" className="space-y-4">
+      {/* Unified Gallery Source Switcher Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-0.5">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight leading-tight">
+            Gallery
+          </h1>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Local folders &amp; LAN SMB shares in one media gallery and player
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Gallery Source"
+          className="inline-flex items-center p-1 rounded-xl bg-[#EEEEEC] dark:bg-[#141418] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0 self-start sm:self-auto"
+        >
+          {SOURCE_OPTIONS.map((option) => {
+            const Icon = option.icon;
+            const isActive = activeSource === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                id={`gallery-source-tab-${option.id}`}
+                data-testid={`gallery-source-${option.id}`}
+                aria-selected={isActive}
+                aria-controls={`gallery-source-panel-${option.id}`}
+                onClick={() => selectSource(option.id)}
+                className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? 'text-[#111113] dark:text-white'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-zinc-200'
+                }`}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="unified-gallery-source-indicator"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
+                    className="absolute inset-0 rounded-lg bg-white dark:bg-[#1F1F26] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.04)] pointer-events-none"
+                  />
+                )}
+                <Icon
+                  className={`relative z-10 w-3.5 h-3.5 shrink-0 ${
+                    isActive ? 'text-blue-600 dark:text-blue-400' : 'opacity-75'
+                  }`}
+                />
+                <span className="relative z-10 hidden sm:inline">{option.label}</span>
+                <span className="relative z-10 sm:hidden">{option.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Local Folder Source Panel */}
+      <div
+        id="gallery-source-panel-local"
+        role="tabpanel"
+        aria-labelledby="gallery-source-tab-local"
+        hidden={activeSource !== 'local'}
+        className={activeSource === 'local' ? 'block' : 'hidden'}
+      >
+        {visitedSources.has('local') && (
+          <FolderGalleryStudio
+            embedded
+            onNotify={onNotify}
+            onOpenSmbGallery={() => selectSource('smb')}
+            onSendToImageEditor={onSendToImageEditor}
+            onSendToGifMaker={onSendToGifMaker}
+            onSendToHumanClassifier={onSendToHumanClassifier}
+            onSendToGemmaCaptioner={onSendToGemmaCaptioner}
+            onSendToImageGen={onSendToImageGen}
+            onStageInTray={onStageInTray}
+          />
+        )}
+      </div>
+
+      {/* Online SMB Source Panel */}
+      <div
+        id="gallery-source-panel-smb"
+        role="tabpanel"
+        aria-labelledby="gallery-source-tab-smb"
+        hidden={activeSource !== 'smb'}
+        className={activeSource === 'smb' ? 'block' : 'hidden'}
+      >
+        {visitedSources.has('smb') && (
+          <SmbGalleryStudio
+            embedded
+            onNotify={onNotify}
+            onOpenLocalGallery={() => selectSource('local')}
+            onSendToImageEditor={onSendToImageEditor}
+            onSendToGifMaker={onSendToGifMaker}
+            onSendToHumanClassifier={onSendToHumanClassifier}
+            onSendToGemmaCaptioner={onSendToGemmaCaptioner}
+            onSendToImageGen={onSendToImageGen}
+            onStageInTray={onStageInTray}
+          />
+        )}
+      </div>
+    </section>
+  );
+};

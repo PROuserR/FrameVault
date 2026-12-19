@@ -59,7 +59,18 @@ test('resolveWorkspaceTabFromUrlParam routes ?tab=crop, ?tab=filters, and ?tab=c
   });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('editor'), { tab: 'editor' });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('gallery'), { tab: 'gallery' });
-  assert.deepEqual(resolveWorkspaceTabFromUrlParam('smb'), { tab: 'smb' });
+  assert.deepEqual(resolveWorkspaceTabFromUrlParam('smb'), {
+    tab: 'gallery',
+    gallerySource: 'smb',
+  });
+  assert.deepEqual(resolveWorkspaceTabFromUrlParam('online-smb'), {
+    tab: 'gallery',
+    gallerySource: 'smb',
+  });
+  assert.deepEqual(resolveWorkspaceTabFromUrlParam('folder'), {
+    tab: 'gallery',
+    gallerySource: 'local',
+  });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('settings'), { tab: 'settings' });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('unknown'), { tab: 'scraper' });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam(null), { tab: 'scraper' });
@@ -115,7 +126,6 @@ test('SIDEBAR_PARTITION_GROUPS partitions every studio into Web Scrapper, Galler
   }
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.scraper, 'Web Scrapper');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.gallery, 'Gallery');
-  assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.smb, 'Gallery');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.editor, 'Tools');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.gif, 'Tools');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.classifier, 'Tools');

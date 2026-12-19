@@ -43,23 +43,13 @@ export const STUDIO_DIRECTORY_META: Record<
     ],
   },
   gallery: {
-    name: 'Folder Gallery',
+    name: 'Gallery',
     summary:
-      'Browse local computer folders cleanly with adjustable thumbnail zoom, sorting, masonry/grid views, full-screen lightbox inspection, and instant routing to other studios.',
+      'Unified media gallery combining local computer folders and Online SMB LAN/NAS shares with photos, video & audio playback, zoom, sorting, masonry/grid views, full-screen lightbox, and instant studio handoffs.',
     keyActions: [
-      'Click Pick Folder to load local photos safely in the browser',
-      'Adjust grid zoom, sort order, or view photos full-screen',
+      'Switch cleanly between Local Folder and Online SMB inside the single Gallery section',
+      'Browse local folders or discover SMB2/SMB3 devices and stream photos, videos, and audio',
       'Send selected photos to Photo Editor, Face Sort, GIF89a, AI Edit, or AI Assistant',
-    ],
-  },
-  smb: {
-    name: 'Online SMB Gallery',
-    summary:
-      'Discover SMB2/SMB3 devices on your local network (port 445 & mDNS), browse shared folders on a NAS, Mac, or Windows PC, and stream remote photos into every FrameVault studio.',
-    keyActions: [
-      'Click Scan LAN Devices to probe your local network for SMB2/SMB3 shares',
-      'Enter host, share name, or UNC/smb:// address and authenticate with volatile session isolation',
-      'Browse remote subfolders, inspect in fullscreen Lightbox, export .ZIP, or send photos to Photo Editor and AI Edit',
     ],
   },
   editor: {
@@ -152,23 +142,9 @@ export function getAssistantQuickPrompts(
           prompt: 'How do I browse a local folder and send selected photos to edit or sort faces?',
         },
         {
-          id: 'gallery-edit',
-          label: 'Where are edit & filter tools?',
-          prompt: 'Where can I rotate, paint, add text/stickers, crop, or filter photos from my folder?',
-        },
-        baseTour,
-      ];
-    case 'smb':
-      return [
-        {
           id: 'smb-discover',
           label: 'How to discover SMB devices?',
           prompt: 'How does Online SMB Gallery discover NAS, Mac, or Windows shares on my local network?',
-        },
-        {
-          id: 'smb-connect',
-          label: 'Connect with UNC path & credentials',
-          prompt: 'How do smb:// or \\\\server\\share addresses work and how are credentials protected?',
         },
         baseTour,
       ];
@@ -450,12 +426,12 @@ export function suggestAssistantActions(
       description: 'Browse local image folders',
     });
   }
-  if (/\b(online smb|smb gallery|smb|nas|network share)\b/.test(hay) && activeTab !== 'smb') {
+  if (/\b(online smb|smb gallery|smb|nas|network share)\b/.test(hay) && activeTab !== 'gallery') {
     add({
       id: 'go-smb',
-      label: 'Open Online SMB Gallery',
-      tab: 'smb',
-      description: 'Discover LAN devices & SMB shares',
+      label: 'Open Gallery · Online SMB',
+      tab: 'gallery',
+      description: 'Discover LAN devices & SMB shares inside Gallery',
     });
   }
   if (/\b(sticker|stickers)\b/.test(hay)) {

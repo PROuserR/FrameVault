@@ -143,6 +143,7 @@ interface LanRuntimeContextInfo {
 }
 
 interface SmbGalleryStudioProps {
+  embedded?: boolean;
   onNotify?: (msg: string) => void;
   onOpenLocalGallery?: () => void;
   onSendToImageEditor?: (images: ScrapedImage[]) => void;
@@ -170,6 +171,7 @@ function toScrapedImages(items: FolderGalleryItem[], shareLabel: string): Scrape
 }
 
 export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
+  embedded = false,
   onNotify,
   onOpenLocalGallery,
   onSendToImageEditor,
@@ -1274,16 +1276,22 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       {/* Studio Header */}
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 px-0.5">
         <div className="space-y-1 min-w-0">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
-            Online SMB Gallery
-          </h1>
+          {embedded ? (
+            <h2 className="font-display text-lg sm:text-xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
+              Online SMB
+            </h2>
+          ) : (
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
+              Online SMB Gallery
+            </h1>
+          )}
           <p className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
             {isConnected ? (
               <>
                 {connectedUnc} · {connectedDialect} ·{' '}
                 {browseMode === 'flat' && visibleItems.length !== items.length
-                  ? `${visibleItems.length} of ${items.length} images`
-                  : `${folderTree.totalCount || items.length} images`}
+                  ? `${visibleItems.length} of ${items.length} ${hasNonImageMedia ? 'items' : 'images'}`
+                  : `${folderTree.totalCount || items.length} ${hasNonImageMedia ? 'items' : 'images'}`}
                 {' · '}
                 {totalFolderCount || subfolders.length} folder{(totalFolderCount || subfolders.length) === 1 ? '' : 's'}
                 {otherFiles.length > 0 ? ` · ${otherFiles.length} file${otherFiles.length === 1 ? '' : 's'}` : ''}
@@ -1292,13 +1300,13 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 {truncatedNotice || foldersTruncatedNotice ? ' · Partial index' : ''}
               </>
             ) : (
-              'SMB2 / SMB3 · Port 445 · LAN Device Discovery · Stream & Curate Remote NAS Shares'
+              'SMB2 / SMB3 · Port 445 · LAN Device Discovery · Stream & Play Remote NAS Media'
             )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onOpenLocalGallery && (
+          {!embedded && onOpenLocalGallery && (
             <button
               type="button"
               onClick={onOpenLocalGallery}

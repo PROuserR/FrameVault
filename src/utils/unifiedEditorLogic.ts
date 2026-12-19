@@ -9,7 +9,6 @@ import type { ScrapedImage } from './scraperLogic';
 export const WORKSPACE_TABS = [
   'scraper',
   'gallery',
-  'smb',
   'editor',
   'gif',
   'classifier',
@@ -33,7 +32,6 @@ export type SidebarPartitionGroup = (typeof SIDEBAR_PARTITION_GROUPS)[number];
 export const WORKSPACE_SIDEBAR_GROUP_BY_TAB: Record<WorkspaceTabId, SidebarPartitionGroup> = {
   scraper: 'Web Scrapper',
   gallery: 'Gallery',
-  smb: 'Gallery',
   editor: 'Tools',
   gif: 'Tools',
   classifier: 'Tools',
@@ -113,9 +111,20 @@ export const UNIFIED_EDITOR_TOOLS: UnifiedEditorToolMeta[] = [
 
 export function resolveWorkspaceTabFromUrlParam(
   urlTab: string | null
-): { tab: WorkspaceTabId; editorTool?: UnifiedEditorTool; openAssistant?: boolean } {
+): {
+  tab: WorkspaceTabId;
+  editorTool?: UnifiedEditorTool;
+  openAssistant?: boolean;
+  gallerySource?: 'local' | 'smb';
+} {
   if (!urlTab) {
     return { tab: 'scraper' };
+  }
+  if (urlTab === 'smb' || urlTab === 'online-smb') {
+    return { tab: 'gallery', gallerySource: 'smb' };
+  }
+  if (urlTab === 'folder' || urlTab === 'local-gallery') {
+    return { tab: 'gallery', gallerySource: 'local' };
   }
   if (urlTab === 'crop') {
     return { tab: 'editor', editorTool: 'crop' };

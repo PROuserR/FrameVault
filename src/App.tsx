@@ -148,8 +148,7 @@ const StudioChunkLoadingFallback = () => (
 );
 
 const studioLoaders = {
-  gallery: () => import('./components/FolderGalleryStudio'),
-  smb: () => import('./components/SmbGalleryStudio'),
+  gallery: () => import('./components/UnifiedGalleryStudio'),
   editor: () => import('./components/UnifiedPhotoEditor'),
   gif: () => import('./components/GifMakerStudio'),
   classifier: () => import('./components/HumanClassifierStudio'),
@@ -169,12 +168,8 @@ function prefetchStudioChunk(tab: WorkspaceTabId): void {
   }
 }
 
-const FolderGalleryStudio = dynamic(
-  () => studioLoaders.gallery().then((m) => m.FolderGalleryStudio),
-  { ssr: false, loading: StudioChunkLoadingFallback }
-);
-const SmbGalleryStudio = dynamic(
-  () => studioLoaders.smb().then((m) => m.SmbGalleryStudio),
+const UnifiedGalleryStudio = dynamic(
+  () => studioLoaders.gallery().then((m) => m.UnifiedGalleryStudio),
   { ssr: false, loading: StudioChunkLoadingFallback }
 );
 const UnifiedPhotoEditor = dynamic(
@@ -235,6 +230,7 @@ export default function App() {
   const [trayImages, setTrayImages] = useState<ScrapedImage[]>([]);
   const [editorSeedImages, setEditorSeedImages] = useState<ScrapedImage[]>([]);
   const [editorRequestedTool, setEditorRequestedTool] = useState<UnifiedEditorTool | null>(null);
+  const [galleryRequestedSource, setGalleryRequestedSource] = useState<'local' | 'smb' | null>(null);
   const handleClearEditorRequestedTool = useCallback(() => setEditorRequestedTool(null), []);
   const [gifSeedImages, setGifSeedImages] = useState<ScrapedImage[]>([]);
   const [classifierSeedImages, setClassifierSeedImages] = useState<ScrapedImage[]>([]);
@@ -528,6 +524,9 @@ export default function App() {
         if (resolved.editorTool) {
           setEditorRequestedTool(resolved.editorTool);
         }
+        if (resolved.gallerySource) {
+          setGalleryRequestedSource(resolved.gallerySource);
+        }
       }
       if (resolved.openAssistant) {
         setIsAssistantOpen(true);
@@ -544,6 +543,9 @@ export default function App() {
         setActiveTab(resolved.tab);
         if (resolved.editorTool) {
           setEditorRequestedTool(resolved.editorTool);
+        }
+        if (resolved.gallerySource) {
+          setGalleryRequestedSource(resolved.gallerySource);
         }
         if (resolved.openAssistant) {
           setIsAssistantOpen(true);
@@ -636,7 +638,6 @@ export default function App() {
       '5': 'classifier',
       '6': 'generate',
       '7': 'docs',
-      '8': 'smb',
       '9': 'settings',
     };
     const onGlobalKeyDown = (e: KeyboardEvent) => {
@@ -654,6 +655,11 @@ export default function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (isEditable || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '8') {
+        setGalleryRequestedSource('smb');
+        handleSelectTab('gallery');
+        return;
+      }
       const mapped = tabByKey[e.key];
       if (mapped) {
         handleSelectTab(mapped);
@@ -2276,6 +2282,18 @@ export default function App() {
     [handleSelectTab]
   );
 
+  const handleOpenGallerySource = useCallback(
+    (source: 'local' | 'smb') => {
+      setGalleryRequestedSource(source);
+      handleSelectTab('gallery');
+    },
+    [handleSelectTab]
+  );
+
+  const handleClearGalleryRequestedSource = useCallback(() => {
+    setGalleryRequestedSource(null);
+  }, []);
+
   const handleOpenFormatConverter = useCallback(() => {
     setEditorRequestedTool('convert');
     handleSelectTab('editor');
@@ -3080,7 +3098,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* Tab 2: Local Folder Gallery Viewer */}
+              {/* Tab 2: Unified Gallery (Local Folders + Online SMB + Media Player) */}
               <div
                 id="tabpanel-gallery"
                 role="tabpanel"
@@ -3088,30 +3106,10 @@ export default function App() {
                 className={activeTab === 'gallery' ? 'block animate-panel-enter' : 'hidden'}
               >
                 {visitedTabs.has('gallery') && (
-                  <FolderGalleryStudio
+                  <UnifiedGalleryStudio
+                    requestedSource={galleryRequestedSource}
+                    onClearRequestedSource={handleClearGalleryRequestedSource}
                     onNotify={showToast}
-                    onOpenSmbGallery={() => handleSelectTab('smb')}
-                    onSendToImageEditor={handleSendToEditor}
-                    onSendToGifMaker={handleSendToGif}
-                    onSendToHumanClassifier={handleSendToClassifier}
-                    onSendToGemmaCaptioner={handleSendToVision}
-                    onSendToImageGen={handleSendToImageGen}
-                    onStageInTray={handleStageInTray}
-                  />
-                )}
-              </div>
-
-              {/* Tab 2b: Online SMB Network Gallery Viewer */}
-              <div
-                id="tabpanel-smb"
-                role="tabpanel"
-                hidden={activeTab !== 'smb'}
-                className={activeTab === 'smb' ? 'block animate-panel-enter' : 'hidden'}
-              >
-                {visitedTabs.has('smb') && (
-                  <SmbGalleryStudio
-                    onNotify={showToast}
-                    onOpenLocalGallery={() => handleSelectTab('gallery')}
                     onSendToImageEditor={handleSendToEditor}
                     onSendToGifMaker={handleSendToGif}
                     onSendToHumanClassifier={handleSendToClassifier}
@@ -3284,6 +3282,7 @@ export default function App() {
               onToggleTheme={handleToggleTheme}
               onCycleTheme={handleCycleTheme}
               onSelectTab={handleSelectTab}
+              onOpenGallerySource={handleOpenGallerySource}
               onOpenFormatConverter={handleOpenFormatConverter}
               onOpenAssistant={handleOpenAssistant}
               onRunNatureSample={handleRunNatureSample}

@@ -18,7 +18,6 @@ import {
   Command,
   PanelLeftClose,
   PanelLeftOpen,
-  Network,
   Settings,
 } from 'lucide-react';
 import { WorkspaceTabId } from './Header';
@@ -53,21 +52,12 @@ export const STUDIO_NAV_ITEMS: StudioNavEntry[] = [
   },
   {
     id: 'gallery',
-    label: 'Folder Gallery',
+    label: 'Gallery',
     compactLabel: 'Gallery',
-    subtitle: 'Pick folder, zoom & sort',
+    subtitle: 'Local folders, LAN SMB & media player',
     group: WORKSPACE_SIDEBAR_GROUP_BY_TAB.gallery,
     shortcut: '2',
     icon: Images,
-  },
-  {
-    id: 'smb',
-    label: 'Online SMB Gallery',
-    compactLabel: 'Online SMB',
-    subtitle: 'Discover LAN devices & SMB shares',
-    group: WORKSPACE_SIDEBAR_GROUP_BY_TAB.smb,
-    shortcut: '8',
-    icon: Network,
   },
   {
     id: 'editor',

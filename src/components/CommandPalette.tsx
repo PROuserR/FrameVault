@@ -17,6 +17,7 @@ import {
   Instagram,
   FolderTree,
   FolderOpen,
+  Network,
   RefreshCw,
   Palette,
   Settings,
@@ -44,6 +45,7 @@ interface CommandPaletteProps {
   onToggleTheme: () => void;
   onCycleTheme?: () => void;
   onSelectTab: (tab: WorkspaceTabId) => void;
+  onOpenGallerySource?: (source: 'local' | 'smb') => void;
   onOpenFormatConverter?: () => void;
   onOpenAssistant?: () => void;
   onRunNatureSample: () => void;
@@ -65,6 +67,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleTheme,
   onCycleTheme,
   onSelectTab,
+  onOpenGallerySource,
   onOpenFormatConverter,
   onOpenAssistant,
   onRunNatureSample,
@@ -106,12 +109,32 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
       {
         id: 'action-open-folder-gallery',
-        label: 'Open Local Folder Gallery',
-        detail: 'Browse a local folder with zooming, sorting, masonry & lightbox',
+        label: 'Open Gallery · Local Folder',
+        detail: 'Browse local folders with media player, sorting & masonry views',
         category: 'Quick Actions',
         icon: FolderOpen,
         run: () => {
-          onSelectTab('gallery');
+          if (onOpenGallerySource) {
+            onOpenGallerySource('local');
+          } else {
+            onSelectTab('gallery');
+          }
+          onClose();
+        },
+      },
+      {
+        id: 'action-open-smb-gallery',
+        label: 'Open Gallery · Online SMB',
+        detail: 'Discover LAN devices & stream remote NAS media shares',
+        category: 'Quick Actions',
+        shortcut: '8',
+        icon: Network,
+        run: () => {
+          if (onOpenGallerySource) {
+            onOpenGallerySource('smb');
+          } else {
+            onSelectTab('gallery');
+          }
           onClose();
         },
       },
@@ -247,6 +270,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onToggleTheme,
     onCycleTheme,
     onSelectTab,
+    onOpenGallerySource,
     onOpenFormatConverter,
     onOpenAssistant,
     onRunNatureSample,

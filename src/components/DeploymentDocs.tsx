@@ -66,9 +66,9 @@ const STUDIO_PARTITION_DOCS = [
   },
   {
     partition: 'Gallery',
-    studio: '2 · Folder Gallery',
+    studio: '2 · Gallery (Local Folder + Online SMB)',
     highlights:
-      'Zero-upload local folder & subfolder browser with Grid/Masonry layouts, AI human-face filtering, instant search, Shift/Ctrl/Marquee box selection, lightbox inspection, and one-click studio handoffs.',
+      'Unified local folder and LAN SMB2/SMB3 media gallery with photos, video & audio playback, Grid/Masonry/List layouts, AI human-face filtering, instant search, Shift/Ctrl/Marquee box selection, fullscreen media viewer, and one-click studio handoffs.',
   },
   {
     partition: 'Tools',
@@ -92,7 +92,7 @@ const STUDIO_PARTITION_DOCS = [
 
 const WORKSPACE_SHORTCUTS = [
   { keys: '⌘K / Ctrl+K', action: 'Open Command Palette' },
-  { keys: '1 – 9', action: 'Switch Studios (Capture → Online SMB → Settings)' },
+  { keys: '1 – 9', action: 'Switch Studios (Capture → Gallery → Settings; 8 jumps to SMB)' },
   { keys: 'Drag Box', action: 'Marquee select anywhere around gallery grids' },
   { keys: 'Shift + Click', action: 'Select contiguous range in gallery' },
   { keys: 'Ctrl/⌘ + Click', action: 'Toggle individual image selection' },

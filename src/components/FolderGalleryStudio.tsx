@@ -104,6 +104,7 @@ import {
 } from '../utils/artisticGalleryAssets';
 
 interface FolderGalleryStudioProps {
+  embedded?: boolean;
   onNotify?: (msg: string) => void;
   onOpenSmbGallery?: () => void;
   onSendToImageEditor?: (images: ScrapedImage[]) => void;
@@ -179,6 +180,7 @@ function toScrapedImages(items: FolderGalleryItem[]): ScrapedImage[] {
 }
 
 export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
+  embedded = false,
   onNotify,
   onOpenSmbGallery,
   onSendToImageEditor,
@@ -990,11 +992,17 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
             {/* Left: Editorial Heading, Metadata & Folder/File Actions */}
             <div className="lg:col-span-7 space-y-5">
               <div className="space-y-2.5">
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight leading-[1.15]">
-                  Folder Gallery
-                </h1>
+                {embedded ? (
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight leading-[1.15]">
+                    Local Folder
+                  </h2>
+                ) : (
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight leading-[1.15]">
+                    Folder Gallery
+                  </h1>
+                )}
                 <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
-                  Open any local directory or drop folders anywhere here to inspect photos with live grid zooming, multi-field sorting, AI face isolation, and a fullscreen lightbox viewer.
+                  Open any local directory or drop folders anywhere here to inspect photos, videos, and audio with live grid zooming, multi-field sorting, AI face isolation, and a fullscreen media viewer.
                 </p>
               </div>
 
@@ -1023,7 +1031,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   <span>Pick Files</span>
                 </button>
 
-                {onOpenSmbGallery && (
+                {!embedded && onOpenSmbGallery && (
                   <button
                     type="button"
                     onClick={onOpenSmbGallery}
@@ -1098,9 +1106,15 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         <>
           <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 px-0.5">
             <div className="space-y-1 min-w-0">
-              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
-                Folder Gallery
-              </h1>
+              {embedded ? (
+                <h2 className="font-display text-lg sm:text-xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
+                  Local Folder
+                </h2>
+              ) : (
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
+                  Folder Gallery
+                </h1>
+              )}
               <p className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
                 {folderName} · {visibleItems.length}
                 {visibleItems.length !== items.length ? ` of ${items.length}` : ''}{' '}

@@ -27,8 +27,7 @@ interface HeaderProps {
 
 const TAB_LABELS: Record<WorkspaceTabId, string> = {
   scraper: 'Capture Studio',
-  gallery: 'Folder Gallery',
-  smb: 'Online SMB Gallery',
+  gallery: 'Gallery',
   editor: 'Photo Editor',
   gif: 'GIF89a Motion',
   classifier: 'Face & ID Sort',
@@ -40,7 +39,6 @@ const TAB_LABELS: Record<WorkspaceTabId, string> = {
 const MOBILE_TABS: { id: WorkspaceTabId; label: string }[] = [
   { id: 'scraper', label: 'Capture' },
   { id: 'gallery', label: 'Gallery' },
-  { id: 'smb', label: 'Online SMB' },
   { id: 'editor', label: 'Edit' },
   { id: 'gif', label: 'GIF89a' },
   { id: 'classifier', label: 'Face Sort' },
