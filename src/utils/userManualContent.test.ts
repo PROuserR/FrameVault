@@ -17,8 +17,12 @@ describe('userManualContent', () => {
 
     assert.match(combinedText, /Capture Studio/);
     assert.match(combinedText, /Folder Gallery/);
+    assert.match(combinedText, /Online SMB/);
+    assert.match(combinedText, /Video Player/);
+    assert.match(combinedText, /poster frame/i);
     assert.match(combinedText, /Photo Editor/);
     assert.match(combinedText, /GIF89a/);
+    assert.match(combinedText, /A-B loop/i);
     assert.match(combinedText, /Face & ID Sort/);
     assert.match(combinedText, /AI Edit/);
     assert.match(combinedText, /Qwen Image 2\.1 Turbo/i);
@@ -35,6 +39,18 @@ describe('userManualContent', () => {
 
     const qwenHits = filterUserManualChapters('all', 'Qwen');
     assert.ok(qwenHits.some((c) => c.id === 'ai-image-gen'));
+
+    const subtitleHits = filterUserManualChapters('all', 'subtitles');
+    assert.ok(subtitleHits.some((c) => c.id === 'video-player-and-gif'));
+
+    const hoverHits = filterUserManualChapters('all', 'hover');
+    assert.ok(hoverHits.some((c) => c.id === 'folder-gallery'));
+
+    const gifHits = filterUserManualChapters('all', 'Ping-Pong');
+    assert.ok(gifHits.some((c) => c.id === 'video-player-and-gif'));
+    assert.ok(gifHits.some((c) => c.id === 'gif-motion'));
+
+    assert.ok(USER_MANUAL_PLAYBOOKS.some((p) => p.id === 'playbook-video-highlight-gif'));
 
     const empty = filterUserManualChapters('studios', 'xyznonexistenttoken999');
     assert.equal(empty.length, 0);

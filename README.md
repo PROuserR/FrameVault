@@ -1,17 +1,17 @@
 <div align="center">
 
 # 🎞️ FrameVault
-### Capture, Local AI Synthesis & Precision Grading Studio
+### Capture, Stream, Play, Edit & Generate — All in One Local-First Studio
 
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
 [![React 19](https://img.shields.io/badge/React-19-149ECA?style=for-the-badge&logo=react&logoColor=white)](https://react.dev/)
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![TypeScript 7](https://img.shields.io/badge/TypeScript-7-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-2F855A?style=for-the-badge)](https://www.apache.org/licenses/LICENSE-2.0)
 
-> **Extract true full-resolution masters from any gallery, nested hub, Picazor collection, or Instagram profile—curate locally in a zero-upload Folder Gallery, edit and format-convert without losing resolution, synthesize or AI Edit with ComfyUI, SD WebUI, or Online Gemini, and export verified batches in one Next.js 16 workstation.**
+> **Your complete media workstation in the browser.** Grab full-resolution images from the web, browse local folders & LAN SMB shares in one unified media gallery, watch videos with previews & captions, clip GIFs straight out of playback, edit with precision, and create with local or cloud AI — no forced cloud uploads.
 
-[✨ Visual Tour](#-visual-studio-tour) · [🧩 Core Studios](#-core-capabilities) · [🤖 AI Image & AI Edit](#-4-ai-image-studio-text-to-image--ai-edit) · [⚡ Architecture](#-performance--optimization-architecture) · [🚀 Getting Started](#-getting-started) · [🔌 REST API](#-rest-api-reference)
+[✨ Highlights](#-why-youll-love-framevault) · [📸 Visual Tour](#-visual-studio-tour) · [🎬 Video & GIF Player](#-video-previews-full-player--instant-gif-clips) · [⌨️ Shortcuts](#-keyboard--mobile-gestures) · [🧠 Tech Stack](#-tech-stack--why-we-chose-it) · [🚀 Quick Start](#-quick-start)
 
 <br />
 
@@ -21,215 +21,223 @@
 
 ---
 
-## ✨ Why FrameVault?
+## ✨ Why You'll Love FrameVault
 
-**FrameVault** brings every step of high-resolution visual capture, curation, grading, motion synthesis, and local/cloud AI image generation into a single **Obsidian Atelier** workspace (with calibrated **Dark** and **Light** modes):
+Most tools make you juggle a downloader, a gallery app, a video player, a GIF converter, a photo editor, and an AI UI. **FrameVault** puts all of them under one sleek **Obsidian Atelier** roof (with calibrated **Dark** & **Light** modes):
 
-- 🌐 **True Master Recovery** — Un-shrinks CDN thumbnails into original full-resolution assets across galleries, Picazor, WordPress, Unsplash, Cloudinary, Shopify, Wikimedia, Instagram carousels, and nested multi-page hubs.
-- 📉 **Data-Saver Capture Mode** — Toggle **Save Data (Hide Previews)** to scrape URLs, inspect counts/filenames, and export `.ZIP` archives or local folders without burning bandwidth on grid previews.
-- 🗂️ **Zero-Upload Local Inspection** — Browse local folders right in your browser (`webkitdirectory` or drag-and-drop), filter portraits with AI, marquee-select like a desktop file manager, and stage favorites in the **`+ Tray`**.
-- 🤖 **Zero-Clutter AI Studio + Auto-Tuning** — Opens cleanly in **Prompt Only** mode with one-click **Advanced Features & Options** (Brush/Box Inpaint, 4-edge Outpaint, 35 Prompt Styles, Multi-Ref Swaps) and automatic optimal settings per model (such as **Qwen Image 2.1 Turbo** at `8 steps · CFG 2.0 · euler`).
-- 📖 **Built-In User Manual & OpenAPI 3.1** — Includes a searchable 8-chapter **User Manual & Best Practices** guide alongside interactive REST API docs inside the app.
+- 🌐 **True Full-Res Capture** — Un-shrinks CDN thumbnails into original masters from webpages, nested hubs, Picazor, and Instagram.
+- 🗂️ **One Unified Gallery** — Browse **Local Folders** and **LAN SMB2/SMB3 NAS shares** side by side with photos, videos, and audio.
+- 🎬 **Cinema-Grade Media Player** — Fullscreen playback, smart video previews, subtitles, A-B loop, live color tweaks, frame stepping, and PNG snapshots.
+- 🎞️ **Instant Video-to-GIF** — Turn any playing clip into a crisp looping **GIF89a** right inside the browser — zero uploads, zero FFmpeg.
+- 📱 **Feels Native on Mobile** — Tap to hide the UI for clean slideshows, swipe left/right to browse, and swipe down to exit.
+- 🎨 **Pixel-Exact Editing & AI** — 7-tool Photo Editor, offline Face & ID clustering, and AI Image Gen / AI Edit with automatic per-model tuning.
+
+---
+
+## 🧩 At a Glance: The 8 Studios
+
+| Key | Studio | What It Does |
+| :---: | :--- | :--- |
+| **`1`** | 🌐 **Capture Studio** | Pull full-res masters from URLs, nested hubs, Picazor, or Instagram with Save Data mode & resumable `.ZIP` downloads |
+| **`2`** | 🗂️ **Gallery** | Unified **Local Folder** + **Online SMB** media browser with video previews, fullscreen player & in-player GIF export |
+| **`3`** | 🎨 **Photo Editor** | Rotate, Paint, Text, Stickers, 8-Handle Crop, 14-Slider Grading + AR Lenses, and 8-Format Converter |
+| **`4`** | 🎞️ **GIF89a Motion** | Build looping GIFs from photo bursts or video clips with 256-color quantization, dithering, captions & boomerang loops |
+| **`5`** | 🧑‍🤝‍🧑 **Face & ID Sort** | Filter portraits and cluster recurring faces offline (`InsightFace` / `MediaPipe`) or with Gemini vision |
+| **`6`** | 🤖 **AI Image Gen** | Prompt-Only default + Advanced controls, **AI Edit**, Inpaint/Outpaint, and auto-tuned ComfyUI, Forge & Gemini |
+| **`7`** | 📖 **User Manual & Docs** | Searchable manual, workflows, Tech Stack & Rationale, shortcuts, OpenAPI 3.1 & live REST API sandbox |
+| **`8`** | 📡 **Jump to Online SMB** | Opens **Gallery** directly on the **LAN / NAS SMB2/SMB3** browser |
+| **`9`** | ⚙️ **Settings** | Themes, accent colors, AI engines, batch export presets & Capture defaults |
+
+> 💡 **Power move:** Press **`⌘K` / `Ctrl+K`** anywhere to open the **Command Palette** and jump straight to any studio or action.
 
 ---
 
 ## 📸 Visual Studio Tour
 
-### 🌐 1. Capture Studio (*Web Scrapper*)
+### 🌐 1. Capture Studio — *Grab Originals, Skip Thumbnails*
 *(Shown in the hero banner above)*
-- 🔍 **Smart CDN & Detail Resolution**: Rewrites cropped/width-capped URLs across **Picazor** (gallery + detail download resolution + HTML upload/paste), **WordPress** (`-300x200.jpg`), **Wikimedia Commons**, **Unsplash**, **Cloudinary**, **Shopify** (`_master`), **Flickr**, **Pinterest** (`/originals/`), **Blogger/Google** (`/s0/`), **YouTube** (`maxresdefault.jpg`), `<picture>` / `srcset`, and Schema.org `contentUrl`.
-- 🕸️ **Nested Multi-Gallery Crawler**: Discovers and scores child galleries across hub pagination (`/api/scrape/discover-galleries` & `/api/scrape/nested`), queuing albums concurrently with `galleryId`/`galleryTitle` tags.
-- 📸 **3-Tier Instagram Pipeline** (`/api/instagram/profile`): Combines TLS-fingerprinted HTTP (`got-scraping`), SSR hydration JSON parsing, and `playwright-core` fallback for carousels, HD avatars, and pagination resume.
-- 📶 **Save Data (Hide Previews)**: Skip loading preview thumbnails on metered connections while keeping extraction counts, filename inspection, folder export, and `.ZIP` packaging intact.
-- 📦 **Resumable `.ZIP` & `SHA256SUMS`**: Client LRU packaging or HTTP `Range` (`206 Partial Content`) resumable `.ZIP` archives, direct disk saves (File System Access API), and cryptographic verification (`ChecksumVerifierModal`).
+
+- 🔍 **Smart CDN Un-Shrinking** — Upgrades thumbnails across **Picazor**, **WordPress**, **Wikimedia**, **Unsplash**, **Cloudinary**, **Shopify**, **Flickr**, **Pinterest**, **YouTube**, `<picture>` / `srcset`, and Schema.org `contentUrl`.
+- 🕸️ **Nested Multi-Gallery Crawler** — Discovers and queues child galleries across paginated hub pages automatically.
+- 📸 **3-Tier Instagram Pipeline** — Combines TLS-fingerprinted HTTP (`got-scraping`), SSR JSON parsing, and `playwright-core` fallback for carousels & HD avatars.
+- 📶 **Save Data Mode** — Toggle **Hide Previews** on metered connections while keeping counts, filenames, folder saves, and `.ZIP` exports intact.
+- 📦 **Resumable `.ZIP` & `SHA256SUMS`** — Range `206` resumable archives, direct disk saves, and checksum verification so nothing goes missing.
 
 ---
 
-### 🗂️ 2. Folder Gallery (*Zero-Upload Workbench*)
+### 🗂️ 2. Unified Gallery — *Local Folders + LAN SMB Shares*
 
 <img src="docs/screenshots/folder-gallery.png" alt="FrameVault Folder Gallery displaying a curated fine-art collection with subfolder filter, AI Person filter, zoom slider, Grid/Masonry/List modes, and quick Send to studio actions" width="100%" />
 
-- 📂 **Instant Local Browsing**: Open any local folder (`webkitdirectory` or drag-and-drop) or try the **6-work curated exhibition** without uploading files to any server.
-- 🖱️ **Desktop-Grade Selection**: Drag a marquee box anywhere around the grid, use **`Shift + Click`** (range), **`Ctrl/Cmd + Click`** (toggle), **`Ctrl/Cmd + A`** (select visible), and **`Esc`** (clear).
-- 🧠 **AI Person Filter & Quick Actions**: Filter by subfolders, aspect ratios, favorites (`★`), or visible human faces, zoom thumbnails smoothly, open the fullscreen lightbox, or dispatch selections straight to **Photo Editor**, **GIF89a**, **Face Sort**, **Batch AI Edit**, or the **`+ Tray`**.
+- 📂 **Local & Network in One Place** — Switch cleanly between **Local Folder** (key `2`) and **Online SMB** (key `8`) without leaving the Gallery.
+- 📡 **SMB2 / SMB3 LAN Discovery** — Scan your network on TCP port **445** & mDNS to browse Synology NAS, Windows, Samba, and macOS shares.
+- 🔐 **Remembers Setup, Never Passwords** — Saves your last SMB host, share, folder path, and options across reloads while keeping passwords strictly in volatile server memory.
+- 🌳 **Nested Folders & Big-Library Speed** — Smoothly handles large nested folders with Grid, Masonry, and List layouts, instant search, favorites (`★`), and AI human-portrait filtering.
+- 🖱️ **Desktop Box Selection** — Drag a marquee anywhere around the grid, use `Shift + Click`, `Ctrl/⌘ + Click`, or `Ctrl/⌘ + A`, and send picks straight to the **`+ Tray`**.
 
 ---
 
-### 🎨 3. Unified Photo Editor & Exact-Pixel Format Converter
+### 🎬 Video Previews, Full Player & Instant GIF Clips
+
+Turn the Gallery into a complete media player for both **local** and **LAN SMB** videos and audio (streamed over HTTP byte ranges for instant seeking!):
+
+- 👀 **Smart Video Previews** — Lazily grabs a sharp poster frame (skipping blank intro frames) and shows duration & resolution badges on cards, list rows, and filmstrips.
+- 🖱️ **Hover Auto-Play Scrubbing** — On desktop, hover any video card for muted preview playback with a sleek bottom scrub rail.
+- 🖥️ **Fullscreen + Cinema Fallback** — Press **`F`** or double-click for native fullscreen (automatically falls back to edge-to-edge cinema mode if a browser or iframe blocks it).
+- 🎚️ **Pro Playback Controls** — Auto-hiding UI, `0.25×`–`3×` speed, Fit / Crop Fill / Stretch modes, **A-B loop**, remaining time toggle, and live hover **seek-bar frame thumbnails**.
+- 🎨 **Live Picture Adjustments & Captions** — Tweak **Brightness**, **Contrast**, **Saturation**, and **Flip H** live. Load local **`.srt` / `.vtt`** captions that stay readable and *un-flipped* even if the video is mirrored.
+- 📸 **Frame-Accurate Tools** — Pause and step frame-by-frame with **`,`** / **`.`**, then hit **Snapshot** to save the exact rendered frame as a PNG.
+- 🎞️ **Built-In GIF Clip Extractor** — Click **`GIF`** right inside the video player bar! Your active **A-B loop** pre-fills the trim range automatically (or a smart 3s window). Pick FPS, width, speed, and **Loop** or **Ping-Pong**, keep your live color/flip tweaks, preview immediately, and download a pure client-side **GIF89a**.
+
+---
+
+### 🎨 3. Unified Photo Editor & Exact-Pixel Converter
 
 <img src="docs/screenshots/photo-editor.png" alt="FrameVault Unified Photo Editor showing 7 integrated tools, 6-photo queue strip, Rotate and Orientation panel, and direct PNG/JPEG/WebP export controls" width="100%" />
 
-Seven darkroom tools sharing one non-destructive queue:
-- 🔄 **Rotate & Flip** (`-180°` to `+180°` fine tilt, `±90°`, Horizontal/Vertical mirror, transparent/matte fills)
-- 🖌️ **Paint & Erase** (freehand brush markup with undoable eraser)
-- 🔤 **Typography Text** & 🧩 **Stickers & Layered Cutouts**
-- ✂️ **8-Handle Crop & Resize** (freeform/locked ratios + server-side `sharp` directory batch processing)
-- 🎛️ **14-Slider Color Grading + 9 Face-Anchored AR Lenses** (`B&W Noir`, `Vintage Sepia`, `Golden Hour`, `Crisp Vivid`, `Matte Film`, `Cool Nordic`, `Cyber Neon`, `Puppy Ears`, `Flower Crown`, `90s VHS`)
-- 🔁 **Lossless & Exact Format Converter** (`PNG`, `JPEG`, `WebP`, `AVIF`, `TIFF`, `ICO`, `BMP`, `GIF`) supporting **Keep Original Resolution** or **Custom Resize**, alpha matte flattening, EXIF/ICC stripping, and batch `.ZIP` export.
+Seven darkroom tools sharing one queue strip:
+- 🔄 **Rotate & Flip** — Fine tilt (`-180°` to `+180°`), `±90°`, mirror, and matte/transparent fills
+- 🖌️ **Paint & Erase** — Freehand brush markup with undoable eraser
+- 🔤 **Text** & 🧩 **Stickers** — Typography overlays and layered image cutouts
+- ✂️ **8-Handle Crop & Resize** — Locked/freeform aspect ratios + `sharp` directory batch processing
+- 🎛️ **14-Slider Grading + 9 AR Lenses** — Noir, Sepia, Golden Hour, Matte Film, Cyber Neon, and face-anchored lenses
+- 🔁 **8-Format Converter** — `PNG`, `JPEG`, `WebP`, `AVIF`, `TIFF`, `ICO`, `BMP`, `GIF` with **Original Resolution** preservation & batch `.ZIP` export
 
 ---
 
-### 🤖 4. AI Image Studio (*Text to Image & AI Edit*)
+### 🤖 4. AI Image Studio — *Simple by Default, Powerful When You Want It*
 
-Designed to stay **effortless by default** while unlocking **full diffusion control** when you need it:
-
-| ⚡ Clean Prompt-Only Default (`Prompt Only`) | 🎛️ Full Control & Model Auto-Tuning (`Advanced`) |
+| ⚡ Clean Default (`Prompt Only`) | 🎛️ Full Control & Auto-Tuning (`Advanced`) |
 | :---: | :---: |
 | <img src="docs/screenshots/ai-image-prompt-only.png" alt="AI Image Studio in default Prompt Only mode showing clean Text to Image and AI Edit toggle, prompt box, and Advanced Features & Options drawer" width="100%" /> | <img src="docs/screenshots/ai-image-advanced-qwen.png" alt="AI Image Studio in Advanced mode with ComfyUI Qwen Image 2.1 Turbo auto-tuned to 8 steps and CFG 2.0, zero-JSON graph automation, and AI Prompt Director" width="100%" /> |
 
-- 🪶 **Prompt-Only First Impression**: Defaults to a distraction-free workspace—pick **Text to Image** or **AI Edit**, type your prompt (or launch a Starter Prompt), and press `Ctrl/Cmd + Enter`.
-- 🎯 **Automatic Per-Model Best Settings**: Selecting a model or quick preset automatically configures its optimal steps, CFG scale, and sampler—for example, **Qwen Image 2.1 Turbo** auto-tunes to **`8 steps · CFG 2.0 · euler`**, **Qwen Image 2.1 Edit FP8** to **`24 steps · CFG 4.0`**, and **Flux.1 Schnell** to **`4 steps · CFG 1.0`**.
-- 🔌 **Three Native Engine Tabs**:
-  1. **ComfyUI**: Zero-JSON automatic workflow builder for **Qwen 2.1 / Qwen-Image** (`UNETLoader` + `TextEncodeQwenImageEditPlus` + `AuraFlow`), **Flux / UNET**, and **SDXL / SD1.5**, plus automatic drag-and-drop **Custom JSON (API Format)** mapping without editing placeholders.
-  2. **Online Gemini / Custom REST**: Supports **Online Gemini** (`1K`/`2K`/`4K` tiers), **Custom REST** endpoints (`/generate` path + `Browser Direct` / `Server Proxy`), and **OpenAI Images API**.
-  3. **SD WebUI / Forge**: Automatic1111 / Forge checkpoint discovery, sampler/CFG controls, and AI Edit denoising strength.
-- 🖌️ **Brush & Rectangle Inpaint + 4-Edge Outpaint**: Paint feathered masks, box-select regions, or expand canvas edges—synced cleanly across ComfyUI, SD WebUI, and Online Gemini, paired with **Keep Original Image Resolution** vs **Custom Aspect Presets**.
-- 🎭 **35 Curated Prompt Styles, 3-Concept AI Director & Before/After Split Compare**: Mix up to 3 visual styles, enhance prompts via local **Gemma 4 E2B / Ollama / Gemini**, swap items across multi-reference slots (Image 2–5), and scrub AI Edit outputs with a live split slider.
+- 🪶 **Zero-Clutter Default** — Open, pick **Text to Image** or **AI Edit**, type a prompt, and press `Ctrl/⌘ + Enter`.
+- 🎯 **Automatic Model Tuning** — Picks the sweet-spot steps, CFG, and sampler automatically (e.g., **Qwen Image 2.1 Turbo** → `8 steps · CFG 2.0 · euler`, **Flux.1 Schnell** → `4 steps · CFG 1.0`).
+- 🔌 **3 Engine Backends** — **ComfyUI** (zero-JSON graph builder + custom API JSON drop-in), **Online Gemini / Custom REST / OpenAI Images**, and **SD WebUI / Forge**.
+- 🖌️ **Inpaint & Outpaint** — Feathered brush & box masks, 4-edge canvas expansion, multi-reference swaps, **35 Prompt Styles**, and a live **Before/After** split slider.
 
 ---
 
-### 📖 5. Built-In User Manual & Dual-Theme Calibration (*Light & Dark*)
+### 📖 5. Built-In User Manual & Dual-Theme Parity
 
 <img src="docs/screenshots/user-manual.png" alt="FrameVault User Manual and Best Practices in calibrated Light mode showing searchable chapters, recommended workflows, and Setup & REST API switch" width="100%" />
 
-- 📚 **8-Chapter Searchable User Manual** (`?tab=docs`, shortcut `7`): Practical guides for Capture Studio data-saver scraping, Folder Gallery curation, Photo Editor export discipline, GIF89a dithering, offline Face & ID clustering, **AI Image Gen & AI Edit recipes**, and pro quality/speed checklists (seed locking, prompt order, Turbo step hygiene).
-- ☀️🌙 **Dual-Theme Parity**: Switch seamlessly between **Obsidian Atelier (Dark)** and **Studio Daylight (Light)** from the header bar so color grading and contrast stay accurate in any lighting environment.
+- 📚 **Searchable Manual & Playbooks** — Step-by-step guides covering Capture, Gallery, SMB streaming, Video Player, GIF extraction, Photo Editor, Face Sort, and AI recipes.
+- ☀️🌙 **Dark & Light Modes** — Switch instantly from the header with calibrated contrast for accurate photo judging.
 
 ---
 
-## 🧩 Core Capabilities Matrix
+## ⌨️ Keyboard & Mobile Gestures
 
-| Shortcut | Studio | Partition | Highlight Capabilities |
-| :---: | :--- | :--- | :--- |
-| **`1`** | **Capture Studio** | Web Scrapper | Master CDN un-shrinking, Nested Hub crawler, 3-Tier Instagram pipeline, Save Data mode, Resumable `206` `.ZIP` & `SHA256SUMS` |
-| **`2`** | **Folder Gallery** | Gallery | Zero-upload local folder & subfolder explorer, Grid/Masonry/List, AI Person filter, Marquee drag select, `+ Tray` |
-| **`3`** | **Photo Editor** | Tools | Rotate/Flip, Paint/Erase, Text, Stickers, 8-Handle Crop/Resize (`sharp` server support), 14-Slider Grade + 9 AR Lenses, 8-Format Converter |
-| **`4`** | **GIF89a Motion** | Tools | Pure client Median Cut 256-color quantization, 4×4 Bayer dithering, Forward/Reverse/Boomerang, Crossfades, Captions, Video Clip Frame Extractor |
-| **`5`** | **Face & ID Sort** | Tools | Offline Python identity clustering (**InsightFace `buffalo_l`**, **MediaPipe**, **scikit-learn**) or Gemini grouping, editable clusters & `.ZIP` export |
-| **`6`** | **AI Image Gen** | Tools | Prompt-Only default + Advanced drawer, **AI Edit**, Inpaint/Outpaint, Per-Model Auto-Tuning (**Qwen 2.1 Turbo**, Flux, SDXL, Gemini, Forge) |
-| **`7`** | **User Manual & Docs** | Documentation | Searchable 8-chapter User Manual, end-to-end playbooks, keyboard shortcuts, interactive REST API explorer & OpenAPI 3.1 schema |
+### 🌍 Workspace & Gallery
+| Input | Action |
+| :--- | :--- |
+| **`⌘K` / `Ctrl+K`** | Open Command Palette |
+| **`1` – `9`** | Switch studios (`2` Gallery · `8` Online SMB · `9` Settings) |
+| **Drag Box** | Marquee select across gallery grids |
+| **`Shift + Click` / `Ctrl+Click`** | Range / toggle selection |
+| **`Ctrl/⌘ + A` / `Esc`** | Select all visible / clear, exit fullscreen, or close modal |
+| **Tap Image** *(Mobile & Desktop)* | Toggle viewer UI on/off for distraction-free slideshows |
+| **Swipe Left / Right / Down** *(Mobile)* | Next / previous media · swipe down to return to grid |
 
-> 💡 **Quick Jump Everywhere**: Press **`Cmd/Ctrl + K`** anywhere to open the **Command Palette**, manage **Export Presets**, switch **AI Engines**, or collaborate with the floating **AI Assistant** (`Local Gemma 4 E2B`, **Online Gemini**, **Ollama**, or any **OpenAI-compatible** endpoint).
-
----
-
-## 🏗️ End-to-End Architecture
-
-```text
-  Webpage URL · Picazor Gallery · Nested Hub · Instagram Profile · Local Folder
-                                       │
-                                       ▼
-  ┌─────────────────────────────────────────────────────────────────────────┐
-  │ 🌐 Web Scrapper — Capture Studio                                        │
-  │  • Cheerio DOM, JSON-LD, srcset, Picazor & CDN master un-shrinking      │
-  │  • Nested Hub crawler (/api/scrape/discover-galleries & /nested)        │
-  │  • 3-Tier Instagram scraper (got-scraping / SSR / playwright-core)      │
-  │  • Save Data (Hide Previews), Paste HTML/JSON & Open-Tab Harvester      │
-  └───────────────────┬─────────────────────────────────┬───────────────────┘
-                      │                                 │
-                      ▼                                 ▼
-  ┌───────────────────────────────────────┐ ┌───────────────────────────────┐
-  │ 🗂️ Gallery — Contact Sheet & Folder   │ │ 🎨 Tools — Creative Studios   │
-  │  • Marquee box drag anywhere on grid  │ │  • Photo Editor (7 tools +    │
-  │  • Shift / Ctrl / Ctrl+A shortcuts    │ │    Original/Custom Converter) │
-  │  • Only Person · Exclude Landscape AI │ │  • GIF89a + Video Frame Clip  │
-  │  • SHA-256 Checksum Verifier & + Tray │ │  • Face & ID Sort (Offline)   │
-  └───────────────────┬───────────────────┘ │  • AI Image Gen & AI Edit +   │
-                      │                     │    Inpaint/Outpaint & Qwen    │
-                      ▼                     └───────────────┬───────────────┘
-        📦 Resumable .ZIP (Range 206) · 💾 Direct Disk Folder ◀──┘
-```
+### 🎬 Video & Audio Player
+| Key | Action | Key | Action |
+| :---: | :--- | :---: | :--- |
+| **`Space` / `K`** | Play / pause | **`F`** | Fullscreen (or cinema fallback) |
+| **`J` / `L`** | Seek `-10s` / `+10s` | **`,` / `.`** | Step previous / next frame |
+| **`↑` / `↓`** | Volume `±5%` | **`A`** | Cycle Fit / Crop Fill / Stretch |
+| **`<` / `>`** | Speed `0.25×` – `3×` | **`C`** | Toggle `.srt` / `.vtt` captions |
+| **`0` – `9`** | Jump to `0%`–`90%` | **`M` / `P`** | Mute / Picture-in-Picture |
 
 ---
 
-## ⚡ Performance & Optimization Architecture
+## 🧠 Tech Stack & Why We Chose It
 
-- 🪶 **Lazy Route & Studio Code-Splitting** (`src/App.tsx`, `UnifiedPhotoEditor.tsx`, `ImageGenStudio.tsx`): Heavy studios and modals (`FolderGalleryStudio`, `UnifiedPhotoEditor`, `GifMakerStudio`, `HumanClassifierStudio`, `ImageGenStudio`, `DeploymentDocs`, `InpaintOutpaintCanvas`, `ChecksumVerifierModal`, `FullImageLinksModal`, `CommandPalette`, `LightboxModal`, `FloatingAssistant`) load dynamically via `next/dynamic` (`ssr: false`) with hover/focus chunk prefetching (`onPrefetchTab`).
-- 🎯 **rAF-Batched Gallery & Marquee Updates** (`useExplorerSelection.ts`, `GalleryView.tsx`): Pointer marquee hit-testing runs inside `requestAnimationFrame` against cached card bounding rects with `Set` equality short-circuiting and CSS layout containment (`.fv-card-contain`).
-- 💾 **Multi-Layer Caching** (`clientImageCache.ts`, `fetchHelpers.ts`, `galleryScraperService.ts`): Bounded 120 MB client Blob LRU cache with in-flight deduplication, server-side 128 MB buffer cache, and 90-second single-gallery scrape cache.
-- ⚙️ **Next.js 16 Tuning** (`next.config.ts`): `httpAgentOptions.keepAlive`, gzip/Brotli compression, `optimizePackageImports` for `lucide-react` & `motion`, and `serverExternalPackages` for `sharp`, `playwright-core`, and `got-scraping`.
+Every package is chosen for **local-first speed**, **minimal complexity**, and **zero unnecessary dependencies**:
+
+| Layer | Technologies | Why We Chose It |
+| :--- | :--- | :--- |
+| **⚡ Framework & UI** | Next.js 16 · React 19 · TypeScript 7 · Tailwind CSS v4 | One repo for both a snappy SPA UI and co-located `/api/*` routes, strict typing, and zero-runtime dark/light styling. |
+| **✨ Motion & Icons** | Motion 12 · Lucide React | Smooth spring transitions for mobile gestures and viewer chrome paired with crisp, tree-shakable icons. |
+| **🎬 Client Media & GIF** | HTML5 Video/Audio · Canvas 2D · Pure TS GIF89a Encoder | Poster frames, hover/seek previews, live adjustments, PNG snapshots, and GIF clip exports run 100% in the browser — instant and FFmpeg-free. |
+| **📡 LAN SMB Streaming** | `@miguel-cagide/smb2` · HTTP Byte Ranges (`206`) | Connects straight to NAS/Windows/macOS shares on port 445 while seeking huge videos without downloading full files. |
+| **🛠️ Capture & Imaging** | `sharp` · `cheerio` · `got-scraping` · `playwright-core` · `jszip` · `@google/genai` | Fast server thumbnails & multi-format conversion, resilient static/JS web scraping, resumable ZIPs, and optional Gemini AI. |
+| **🧪 Testing & Tooling** | Node `node:test` · `tsx` · `tsc --noEmit` | Runs unit tests for video logic, previews, GIF export, and manual search in milliseconds with zero test-framework bloat. |
 
 ---
 
-## 🚀 Getting Started
+## 🚀 Quick Start
 
 ### 📋 Prerequisites
-- **Node.js 20+** (Node 22+ recommended) & **npm 10+**
-- *(Optional)* **Python 3.10+** (`npm run setup:python`) for offline Face & ID clustering (`insightface`, `mediapipe`, `scikit-learn`, `opencv-python-headless`)
-- *(Optional)* **`llama.cpp` (`llama-server`)**, **Ollama**, **ComfyUI**, or **SD WebUI / Forge** for local offline AI generation and vision chat
+- **Node.js 20+** (22+ recommended) & **npm 10+**
+- *(Optional)* **Python 3.10+** (`npm run setup:python`) for offline Face & ID clustering
+- *(Optional)* **ComfyUI**, **SD WebUI / Forge**, **Ollama**, or **`llama.cpp`** for local AI
 
-### 🔑 1. Environment Variables
-Copy `.env.example` to `.env` and configure any optional services:
+### 🔑 1. Environment Variables *(Optional)*
+Copy `.env.example` to `.env`:
 
-| Variable | Required | Purpose |
-| :--- | :--- | :--- |
-| `GEMINI_API_KEY` | For Cloud AI features | Server-side Google Gemini API key (`process.env.GEMINI_API_KEY`) for **Online Gemini Image Gen & AI Edit**, **Only Person · Exclude Landscape (AI)**, and **AI Assistant**. |
-| `APP_URL` | Optional | Public origin URL of the running app (defaults to `http://localhost:3000`). |
-| `CHROMIUM_PATH` | Optional | Path to local Chromium/Chrome binary for Playwright Instagram fallbacks. |
-| `GEMMA_SERVER_URL`, `GEMMA_LLAMA_SERVER_BIN`, `GEMMA_MODEL_PATH`, `GEMMA_MMPROJ_PATH`, `GEMMA_LLAMA_PORT`, `GEMMA_THREADS`, `GEMMA_CTX_SIZE` | Optional | Runtime parameters for local `llama-server` Gemma 4 E2B multimodal inference. |
+| Variable | Needed For |
+| :--- | :--- |
+| `GEMINI_API_KEY` | Cloud AI Image Gen / AI Edit, AI Human Face Filter & AI Assistant |
+| `APP_URL` | Public origin URL (defaults to `http://localhost:3000`) |
+| `CHROMIUM_PATH` | Local Chromium path for Playwright Instagram fallbacks |
+| `GEMMA_*` | Local `llama-server` Gemma 4 E2B multimodal inference options |
 
-### 💻 2. Install, Test & Run
+### 💻 2. Install, Test & Launch
 ```bash
-npm install
-npm run dev       # Starts Next.js 16 on http://localhost:3000
-npm test          # Runs Node.js node:test unit suite (tsx --test)
+npm install       # Install dependencies
+npm run dev       # Start FrameVault on http://localhost:3000
+npm test          # Run unit test suite (node:test via tsx)
 npm run lint      # Strict TypeScript check (tsc --noEmit)
-npm run build     # Builds production bundles into .next/
-npm start         # Serves production build on port 3000
+npm run build     # Build production bundles
+npm start         # Run production server
 ```
 
 ---
 
-## 📁 Directory Structure
+## 🔌 REST API Snapshot
 
-```text
-├── docs/screenshots/                  # Live UI screenshots embedded in README.md
-├── next.config.ts                     # Next.js 16 tuning, keepAlive, optimizePackageImports & headers
-├── src/
-│   ├── App.tsx                        # Workspace controller, lazy studio loader & cross-studio handoffs
-│   ├── hooks/
-│   │   └── useExplorerSelection.ts    # rAF-throttled Marquee box selection & Shift/Ctrl/Ctrl+A shortcuts
-│   ├── app/
-│   │   ├── layout.tsx / globals.css   # Root shell, Obsidian Atelier tokens & .fv-card-contain
-│   │   └── api/                       # Health, OpenAPI 3.1, Scrape, Process, Convert, ZIP & AI routes
-│   ├── components/                    # Modular React 19 UI studios, canvases & popovers
-│   ├── server/                        # Node services: sharp processors, Gemini/Gemma, Python worker, OpenAPI
-│   └── utils/                         # Deterministic pure logic, User Manual chapters, encoders & *.test.ts suites
-```
-
----
-
-## 🔌 REST API Reference
-
-Inspect **`GET /api/openapi.json`** or open **User Manual & Docs → Setup & REST API** inside the app for live interactive requests.
+Inspect **`GET /api/openapi.json`** or open **User Manual & Docs → Setup & REST API** inside the app for the live sandbox:
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | Service status, configured capabilities, limits, and active preset/format catalogs. |
-| `GET` | `/api/openapi.json` | Machine-readable OpenAPI 3.1.0 specification. |
-| `GET/POST` | `/api/process` | Stateless image crop, resize, studio preset / 14-slider color grade, and optional face check. |
-| `GET/POST` | `/api/convert` | Converts images across PNG/JPEG/WebP/AVIF/TIFF/ICO/BMP/GIF with Original or Custom resolution & metadata options. |
-| `GET/POST` | `/api/ai/gemini/image-gen` | Server-side Online Gemini Text to Image, **AI Edit**, Inpaint, and Outpaint generation (`1K`/`2K`/`4K`). |
-| `POST` | `/api/ai/local-image-gen` | Server proxy bridge for local ComfyUI, SD WebUI / Forge, OpenAI Images API, and Custom REST endpoints. |
-| `POST` | `/api/scrape` | Scrapes webpage URLs, Picazor galleries, Instagram profiles, raw HTML, or Harvester manifests. |
-| `POST` | `/api/scrape/discover-galleries` | Discovers and ranks child galleries on hub/category pages (with pagination). |
-| `POST` | `/api/scrape/nested` | Crawls selected child galleries concurrently into a unified merged collection. |
-| `POST` | `/api/instagram/profile` | Paginated Instagram profile feed, carousels, and HD avatars. |
-| `POST` | `/api/deep-resolve` | Resolves full-resolution master URLs from linked detail webpages. |
-| `GET/POST` | `/api/links` | Exports harvested direct master links as JSON, CSV, or TXT. |
-| `GET` | `/api/proxy` | CORS-bypass image proxy with smart site `Referer` headers and LRU cache. |
-| `GET` | `/api/download-file` | Streams single master image downloads with fallback resolution. |
-| `GET/POST/DELETE` | `/api/download-zip` | NDJSON-streamed `.zip` builder and staged HTTP `Range` (`206`) resumable downloads. |
-| `POST/GET` | `/api/crop-resize/*` | Local server directory scan, thumbnail preview, `sharp` batch processing, and `.zip` export. |
-| `POST` | `/api/ai/human-face-filter` | Evaluates up to 12 images via Gemini vision for visible human faces. |
-| `POST` | `/api/ai/classify-humans/*` | Offline InsightFace + MediaPipe person clustering, ZIP packaging, and folder export. |
-| `GET/POST` | `/api/ai/gemma/*` | Local Gemma 4 E2B multimodal status, chat, batch captioning, and `.zip` export. |
-| `GET` | `/api/export-full-project` | Packages the complete Next.js 16 codebase into a downloadable `.zip`. |
+| `GET` | `/api/health` | Service status, capabilities & active catalogs |
+| `GET` | `/api/openapi.json` | Machine-readable OpenAPI 3.1.0 spec |
+| `POST` | `/api/scrape` · `/discover-galleries` · `/nested` | Web, Picazor, Instagram & multi-gallery extraction |
+| `GET/POST` | `/api/smb/discover` · `/shares` · `/browse` · `/file` | LAN SMB2/SMB3 discovery, browsing & Range `206` media streaming |
+| `POST` | `/api/process` · `/api/convert` · `/api/gif` | Stateless grading, 8-format conversion & GIF89a generation |
+| `POST` | `/api/download-zip` · `GET /api/download-file` | Resumable Range `206` `.ZIP` archives & master downloads |
+| `POST` | `/api/ai/gemini/image-gen` · `/api/ai/local-image-gen` | Online Gemini & local ComfyUI / Forge / REST generation |
+| `POST` | `/api/ai/workflow` · `/api/tasks/gallery` | Multi-stage AI gallery workflows & batch URL queues |
+| `POST` | `/api/ai/human-face-filter` · `/classify-humans/*` | Portrait detection & offline identity clustering |
+| `GET` | `/api/presets` · `/api/export-full-project` | Aspect/color/theme presets & downloadable codebase `.ZIP` |
+
+---
+
+## 📁 Project Layout
+
+```text
+├── docs/screenshots/      # UI screenshots featured above
+├── next.config.ts         # Next.js 16 tuning, compression & headers
+├── src/
+│   ├── App.tsx            # Workspace shell, lazy studios & cross-studio handoffs
+│   ├── app/api/           # Scrape, SMB streaming, sharp, ZIP, GIF & AI routes
+│   ├── components/        # Modular React 19 studios, video player & GIF modal
+│   ├── hooks/             # Marquee selection & keyboard shortcuts
+│   ├── server/            # SMB client, sharp processing, crawlers & AI workers
+│   └── utils/             # Pure logic, GIF89a encoder, User Manual & *.test.ts
+```
 
 ---
 
 ## 🔒 Privacy & 📜 License
 
-- 🛡️ Never commit `.env` secrets, personal cookies/session tokens, or scraped media archives.
-- 🧠 Session tokens entered in the UI remain strictly in-memory for active requests and are never persisted to disk.
+- 🛡️ Keep `.env` secrets, cookies, and personal media out of Git.
+- 🧠 SMB passwords and session tokens live only in volatile server memory during active sessions — never in URLs or browser storage.
 - 📄 Licensed under **Apache-2.0**.
+
+<div align="center">
+
+**Built for photographers, archivists, video tinkerers, and local-AI creators. Happy creating! ✨**
+
+</div>

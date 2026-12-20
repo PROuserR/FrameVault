@@ -68,7 +68,14 @@ test('answerAppGuideOffline resolves common FrameVault workflows cleanly', () =>
   const smbAns = answerAppGuideOffline('How do I discover an SMB NAS device on my LAN?', ctx);
   assert.ok(smbAns);
   assert.equal(smbAns.matchedTopic, 'smb-gallery');
-  assert.match(smbAns.reply, /Online SMB Gallery/);
+  assert.match(smbAns.reply, /Online SMB/);
+  assert.match(smbAns.reply, /Gallery/);
+
+  const videoGifAns = answerAppGuideOffline('How do I make a GIF from a video clip with subtitles?', ctx);
+  assert.ok(videoGifAns);
+  assert.equal(videoGifAns.matchedTopic, 'gif-motion');
+  assert.match(videoGifAns.reply, /GIF89a/);
+  assert.match(videoGifAns.reply, /A-B Loop/);
 });
 
 test('suggestAssistantActions proposes actionable studio jumps without redundant current-tab clutter', () => {

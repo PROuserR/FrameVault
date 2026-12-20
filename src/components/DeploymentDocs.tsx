@@ -68,7 +68,7 @@ const STUDIO_PARTITION_DOCS = [
     partition: 'Gallery',
     studio: '2 · Gallery (Local Folder + Online SMB)',
     highlights:
-      'Unified local folder and LAN SMB2/SMB3 media gallery with photos, video & audio playback, Grid/Masonry/List layouts, AI human-face filtering, instant search, Shift/Ctrl/Marquee box selection, fullscreen media viewer, and one-click studio handoffs.',
+      'Unified local folder and LAN SMB2/SMB3 media gallery with photos, video & audio playback (HTTP byte-range streaming), lazy poster & hover video previews, seek-bar frame thumbnails, fullscreen player with captions & picture adjustments, in-player GIF89a clip extraction, Grid/Masonry/List layouts, AI human-face filtering, saved SMB settings, mobile tap/swipe gestures, and one-click studio handoffs.',
   },
   {
     partition: 'Tools',
@@ -80,7 +80,7 @@ const STUDIO_PARTITION_DOCS = [
     partition: 'Documentation',
     studio: '7 · User Manual & Docs',
     highlights:
-      'Complete User Manual & best-practice workflows paired with interactive REST API sandbox (/api/health, /api/process, /api/convert, /api/ai/gemini/image-gen), OpenAPI 3.1 schema, codebase export, and keyboard shortcut reference.',
+      'Complete User Manual & best-practice workflows paired with Tech Stack & Rationale, interactive REST API sandbox (/api/health, /api/process, /api/convert, /api/ai/gemini/image-gen), OpenAPI 3.1 schema, codebase export, and keyboard shortcut reference.',
   },
   {
     partition: 'Settings',
@@ -97,7 +97,60 @@ const WORKSPACE_SHORTCUTS = [
   { keys: 'Shift + Click', action: 'Select contiguous range in gallery' },
   { keys: 'Ctrl/⌘ + Click', action: 'Toggle individual image selection' },
   { keys: 'Ctrl/⌘ + A', action: 'Select all matching visible images' },
-  { keys: 'Esc', action: 'Clear selection / close active modal' },
+  { keys: 'Esc', action: 'Clear selection / exit fullscreen / close active modal' },
+];
+
+const VIDEO_PLAYER_SHORTCUTS = [
+  { keys: 'Space / K', action: 'Play or pause video / audio' },
+  { keys: 'J / L', action: 'Seek backward / forward 10 seconds' },
+  { keys: '↑ / ↓', action: 'Volume up / down 5%' },
+  { keys: '< / >', action: 'Playback speed down / up (0.25× – 3×)' },
+  { keys: '0 – 9', action: 'Jump to 0% – 90% of timeline' },
+  { keys: 'F', action: 'Toggle fullscreen (cinema fallback when blocked)' },
+  { keys: ', / .', action: 'Step previous / next frame' },
+  { keys: 'A', action: 'Cycle Fit / Crop Fill / Stretch' },
+  { keys: 'C', action: 'Toggle loaded .srt / .vtt captions' },
+  { keys: 'M', action: 'Mute / unmute audio' },
+  { keys: 'P', action: 'Toggle Picture-in-Picture' },
+];
+
+const TECH_STACK_DOCS = [
+  {
+    layer: 'Framework & UI',
+    stack: 'Next.js 16 · React 19 · TypeScript 7 · Tailwind CSS v4',
+    rationale:
+      'App Router delivers both the responsive SPA UI and co-located /api/* server routes in one repo. React 19 keeps large media grids snappy, strict TypeScript catches state bugs early, and Tailwind v4 provides zero-runtime styling with light/dark parity.',
+  },
+  {
+    layer: 'Motion & Icons',
+    stack: 'Motion 12 · Lucide React',
+    rationale:
+      'Lightweight spring/layout transitions for drawers, lightbox chrome, and mobile gestures paired with crisp, tree-shakable vector icons.',
+  },
+  {
+    layer: 'Client Media & GIF Engine',
+    stack: 'HTML5 Video/Audio · Canvas 2D · Pure TS GIF89a Encoder',
+    rationale:
+      'Video poster extraction, hover/seek frame previews, live brightness/contrast/saturation filters, PNG snapshots, and in-player GIF89a encoding run 100% locally in the browser with zero server upload delay or FFmpeg dependency.',
+  },
+  {
+    layer: 'LAN SMB & Streaming',
+    stack: '@miguel-cagide/smb2 · HTTP Byte-Range Streaming',
+    rationale:
+      'Connects directly to NAS, Windows, Samba, and macOS shares over TCP port 445 while serving video/audio via Range 206 requests so large LAN clips seek instantly without downloading whole files.',
+  },
+  {
+    layer: 'Image & Capture Backend',
+    stack: 'sharp · cheerio · got-scraping · playwright-core · jszip · @google/genai',
+    rationale:
+      'sharp handles high-speed server thumbnails and multi-format conversion (WebP/AVIF/PNG/JPEG/TIFF); cheerio, got-scraping, and playwright-core cover static and JS-rendered captures; jszip builds resumable archives; @google/genai powers optional cloud AI.',
+  },
+  {
+    layer: 'Testing & Tooling',
+    stack: 'Node Built-in Test Runner (node:test) · tsx · tsc --noEmit',
+    rationale:
+      'Pure logic modules (video player state, preview sampling, GIF export planning, manual search) are tested directly in milliseconds via tsx with zero extra test-framework bloat.',
+  },
 ];
 
 /**
@@ -709,9 +762,9 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                   >
                     <div className="space-y-3">
                       <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-blue-600 dark:text-blue-400">
-                          <span>Chapter {chapter.order}</span>
-                          <span className="text-zinc-500 dark:text-zinc-400 truncate">
+                        <div className="flex items-center justify-between gap-3 text-[11px] font-mono text-blue-600 dark:text-blue-400">
+                          <span className="shrink-0 whitespace-nowrap">Chapter {chapter.order}</span>
+                          <span className="text-zinc-500 dark:text-zinc-400 truncate min-w-0">
                             {chapter.subtitle}
                           </span>
                         </div>
@@ -795,7 +848,7 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {USER_MANUAL_PLAYBOOKS.map((pb) => (
                   <div
                     key={pb.id}
@@ -848,6 +901,26 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                     </span>
                   </div>
                 ))}
+              </div>
+              <div className="pt-2 border-t border-[#E2E2DF]/70 dark:border-white/[0.06] space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Video &amp; Audio Player Shortcuts
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 text-xs">
+                  {VIDEO_PLAYER_SHORTCUTS.map((sc) => (
+                    <div
+                      key={sc.keys}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-[#E2E2DF]/70 dark:border-white/[0.06]"
+                    >
+                      <kbd className="px-1.5 py-0.5 rounded bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] font-mono text-[11px] text-[#111113] dark:text-zinc-100 shrink-0">
+                        {sc.keys}
+                      </kbd>
+                      <span className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                        {sc.action}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </section>
@@ -932,6 +1005,58 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                     </div>
                   ))}
                 </div>
+                <div className="pt-2 border-t border-[#E2E2DF]/70 dark:border-white/[0.06] space-y-2 text-xs">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    Media Player Shortcuts
+                  </div>
+                  {VIDEO_PLAYER_SHORTCUTS.map((sc) => (
+                    <div
+                      key={sc.keys}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-[#E2E2DF]/70 dark:border-white/[0.06] last:border-b-0"
+                    >
+                      <kbd className="px-1.5 py-0.5 rounded bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] font-mono text-[11px] text-[#111113] dark:text-zinc-100 shrink-0">
+                        {sc.keys}
+                      </kbd>
+                      <span className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                        {sc.action}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Tech Stack & Rationale */}
+            <div
+              data-testid="docs-tech-stack-section"
+              className="p-4 sm:p-5 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] space-y-3 min-w-0"
+            >
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-semibold text-[#111113] dark:text-[#F4F4F6] flex items-center gap-2">
+                  <Box className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span>Tech Stack &amp; Architecture Rationale</span>
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Core packages verified against <code className="font-mono">package.json</code> and why each layer was chosen for local-first speed and reliability.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {TECH_STACK_DOCS.map((item) => (
+                  <div
+                    key={item.layer}
+                    className="p-3.5 rounded-lg bg-white dark:bg-[#141418] border border-[#E2E2DF] dark:border-white/[0.08] space-y-1.5 min-w-0"
+                  >
+                    <div className="text-[11px] font-mono uppercase tracking-wider text-blue-600 dark:text-blue-400 font-semibold">
+                      {item.layer}
+                    </div>
+                    <div className="text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] break-words">
+                      {item.stack}
+                    </div>
+                    <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                      {item.rationale}
+                    </p>
+                  </div>
+                ))}
               </div>
             </div>
 

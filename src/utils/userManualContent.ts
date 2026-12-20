@@ -45,21 +45,26 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
     order: '01',
     category: 'getting-started',
     title: 'How FrameVault Works & Workspace Navigation',
-    subtitle: 'Web Scrapper · Gallery · Tools · Documentation',
+    subtitle: 'Web Scrapper · Gallery · Tools · Documentation · Settings',
     summary:
-      'FrameVault organizes every stage of visual production into four clean workspace partitions without forcing uploads to external clouds.',
+      'FrameVault organizes every stage of visual production into one cohesive workspace — including a unified Gallery for local folders and LAN SMB shares — without forcing uploads to external clouds.',
     whenToUse:
-      'Use number keys 1–7 to switch studios instantly, or press Cmd/Ctrl+K to open the Command Palette from anywhere.',
+      'Use number keys 1–9 to switch studios instantly (2 opens Gallery, 8 jumps straight to Online SMB inside Gallery), or press Cmd/Ctrl+K to open the Command Palette from anywhere.',
     bestResultsTips: [
       {
         title: 'Move selections effortlessly with + Tray',
         detail:
-          'Stage favorite images in the floating Staging Tray from Capture Studio or Folder Gallery, then dispatch them together into Photo Editor, GIF89a Motion, or Batch AI Edit.',
+          'Stage favorite images in the floating Staging Tray from Capture Studio or Gallery, then dispatch them together into Photo Editor, GIF89a Motion, or Batch AI Edit.',
       },
       {
         title: 'Select groups like a desktop file manager',
         detail:
           'Click and drag anywhere around a grid to Marquee-select multiple thumbnails, hold Shift to select a range, or Ctrl/Cmd+Click to toggle individual picks.',
+      },
+      {
+        title: 'Use touch-native mobile gallery gestures',
+        detail:
+          'On phones and tablets, tap once on any photo to toggle the UI controls for distraction-free slideshow viewing, swipe left/right to browse, and swipe down to return cleanly to the grid.',
       },
       {
         title: 'Choose Light or Dark theme with parity contrast',
@@ -101,22 +106,27 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
     id: 'folder-gallery',
     order: '03',
     category: 'studios',
-    title: 'Folder Gallery: Zero-Upload Local Inspection',
-    subtitle: 'Local folders · Grid/Masonry · Face filtering',
+    title: 'Folder Gallery: Unified Local Media & Video Previews',
+    subtitle: 'Local folders · Nested browsing · Poster & hover previews',
     summary:
-      'Inspect local folders and nested subfolders instantaneously in browser memory with smooth zoom, metadata sorting, and AI human-portrait filtering.',
+      'Inside the unified Gallery section (key 2), browse local folders and nested subfolders instantaneously with photos, videos, audio tracks, Grid/Masonry/List layouts, and AI human-portrait filtering.',
     whenToUse:
-      'Open this tab whenever your photos already live on disk and you want to cull, compare, and route shots to another studio without copying files.',
+      'Open Local Folder inside Gallery whenever your photos, videos, or audio already live on disk and you want to cull, preview clips, and route assets to another studio without copying files.',
     bestResultsTips: [
       {
-        title: 'Switch Grid & Masonry for mixed aspect ratios',
+        title: 'See what every video is about without opening it',
         detail:
-          'Use Grid when comparing portrait crops at uniform height, and switch to Masonry when reviewing mixed wide landscapes and vertical editorial frames.',
+          'Video cards lazily extract a crisp poster frame (skipping blank intro frames) and show duration and resolution badges. On desktop, hover any video card for muted auto-play with a bottom scrub rail.',
       },
       {
-        title: 'Inspect at 100% before editing',
+        title: 'Switch Grid, Masonry & List for mixed media libraries',
         detail:
-          'Double-click or press Lightbox on any shot to check eye sharpness, resolution dimensions, and EXIF orientation before sending it to AI Edit or Photo Editor.',
+          'Use Grid when comparing crops at uniform height, Masonry for mixed wide landscapes and vertical portraits, or List view to scan filenames, resolutions, durations, and subfolder paths.',
+      },
+      {
+        title: 'Inspect at 100% or tap to hide viewer chrome',
+        detail:
+          'Click or double-click any item to open the fullscreen viewer. Click or tap the image once to toggle controls on or off during slideshows, and swipe left, right, or down on mobile.',
       },
       {
         title: 'Filter Portraits quickly',
@@ -124,30 +134,76 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
           'Run the Human Face filter to isolate people shots from scenery, UI captures, or stray textures before running Face & ID Sort.',
       },
     ],
+    recommendedSettings: 'Large folders: Grid view + lazy video posters · Tap image to toggle UI chrome',
   },
   {
     id: 'smb-online-gallery',
     order: '03b',
     category: 'studios',
-    title: 'Online SMB Gallery: Discover LAN & NAS Photo Shares',
-    subtitle: 'SMB2/SMB3 discovery · Port 445 · Remote folder streaming',
+    title: 'Online SMB Inside Gallery: LAN, NAS & Video Streaming',
+    subtitle: 'SMB2/SMB3 discovery · Saved settings · HTTP byte-range streaming',
     summary:
-      'Discover Synology NAS, Windows, Samba, and macOS devices over your local network using SMB2/SMB3 and mDNS, authenticate safely, and stream photo libraries live.',
+      'Switch to Online SMB inside the unified Gallery section (or press key 8) to discover Synology NAS, Windows, Samba, and macOS shares over your LAN, browse nested folders, and stream photos, videos, and audio live.',
     whenToUse:
-      'Use Online SMB Gallery whenever high-res photo archives live on another computer or studio NAS on your network.',
+      'Use Online SMB whenever high-resolution photo archives or video libraries live on another computer or studio NAS on your local network.',
     bestResultsTips: [
       {
         title: 'Probe shares automatically with Find Shares',
         detail:
-          'Select any discovered device and click Find Shares to inspect readable media shares before mounting.',
+          'Select any discovered device on TCP port 445 or mDNS and click Find Shares to inspect readable media shares before mounting.',
       },
       {
-        title: 'Stream lightweight previews while exporting masters',
+        title: 'Reconnect quickly with remembered connection settings',
         detail:
-          'Grid cards stream fast server-resized thumbnails while Lightbox, Photo Editor, AI Edit, and Export .ZIP fetch full-resolution originals.',
+          'FrameVault remembers your last SMB host, share, folder path, and preferences across reloads — passwords are never written to browser storage or URLs.',
+      },
+      {
+        title: 'Smooth seeking for remote videos & audio',
+        detail:
+          'Media streams over HTTP byte ranges so you can jump straight to any timestamp in large LAN videos while grid cards stay light with server-resized thumbnails and lazy poster previews.',
       },
     ],
-    recommendedSettings: 'Port 445 (SMB2/SMB3) · Include subfolders enabled',
+    recommendedSettings: 'Port 445 (SMB2/SMB3) · Nested subfolders supported · Passwords kept volatile',
+  },
+  {
+    id: 'video-player-and-gif',
+    order: '03c',
+    category: 'studios',
+    title: 'Full-Featured Video Player & In-Player GIF Extractor',
+    subtitle: 'Fullscreen · Speed & A-B loop · Captions · GIF89a clip export',
+    summary:
+      'Turn the Gallery viewer into a full media player for local and SMB videos and audio, complete with native fullscreen (plus cinema fallback), picture adjustments, captions, frame stepping, and one-click GIF clip export.',
+    whenToUse:
+      'Open any video or audio file inside Gallery to review footage frame-by-frame, load subtitles, capture sharp PNG snapshots, or turn a short highlight directly into a shareable GIF.',
+    bestResultsTips: [
+      {
+        title: 'Use fullscreen, cinema fallback & auto-hiding controls',
+        detail:
+          'Press F or double-click the video to enter fullscreen; if a browser or embed blocks native fullscreen, FrameVault seamlessly switches to edge-to-edge cinema mode. Press Escape to exit cleanly.',
+      },
+      {
+        title: 'Dial in playback speed, fit, A-B loop & picture controls',
+        detail:
+          'Open the Settings gear in the player bar to pick 0.25×–3× speed, cycle Fit / Crop Fill / Stretch (key A), set an A-B loop range, adjust live Brightness/Contrast/Saturation, or Flip H without affecting subtitle readability.',
+      },
+      {
+        title: 'Load .srt / .vtt captions & scrub with frame previews',
+        detail:
+          'Attach local .srt or .vtt subtitle files and toggle them with C (captions stay un-flipped even if the video is mirrored). Hover anywhere along the seek bar to preview live frame thumbnails and click the timecode to toggle remaining time.',
+      },
+      {
+        title: 'Extract crisp GIF89a clips straight from the player',
+        detail:
+          'Click the GIF button inside the video toolbar to trim a highlight (automatically pre-filled from your active A-B loop, or a smart 3-second window), pick FPS, width, speed, and Loop or Ping-Pong order, respect your live color/flip tweaks, preview instantly, and download.',
+      },
+      {
+        title: 'Step frame-by-frame & save PNG snapshots',
+        detail:
+          'Pause and tap , or . (or the prev/next frame buttons) to inspect motion precisely, then click Snapshot to download the exact rendered frame as a PNG.',
+      },
+    ],
+    recommendedSettings:
+      'Shortcuts: Space/K play · J/L ±10s · F fullscreen · ,/. frame step · C captions · A fit · M mute · P PiP',
   },
   {
     id: 'photo-editor',
@@ -185,9 +241,9 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
     title: 'GIF89a Motion & Video Frame Extractor',
     subtitle: 'Video clips · Frame bursts · Ping-pong loops',
     summary:
-      'Extract crisp PNG frames from video clips or assemble multi-frame image bursts into smooth, looping GIF89a animations.',
+      'Extract crisp PNG frames from video clips or assemble multi-frame image bursts into smooth, looping GIF89a animations — or click the quick GIF button directly inside the Gallery video player.',
     whenToUse:
-      'Turn short video snippets, before/after edits, or camera bursts into lightweight shareable loops.',
+      'Turn short video snippets, before/after edits, or camera bursts into lightweight shareable loops. For one-click trimming straight from a playing clip, use the in-player GIF button in Gallery.',
     bestResultsTips: [
       {
         title: 'Use 12–15 FPS and 480–720px width for crisp motion',
@@ -198,6 +254,11 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
         title: 'Enable Ping-Pong Reverse for seamless cinemagraphs',
         detail:
           'Forward-then-backward playback removes jarring loop cuts on portraits, foliage, or AI variation sequences.',
+      },
+      {
+        title: 'Quick tip: export straight from the video player',
+        detail:
+          'When already watching a video in Gallery, set an A-B Loop if desired and click GIF in the player bar to skip manual frame uploads.',
       },
     ],
   },
@@ -300,10 +361,21 @@ export const USER_MANUAL_PLAYBOOKS: ReadonlyArray<UserManualPlaybook> = [
     title: '1-Minute Clean Photo Retouch (AI Edit)',
     goal: 'Remove distractions or restyle a local photo while preserving subject identity.',
     steps: [
-      'Open Folder Gallery (key 2) or drag your photo straight into AI Image Gen (key 6) -> AI Edit.',
+      'Open Gallery (key 2) or drag your photo straight into AI Image Gen (key 6) -> AI Edit.',
       'Stay in Prompt Only mode for speed, verify your engine is Ready, and describe only what should change.',
       'Hit Apply AI Edit — if using Qwen Image 2.1 Turbo locally, auto-tuning runs at 8 steps / CFG 2.0 automatically.',
       'Switch to Before/After Compare on the output stage to verify details before exporting.',
+    ],
+  },
+  {
+    id: 'playbook-video-highlight-gif',
+    title: 'Turn a Video Highlight into a Looping GIF',
+    goal: 'Clip any moment from a local or LAN SMB video and export a clean client-side GIF89a.',
+    steps: [
+      'Open Gallery (key 2 for Local Folder, or key 8 for Online SMB) and hover a video card to spot the moment you want.',
+      'Open the video in the player and optionally set an A-B Loop in the Settings gear to bracket the highlight.',
+      'Click the GIF button inside the video player bar — start and end times pre-fill automatically.',
+      'Choose FPS, width, playback speed, and Loop or Ping-Pong, click Create GIF, preview the result, and download.',
     ],
   },
   {
@@ -313,7 +385,7 @@ export const USER_MANUAL_PLAYBOOKS: ReadonlyArray<UserManualPlaybook> = [
     steps: [
       'In Capture Studio (key 1), turn Preview Images OFF before pasting a large gallery or hub URL.',
       'Inspect the extracted count and filenames, filter or select desired items, and Save to Folder or export .ZIP.',
-      'Open Folder Gallery (key 2) offline, enable Human Face Filter, and add top picks to + Tray.',
+      'Open Gallery -> Local Folder (key 2) offline, enable Human Face Filter, and add top picks to + Tray.',
       'Send the + Tray straight to Photo Editor (key 3) to batch-convert keepers to WebP or AVIF.',
     ],
   },
