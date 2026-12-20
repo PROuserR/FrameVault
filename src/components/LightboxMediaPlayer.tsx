@@ -55,7 +55,13 @@ import {
   type VideoAdjustments,
   type VideoFitMode,
 } from '../utils/videoPlayerLogic';
+import {
+  VIDEO_SEEK_PREVIEW_MAX_WIDTH,
+  computeScaledPreviewSize,
+  computeSeekPreviewBucketKey,
+} from '../utils/videoPreviewLogic';
 import { VideoPlayerSettingsMenu } from './VideoPlayerSettingsMenu';
+import { VideoGifExtractorModal } from './VideoGifExtractorModal';
 
 const FRAME_STEP_SEC = 1 / 30;
 const FULLSCREEN_IDLE_HIDE_MS = 2800;
@@ -133,13 +139,19 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [gifModalOpen, setGifModalOpen] = useState<boolean>(false);
   const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
   const [subtitleName, setSubtitleName] = useState<string | null>(null);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(true);
   const [activeCueText, setActiveCueText] = useState<string>('');
 
-  // Seek hover preview tooltip
+  // Seek hover preview tooltip + live frame thumbnail cache
+  const scrubVideoRef = useRef<HTMLVideoElement | null>(null);
+  const scrubCacheRef = useRef<Map<string, string>>(new Map());
+  const scrubTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrubActiveKeyRef = useRef<string | null>(null);
   const [hoverSeek, setHoverSeek] = useState<{ time: number; pct: number } | null>(null);
+  const [hoverSeekFrame, setHoverSeekFrame] = useState<string | null>(null);
 
   // Brief center feedback HUD pill
   const [hudMessage, setHudMessage] = useState<string | null>(null);
@@ -165,6 +177,17 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     return () => {
       if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current);
+      if (scrubVideoRef.current) {
+        try {
+          scrubVideoRef.current.pause();
+          scrubVideoRef.current.removeAttribute('src');
+          scrubVideoRef.current.load();
+        } catch {
+          // ignore
+        }
+        scrubVideoRef.current = null;
+      }
       if (subtitleUrlRef.current) {
         URL.revokeObjectURL(subtitleUrlRef.current);
         subtitleUrlRef.current = null;
@@ -206,13 +229,13 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       clearTimeout(idleTimerRef.current);
       idleTimerRef.current = null;
     }
-    if (isEffectiveFullscreen && isPlaying && !settingsOpen) {
+    if (isEffectiveFullscreen && isPlaying && !settingsOpen && !gifModalOpen) {
       idleTimerRef.current = setTimeout(() => {
         setFsControlsVisible(false);
         idleTimerRef.current = null;
       }, FULLSCREEN_IDLE_HIDE_MS);
     }
-  }, [isEffectiveFullscreen, isPlaying, settingsOpen]);
+  }, [isEffectiveFullscreen, isPlaying, settingsOpen, gifModalOpen]);
 
   useEffect(() => {
     if (!isEffectiveFullscreen) {
@@ -224,7 +247,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       return;
     }
     wakeFsControls();
-  }, [isEffectiveFullscreen, isPlaying, settingsOpen, wakeFsControls]);
+  }, [isEffectiveFullscreen, isPlaying, settingsOpen, gifModalOpen, wakeFsControls]);
 
   // Reset per-item playback state when changing items (keep volume/mute/rate/fit preferences)
   useEffect(() => {
@@ -237,7 +260,25 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     setLoopA(null);
     setLoopB(null);
     setHoverSeek(null);
+    setHoverSeekFrame(null);
+    scrubCacheRef.current.clear();
+    scrubActiveKeyRef.current = null;
+    if (scrubTimerRef.current) {
+      clearTimeout(scrubTimerRef.current);
+      scrubTimerRef.current = null;
+    }
+    if (scrubVideoRef.current) {
+      try {
+        scrubVideoRef.current.pause();
+        scrubVideoRef.current.removeAttribute('src');
+        scrubVideoRef.current.load();
+      } catch {
+        // ignore
+      }
+      scrubVideoRef.current = null;
+    }
     setSettingsOpen(false);
+    setGifModalOpen(false);
     if (subtitleUrlRef.current) {
       URL.revokeObjectURL(subtitleUrlRef.current);
       subtitleUrlRef.current = null;
@@ -383,6 +424,82 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     const targetTime = computeSeekTimeFromClientX(e.clientX, rect.left, rect.width, safeDuration);
     const pct = Math.max(0, Math.min(100, (targetTime / safeDuration) * 100));
     setHoverSeek({ time: targetTime, pct });
+
+    if (kind !== 'video') {
+      setHoverSeekFrame(null);
+      return;
+    }
+
+    const bucketKey = computeSeekPreviewBucketKey(item.previewUrl, targetTime, safeDuration);
+    scrubActiveKeyRef.current = bucketKey;
+
+    const cached = scrubCacheRef.current.get(bucketKey);
+    if (cached) {
+      setHoverSeekFrame(cached);
+      return;
+    }
+
+    if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current);
+    scrubTimerRef.current = setTimeout(() => {
+      scrubTimerRef.current = null;
+      if (scrubActiveKeyRef.current !== bucketKey) return;
+
+      let v = scrubVideoRef.current;
+      if (!v) {
+        v = document.createElement('video');
+        v.muted = true;
+        v.playsInline = true;
+        v.preload = 'metadata';
+        if (!item.previewUrl.startsWith('blob:') && !item.previewUrl.startsWith('data:')) {
+          v.crossOrigin = 'anonymous';
+        }
+        v.src = item.previewUrl;
+        v.addEventListener('seeked', () => {
+          const activeEl = scrubVideoRef.current;
+          const activeKey = scrubActiveKeyRef.current;
+          if (!activeEl || !activeKey || !activeEl.videoWidth || !activeEl.videoHeight) return;
+          try {
+            const size = computeScaledPreviewSize(
+              activeEl.videoWidth,
+              activeEl.videoHeight,
+              VIDEO_SEEK_PREVIEW_MAX_WIDTH
+            );
+            const canvas = document.createElement('canvas');
+            canvas.width = size.width;
+            canvas.height = size.height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            ctx.drawImage(activeEl, 0, 0, size.width, size.height);
+            const url = canvas.toDataURL('image/jpeg', 0.72);
+            if (scrubCacheRef.current.size > 60) {
+              const oldest = scrubCacheRef.current.keys().next().value;
+              if (oldest) scrubCacheRef.current.delete(oldest);
+            }
+            scrubCacheRef.current.set(activeKey, url);
+            setHoverSeekFrame(url);
+          } catch {
+            // Cross-origin tainted or unsupported frame capture — keep timestamp tooltip only
+            setHoverSeekFrame(null);
+          }
+        });
+        scrubVideoRef.current = v;
+      }
+
+      const seekTarget = () => {
+        if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return;
+        try {
+          v.currentTime = Math.max(0, Math.min(v.duration - 0.05, targetTime));
+        } catch {
+          // ignore
+        }
+      };
+
+      if (v.readyState >= 1) {
+        seekTarget();
+      } else {
+        v.addEventListener('loadedmetadata', seekTarget, { once: true });
+      }
+    }, 70);
   };
 
   const toggleMute = useCallback(() => {
@@ -625,6 +742,10 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       ) {
         return;
       }
+      if (gifModalOpen) {
+        return;
+      }
+
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const lower = e.key.toLowerCase();
@@ -720,6 +841,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     seekTo,
     setVolumeLevel,
     settingsOpen,
+    gifModalOpen,
     stepFrame,
     subtitleUrl,
     toggleFullscreen,
@@ -1217,19 +1339,46 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               <div
                 ref={seekBarRef}
                 onPointerMove={handleSeekPointerMove}
-                onPointerLeave={() => setHoverSeek(null)}
+                onPointerLeave={() => {
+                  setHoverSeek(null);
+                  setHoverSeekFrame(null);
+                  scrubActiveKeyRef.current = null;
+                  if (scrubTimerRef.current) {
+                    clearTimeout(scrubTimerRef.current);
+                    scrubTimerRef.current = null;
+                  }
+                }}
                 className="relative flex-1 h-6 flex items-center group"
               >
-                {/* Hover Timestamp Preview Tooltip */}
+                {/* Hover Live Frame + Timestamp Preview Tooltip */}
                 {hoverSeek && safeDuration > 0 && (
                   <div
                     data-testid="seek-hover-tooltip"
                     style={{
-                      left: `clamp(22px, ${hoverSeek.pct}%, calc(100% - 22px))`,
+                      left: hoverSeekFrame
+                        ? `clamp(76px, ${hoverSeek.pct}%, calc(100% - 76px))`
+                        : `clamp(24px, ${hoverSeek.pct}%, calc(100% - 24px))`,
                     }}
-                    className="pointer-events-none absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/90 border border-white/15 text-[10px] font-mono tabular-nums text-white shadow-lg whitespace-nowrap"
+                    className={`pointer-events-none absolute -translate-x-1/2 z-40 flex flex-col items-center gap-1 ${
+                      hoverSeekFrame ? 'bottom-full mb-2.5' : '-top-7'
+                    }`}
                   >
-                    {formatMediaDuration(hoverSeek.time)}
+                    {kind === 'video' && hoverSeekFrame && (
+                      <div
+                        data-testid="seek-hover-frame"
+                        className="w-36 aspect-video rounded-lg overflow-hidden bg-black border border-white/20 shadow-2xl"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={hoverSeekFrame}
+                          alt={`Frame preview at ${formatMediaDuration(hoverSeek.time)}`}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
+                    <span className="px-1.5 py-0.5 rounded bg-black/90 border border-white/15 text-[10px] font-mono tabular-nums text-white shadow-lg whitespace-nowrap">
+                      {formatMediaDuration(hoverSeek.time)}
+                    </span>
                   </div>
                 )}
 
@@ -1472,6 +1621,25 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
 
                     <button
                       type="button"
+                      data-testid="open-gif-extractor-btn"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        mediaRef.current?.pause();
+                        setGifModalOpen(true);
+                      }}
+                      aria-label="Create GIF from clip"
+                      title="Extract animated GIF from video clip"
+                      className={`px-1.5 h-8 rounded-lg text-[10px] font-mono font-bold tracking-wide flex items-center justify-center border transition-colors cursor-pointer ${
+                        gifModalOpen
+                          ? 'bg-blue-600/30 text-blue-200 border-blue-500/45'
+                          : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-zinc-200'
+                      }`}
+                    >
+                      GIF
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={handleCaptureSnapshot}
                       aria-label="Capture video frame snapshot"
                       title="Save current frame as PNG"
@@ -1581,6 +1749,26 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* In-Player Video-to-GIF Clip Extractor Modal */}
+      {kind === 'video' && (
+        <VideoGifExtractorModal
+          isOpen={gifModalOpen}
+          onClose={() => setGifModalOpen(false)}
+          videoUrl={item.previewUrl}
+          filename={item.filename}
+          durationSec={safeDuration}
+          videoWidth={videoDims.width}
+          videoHeight={videoDims.height}
+          currentTimeSec={currentTime}
+          loopA={loopA}
+          loopB={loopB}
+          adjustments={adjustments}
+          rotationDeg={item.rotationDeg}
+          onSeekPreview={(ts) => seekTo(ts)}
+          onSavedNotice={(msg) => showHud(msg)}
+        />
       )}
     </div>
   );

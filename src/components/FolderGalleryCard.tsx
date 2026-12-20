@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Check, Film, ImageOff, Maximize2, Music, Play, RotateCw, Star } from 'lucide-react';
 import {
@@ -18,6 +18,8 @@ import {
   isSameOriginOrLocalImageUrl,
   warmImageBlobCacheFromLoadedPreview,
 } from '../utils/clientImageCache';
+import { useVideoPosterPreview } from '../utils/videoPreviewCache';
+import { computeScrubTimeFromRatio } from '../utils/videoPreviewLogic';
 import type { FaceScanResult } from '../utils/scraperLogic';
 
 interface FolderGalleryCardProps {
@@ -50,21 +52,149 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
     const isVideo = mediaKind === 'video';
     const isAudio = mediaKind === 'audio';
     const isMedia = isVideo || isAudio;
-    const displaySrc = item.thumbnailUrl || (!isMedia ? item.previewUrl : '');
+
+    const cardRef = useRef<HTMLElement | null>(null);
+    const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+    const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const [isNearViewport, setIsNearViewport] = useState<boolean>(cardIndex < 12);
     const [hasError, setHasError] = useState(false);
+
+    // Muted hover preview & bottom scrub state (videos only)
+    const [isHoverPreviewActive, setIsHoverPreviewActive] = useState<boolean>(false);
+    const [isPreviewPlaying, setIsPreviewPlaying] = useState<boolean>(false);
+    const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
+    const [previewTime, setPreviewTime] = useState<number>(0);
+    const [previewDuration, setPreviewDuration] = useState<number>(item.durationSec || 0);
+
+    useEffect(() => {
+      if (!isVideo || isNearViewport) return;
+      const el = cardRef.current;
+      if (!el || typeof IntersectionObserver === 'undefined') {
+        setIsNearViewport(true);
+        return;
+      }
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            setIsNearViewport(true);
+            observer.disconnect();
+          }
+        },
+        { rootMargin: '250px' }
+      );
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, [isVideo, isNearViewport]);
+
+    const { entry: videoPoster } = useVideoPosterPreview(
+      isVideo ? item.previewUrl : undefined,
+      item.thumbnailUrl,
+      isVideo && isNearViewport
+    );
+
+    const displaySrc =
+      item.thumbnailUrl || (isVideo ? videoPoster?.thumbnailUrl || '' : !isAudio ? item.previewUrl : '');
+    const effectiveDuration =
+      item.durationSec && item.durationSec > 0
+        ? item.durationSec
+        : videoPoster?.durationSec && videoPoster.durationSec > 0
+          ? videoPoster.durationSec
+          : previewDuration;
+    const effectiveWidth = item.width > 0 ? item.width : videoPoster?.width || 0;
+    const effectiveHeight = item.height > 0 ? item.height : videoPoster?.height || 0;
 
     useEffect(() => {
       setHasError(false);
     }, [displaySrc]);
 
+    useEffect(() => {
+      return () => {
+        if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      };
+    }, []);
+
+    const stopHoverPreview = useCallback(() => {
+      if (hoverTimerRef.current) {
+        clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      const v = previewVideoRef.current;
+      if (v) {
+        try {
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+        } catch {
+          // ignore
+        }
+      }
+      setIsHoverPreviewActive(false);
+      setIsPreviewPlaying(false);
+      setIsScrubbing(false);
+      setPreviewTime(0);
+    }, []);
+
+    const handleCardPointerEnter = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!isVideo || e.pointerType !== 'mouse') return;
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = setTimeout(() => {
+        setIsHoverPreviewActive(true);
+        hoverTimerRef.current = null;
+      }, 160);
+    };
+
+    const handleCardPointerLeave = () => {
+      if (!isVideo) return;
+      stopHoverPreview();
+    };
+
+    const handleScrubMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!isVideo) return;
+      e.stopPropagation();
+      if (!isHoverPreviewActive) {
+        if (hoverTimerRef.current) {
+          clearTimeout(hoverTimerRef.current);
+          hoverTimerRef.current = null;
+        }
+        setIsHoverPreviewActive(true);
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
+      const targetDur = effectiveDuration > 0 ? effectiveDuration : 0;
+      if (targetDur <= 0) return;
+      const nextTime = computeScrubTimeFromRatio(ratio, targetDur);
+      setIsScrubbing(true);
+      setPreviewTime(nextTime);
+      const v = previewVideoRef.current;
+      if (v && Number.isFinite(v.duration) && v.duration > 0) {
+        if (!v.paused) v.pause();
+        v.currentTime = Math.min(v.duration, nextTime);
+      }
+    };
+
+    const handleScrubLeave = () => {
+      setIsScrubbing(false);
+      const v = previewVideoRef.current;
+      if (v && isHoverPreviewActive && v.paused) {
+        void v.play().catch(() => {});
+      }
+    };
+
+    const previewProgressPct =
+      effectiveDuration > 0
+        ? Math.max(0, Math.min(100, (previewTime / effectiveDuration) * 100))
+        : 0;
+
     const isMasonry = variant === 'masonry';
     const aspectRatio =
-      isMasonry && item.width > 0 && item.height > 0
-        ? `${item.width} / ${item.height}`
+      isMasonry && effectiveWidth > 0 && effectiveHeight > 0
+        ? `${effectiveWidth} / ${effectiveHeight}`
         : '4 / 3';
 
     return (
       <motion.article
+        ref={cardRef}
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{
@@ -90,6 +220,8 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
         }`}
       >
         <div
+          onPointerEnter={isVideo ? handleCardPointerEnter : undefined}
+          onPointerLeave={isVideo ? handleCardPointerLeave : undefined}
           className={`relative ${isMasonry ? '' : 'aspect-[4/3] '}bg-[#EEEEEC] dark:bg-[#09090B] overflow-hidden`}
           style={isMasonry ? { aspectRatio } : undefined}
         >
@@ -174,11 +306,52 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
               />
             )}
 
-            {/* Video Play Overlay Badge when thumbnail poster exists */}
+            {/* Muted Animated Hover Preview Video */}
+            {isVideo && isHoverPreviewActive && (
+              <video
+                ref={previewVideoRef}
+                src={item.previewUrl}
+                muted
+                playsInline
+                loop
+                autoPlay
+                preload="metadata"
+                data-testid="video-card-hover-preview"
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  if (Number.isFinite(v.duration) && v.duration > 0) {
+                    setPreviewDuration(v.duration);
+                  }
+                  if (!isScrubbing) {
+                    void v.play().catch(() => {});
+                  }
+                }}
+                onPlaying={() => setIsPreviewPlaying(true)}
+                onTimeUpdate={(e) => {
+                  if (!isScrubbing) {
+                    setPreviewTime(e.currentTarget.currentTime);
+                  }
+                }}
+                style={
+                  item.rotationDeg
+                    ? { transform: `rotate(${item.rotationDeg}deg)` }
+                    : undefined
+                }
+                className={`pointer-events-none absolute inset-0 w-full h-full object-cover bg-black transition-opacity duration-200 ${
+                  isPreviewPlaying || isScrubbing ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+            )}
+
+            {/* Video Play Overlay Badge when thumbnail poster exists (fades out during live preview) */}
             {isVideo && displaySrc && !hasError && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-200 ${
+                  isHoverPreviewActive && (isPreviewPlaying || isScrubbing)
+                    ? 'opacity-0'
+                    : 'opacity-100'
+                }`}
               >
                 <span className="w-11 h-11 rounded-full bg-black/60 group-hover:bg-blue-600/90 border border-white/25 text-white flex items-center justify-center backdrop-blur-xs transition-all group-hover:scale-105 shadow-lg">
                   <Play className="w-5 h-5 fill-white ml-0.5" />
@@ -247,24 +420,50 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
             </motion.button>
           </div>
 
-          {/* Media Duration Pill */}
-          {isMedia && item.durationSec && item.durationSec > 0 && (
-            <span className="pointer-events-none absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono tabular-nums backdrop-blur-xs">
-              {formatMediaDuration(item.durationSec)}
+          {/* Media Duration Pill (shows live scrub time while previewing) */}
+          {isMedia && effectiveDuration > 0 && (
+            <span className="pointer-events-none absolute bottom-2.5 right-2 px-1.5 py-0.5 rounded bg-black/78 text-white text-[10px] font-mono tabular-nums backdrop-blur-xs z-10">
+              {isVideo && isHoverPreviewActive && (isPreviewPlaying || isScrubbing)
+                ? `${formatMediaDuration(previewTime)} / ${formatMediaDuration(effectiveDuration)}`
+                : formatMediaDuration(effectiveDuration)}
             </span>
           )}
 
-          {/* Subtle measured bottom hover bar */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-11 bg-gradient-to-t from-black/75 via-black/30 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-between px-3 pb-2 gap-2">
+          {/* Subtle measured bottom hover bar (hidden on video while scrubbing) */}
+          <div
+            className={`pointer-events-none absolute inset-x-0 bottom-0 h-11 bg-gradient-to-t from-black/75 via-black/30 to-transparent transition-opacity flex items-end justify-between px-3 pb-2.5 gap-2 ${
+              isVideo && isHoverPreviewActive && (isPreviewPlaying || isScrubbing)
+                ? 'opacity-0'
+                : 'opacity-0 group-hover:opacity-100'
+            }`}
+          >
             <span className="text-[11px] font-mono text-white/90 truncate">
               {item.subfolder}
             </span>
-            {isMedia ? (
-              <Play className="w-3.5 h-3.5 text-white/90 fill-white/90 shrink-0" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5 text-white/90 shrink-0" />
-            )}
+            {!isMedia && <Maximize2 className="w-3.5 h-3.5 text-white/90 shrink-0" />}
           </div>
+
+          {/* Direct Hover Scrub Rail (videos only): glide left/right along bottom edge to peek through scenes */}
+          {isVideo && isHoverPreviewActive && effectiveDuration > 0 && (
+            <div
+              data-testid="video-card-scrub-rail"
+              onPointerMove={handleScrubMove}
+              onPointerLeave={handleScrubLeave}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenLightbox(item.id);
+              }}
+              aria-label={`Scrub preview for ${item.filename}`}
+              className="absolute inset-x-0 bottom-0 h-7 flex items-end cursor-ew-resize z-20"
+            >
+              <div className="w-full h-1 bg-white/25 overflow-hidden">
+                <div
+                  style={{ width: `${previewProgressPct}%` }}
+                  className="h-full bg-blue-500 transition-[width] duration-75"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {isMasonry ? (
@@ -278,10 +477,10 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
                   Person{faceScan.faceCount > 1 ? ` (${faceScan.faceCount})` : ''} ·
                 </span>
               ) : null}
-              {isMedia && item.durationSec && item.durationSec > 0
-                ? formatMediaDuration(item.durationSec)
-                : item.width > 0
-                  ? `${item.width}×${item.height}`
+              {isMedia && effectiveDuration > 0
+                ? formatMediaDuration(effectiveDuration)
+                : effectiveWidth > 0
+                  ? `${effectiveWidth}×${effectiveHeight}`
                   : item.format}
             </span>
           </div>
@@ -294,10 +493,10 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
               {isAudio
                 ? `${item.format} Audio`
                 : isVideo
-                  ? `${item.width > 0 ? `${item.width}×${item.height} · ` : ''}${item.format} Video`
-                  : `${item.width > 0 ? `${item.width}×${item.height}` : 'Decoding'} · ${item.format}`}
-              {isMedia && item.durationSec && item.durationSec > 0
-                ? ` · ${formatMediaDuration(item.durationSec)}`
+                  ? `${effectiveWidth > 0 ? `${effectiveWidth}×${effectiveHeight} · ` : ''}${item.format} Video`
+                  : `${effectiveWidth > 0 ? `${effectiveWidth}×${effectiveHeight}` : 'Decoding'} · ${item.format}`}
+              {isMedia && effectiveDuration > 0
+                ? ` · ${formatMediaDuration(effectiveDuration)}`
                 : ''}
               {item.sizeBytes > 0 ? ` · ${formatBytesCompact(item.sizeBytes)}` : ''}
               {!isAudio && item.rotationDeg ? ` · ${item.rotationDeg}°` : ''}

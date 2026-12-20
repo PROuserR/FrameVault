@@ -70,6 +70,7 @@ import {
   summarizeSubfolders,
   toggleListSortColumn,
 } from '../utils/folderGalleryLogic';
+import { VideoPosterThumb } from './VideoPosterThumb';
 import {
   COMMON_WIFI_SUBNET_PRESETS,
   DEFAULT_COMMON_SMB_SHARES,
@@ -2568,10 +2569,13 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                                     }}
                                     className="w-11 h-8 rounded-md overflow-hidden bg-[#EEEEEC] dark:bg-[#09090B] shrink-0 cursor-pointer flex items-center justify-center"
                                   >
-                                    {getGalleryMediaKind(item) === 'video' && !item.thumbnailUrl ? (
-                                      <span className="w-full h-full bg-[#181822] text-blue-400 flex items-center justify-center">
-                                        <Film className="w-4 h-4" />
-                                      </span>
+                                    {getGalleryMediaKind(item) === 'video' ? (
+                                      <VideoPosterThumb
+                                        previewUrl={item.previewUrl}
+                                        thumbnailUrl={item.thumbnailUrl}
+                                        filename={item.filename}
+                                        rotationDeg={item.rotationDeg}
+                                      />
                                     ) : getGalleryMediaKind(item) === 'audio' ? (
                                       <span className="w-full h-full bg-[#142029] text-emerald-400 flex items-center justify-center">
                                         <Music className="w-4 h-4" />

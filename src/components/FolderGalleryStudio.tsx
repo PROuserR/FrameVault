@@ -76,6 +76,7 @@ import {
   registerLocalFolderBlob,
   resolveFolderItemBlob,
 } from '../utils/folderThumbnailCache';
+import { VideoPosterThumb } from './VideoPosterThumb';
 import { setCachedImageBlob } from '../utils/clientImageCache';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
 import {
@@ -1852,9 +1853,14 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                                 }}
                                 className="flex items-center gap-2.5 text-left group cursor-pointer"
                               >
-                                {getGalleryMediaKind(item) === 'video' && !item.thumbnailUrl ? (
-                                  <span className="w-9 h-9 rounded-lg shrink-0 bg-[#181822] text-blue-400 flex items-center justify-center relative">
-                                    <Film className="w-4 h-4" />
+                                {getGalleryMediaKind(item) === 'video' ? (
+                                  <span className="w-9 h-9 rounded-lg shrink-0 overflow-hidden bg-[#181822] flex items-center justify-center relative">
+                                    <VideoPosterThumb
+                                      previewUrl={item.previewUrl}
+                                      thumbnailUrl={item.thumbnailUrl}
+                                      filename={item.filename}
+                                      rotationDeg={item.rotationDeg}
+                                    />
                                   </span>
                                 ) : getGalleryMediaKind(item) === 'audio' ? (
                                   <span className="w-9 h-9 rounded-lg shrink-0 bg-[#142029] text-emerald-400 flex items-center justify-center">

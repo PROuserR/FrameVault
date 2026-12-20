@@ -44,6 +44,7 @@ import {
   isLightboxTapGesture,
 } from '../utils/folderGalleryLogic';
 import { LightboxMediaPlayer } from './LightboxMediaPlayer';
+import { VideoPosterThumb } from './VideoPosterThumb';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
 import type { FaceScanResult } from '../utils/scraperLogic';
 
@@ -1454,11 +1455,14 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                           : 'border-transparent opacity-55 hover:opacity-90'
                     }`}
                   >
-                    {thumbKind === 'video' && !thumb.thumbnailUrl ? (
-                      <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 text-zinc-200 bg-gradient-to-br from-[#23232D] to-[#111116]">
-                        <Film className="w-4 h-4 text-blue-400" />
-                        <span className="text-[9px] font-mono uppercase">{thumb.format}</span>
-                      </div>
+                    {thumbKind === 'video' ? (
+                      <VideoPosterThumb
+                        previewUrl={thumb.previewUrl}
+                        thumbnailUrl={thumb.thumbnailUrl}
+                        filename={thumb.filename}
+                        rotationDeg={thumb.rotationDeg}
+                        fallbackLabel={thumb.format}
+                      />
                     ) : thumbKind === 'audio' ? (
                       <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 text-zinc-200 bg-gradient-to-br from-[#1C2230] to-[#111116]">
                         <Music className="w-4 h-4 text-emerald-400" />
@@ -1528,8 +1532,13 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                           : 'w-9 border-transparent opacity-55'
                       }`}
                     >
-                      {thumbKind === 'video' && !thumb.thumbnailUrl ? (
-                        <Film className="w-4 h-4 text-blue-400" />
+                      {thumbKind === 'video' ? (
+                        <VideoPosterThumb
+                          previewUrl={thumb.previewUrl}
+                          thumbnailUrl={thumb.thumbnailUrl}
+                          filename={thumb.filename}
+                          rotationDeg={thumb.rotationDeg}
+                        />
                       ) : thumbKind === 'audio' ? (
                         <Music className="w-4 h-4 text-emerald-400" />
                       ) : (
