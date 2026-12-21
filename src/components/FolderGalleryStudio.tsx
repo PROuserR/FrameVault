@@ -1069,13 +1069,22 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       const safeName = (folderName || 'folder_gallery').replace(/[^a-zA-Z0-9._-]+/g, '_');
+      const zipFilename = `${safeName}_${added}_images.zip`;
       a.href = url;
-      a.download = `${safeName}_${added}_images.zip`;
+      a.download = zipFilename;
+      a.rel = 'noopener';
+      a.style.display = 'none';
       document.body.appendChild(a);
       a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-      onNotify?.(`Exported ${added} image(s) to ${safeName}_${added}_images.zip.`);
+      setTimeout(() => {
+        try {
+          a.remove();
+        } catch {
+          // ignore
+        }
+      }, 2000);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      onNotify?.(`Exported ${added} image(s) to ${zipFilename}.`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'ZIP export failed.';
       onNotify?.(msg);

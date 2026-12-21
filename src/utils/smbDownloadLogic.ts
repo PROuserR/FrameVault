@@ -208,24 +208,95 @@ export function buildSmbFolderZipFilename(
 }
 
 /**
- * Triggers a browser download using an anchor click without navigating away.
+ * Resolves the exact share-relative SMB path for a gallery media item so `/api/smb/file`
+ * does not receive a doubled `${share}/${path}` prefix that causes 502/not-found errors.
  */
-export function triggerBrowserFileDownload(url: string, filename: string): void {
-  if (typeof document === 'undefined' || !url) return;
+export function resolveSmbMediaSharePath(params: {
+  previewUrl?: string;
+  relativePath?: string;
+  share?: string;
+}): string {
+  const preview = String(params.previewUrl || '').trim();
+  if (preview.startsWith('/api/smb/file?')) {
+    const queryIdx = preview.indexOf('?');
+    if (queryIdx >= 0) {
+      const search = new URLSearchParams(preview.slice(queryIdx + 1));
+      const rawPath = search.get('path');
+      if (rawPath) {
+        return normalizeRelativeArchivePath(rawPath);
+      }
+    }
+  }
+
+  let normalized = normalizeRelativeArchivePath(params.relativePath || '');
+  const shareClean = normalizeRelativeArchivePath(params.share || '');
+  if (shareClean && normalized) {
+    const lowerNorm = normalized.toLowerCase();
+    const prefix = `${shareClean.toLowerCase()}/`;
+    if (lowerNorm.startsWith(prefix)) {
+      normalized = normalized.slice(prefix.length);
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Formats an HTTP download error into a short, readable user-facing message.
+ */
+export function formatDownloadErrorMessage(
+  status: number,
+  bodyText: string,
+  fallback = 'Download failed.'
+): string {
+  const trimmed = String(bodyText || '').replace(/\s+/g, ' ').trim();
+  const isHtml = /^</.test(trimmed);
+  if (trimmed && !isHtml && trimmed.length <= 220) {
+    return status > 0 ? `${trimmed} (HTTP ${status})` : trimmed;
+  }
+  if (status === 401) return 'SMB session expired. Reconnect to your share and try again.';
+  if (status === 403) return 'Access denied by the SMB server for this file.';
+  if (status === 404) return 'File was not found on the SMB share.';
+  if (status > 0) return `${fallback} (HTTP ${status})`;
+  return fallback;
+}
+
+function isSafeDownloadUrl(url: string): boolean {
   const trimmed = url.trim();
   if (
-    !trimmed.startsWith('/') &&
-    !trimmed.startsWith('blob:') &&
-    !trimmed.startsWith('http://') &&
-    !trimmed.startsWith('https://')
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://')
   ) {
-    return;
+    return true;
+  }
+  return /^data:(?:image|video|audio)\/[a-zA-Z0-9.+-]+(?:;[^,]*)?,/i.test(trimmed);
+}
+
+/**
+ * Triggers a browser download using an anchor click without navigating away.
+ * Defers removing the anchor element so Safari, Firefox, and iframe contexts
+ * have time to dispatch the download.
+ */
+export function triggerBrowserFileDownload(url: string, filename: string): boolean {
+  if (typeof document === 'undefined' || !url) return false;
+  const trimmed = url.trim();
+  if (!isSafeDownloadUrl(trimmed)) {
+    return false;
   }
   const a = document.createElement('a');
   a.href = trimmed;
   a.download = sanitizeDownloadFilename(filename, 'download');
   a.rel = 'noopener';
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  a.remove();
+  setTimeout(() => {
+    try {
+      a.remove();
+    } catch {
+      // ignore if already detached
+    }
+  }, 2000);
+  return true;
 }

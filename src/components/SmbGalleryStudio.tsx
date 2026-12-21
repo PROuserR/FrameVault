@@ -136,6 +136,8 @@ import {
 import {
   buildSmbFolderZipFilename,
   collectSmbFolderDownloadEntries,
+  formatDownloadErrorMessage,
+  resolveSmbMediaSharePath,
   sanitizeDownloadFilename,
   triggerBrowserFileDownload,
 } from '../utils/smbDownloadLogic';
@@ -268,6 +270,16 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [lightboxItemId, setLightboxItemId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState<number>(60);
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
+  const [downloadingItemId, setDownloadingItemId] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [readyDownload, setReadyDownload] = useState<{
+    url: string;
+    filename: string;
+    isBlobUrl: boolean;
+    itemId?: string;
+    detail?: string;
+  } | null>(null);
+  const readyDownloadBlobUrlRef = useRef<string | null>(null);
   const [folderDownloadProgress, setFolderDownloadProgress] = useState<{
     folderPath: string;
     folderName: string;
@@ -300,6 +312,56 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   useEffect(() => {
     isVirtualDemoRef.current = isVirtualDemo;
   }, [isVirtualDemo]);
+
+  const publishReadyDownload = useCallback(
+    (next: {
+      url: string;
+      filename: string;
+      isBlobUrl: boolean;
+      itemId?: string;
+      detail?: string;
+    }) => {
+      if (readyDownloadBlobUrlRef.current && readyDownloadBlobUrlRef.current !== next.url) {
+        try {
+          URL.revokeObjectURL(readyDownloadBlobUrlRef.current);
+        } catch {
+          // ignore
+        }
+        readyDownloadBlobUrlRef.current = null;
+      }
+      if (next.isBlobUrl) {
+        readyDownloadBlobUrlRef.current = next.url;
+      }
+      setDownloadError(null);
+      setReadyDownload(next);
+    },
+    []
+  );
+
+  const dismissReadyDownload = useCallback(() => {
+    if (readyDownloadBlobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(readyDownloadBlobUrlRef.current);
+      } catch {
+        // ignore
+      }
+      readyDownloadBlobUrlRef.current = null;
+    }
+    setReadyDownload(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (readyDownloadBlobUrlRef.current) {
+        try {
+          URL.revokeObjectURL(readyDownloadBlobUrlRef.current);
+        } catch {
+          // ignore
+        }
+        readyDownloadBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   // Restore saved non-secret SMB hostname & connection settings from localStorage
   useEffect(() => {
@@ -1301,15 +1363,44 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const handleExportSelectionZip = async () => {
     if (actionTargets.length === 0 || isExportingZip) return;
     setIsExportingZip(true);
+    setDownloadError(null);
     try {
       const JSZip = (await import('jszip')).default;
       const zip = new JSZip();
       const archivePaths = buildUniqueFolderArchivePaths(actionTargets);
       let added = 0;
+      let failedCount = 0;
+      let lastError = '';
 
       for (let i = 0; i < actionTargets.length; i++) {
         const target = actionTargets[i];
-        const blob = await resolveFolderItemBlob(target.id, target.previewUrl);
+        let blob: Blob | null = null;
+
+        if (!isVirtualDemo && sessionId) {
+          const shareRelPath = resolveSmbMediaSharePath({
+            previewUrl: target.previewUrl,
+            relativePath: target.relativePath,
+            share,
+          });
+          if (shareRelPath) {
+            const res = await fetch(buildSmbFileDownloadUrl(sessionId, shareRelPath));
+            if (res.ok) {
+              blob = await res.blob();
+            } else {
+              failedCount++;
+              const errText = await res.text().catch(() => '');
+              lastError = formatDownloadErrorMessage(
+                res.status,
+                errText,
+                `Could not download ${target.filename}.`
+              );
+            }
+          }
+        } else {
+          blob = await resolveFolderItemBlob(target.id, target.previewUrl);
+          if (!blob) failedCount++;
+        }
+
         if (!blob || blob.size === 0) continue;
         const entryPath = archivePaths[i] || target.filename;
         zip.file(entryPath, blob, {
@@ -1319,23 +1410,30 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       }
 
       if (added === 0) {
-        onNotify?.('No readable image bytes could be streamed from the SMB share.');
+        const msg = lastError || 'No readable file bytes could be downloaded from the SMB share.';
+        setDownloadError(msg);
+        onNotify?.(msg);
         return;
       }
 
       const zipBlob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(zipBlob);
-      const a = document.createElement('a');
       const safeName = (share || 'smb_gallery').replace(/[^a-zA-Z0-9._-]+/g, '_');
-      a.href = url;
-      a.download = `${safeName}_${added}_smb_images.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-      onNotify?.(`Exported ${added} SMB image(s) to ${safeName}_${added}_smb_images.zip.`);
+      const zipFilename = sanitizeDownloadFilename(`${safeName}_${added}_smb_images.zip`, 'smb_export.zip');
+      publishReadyDownload({
+        url,
+        filename: zipFilename,
+        isBlobUrl: true,
+        detail:
+          failedCount > 0
+            ? `${added} file(s) ready · ${failedCount} skipped`
+            : `${added} file(s) ready`,
+      });
+      triggerBrowserFileDownload(url, zipFilename);
+      onNotify?.(`Ready to save ${zipFilename} (${added} file(s)).`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'ZIP export failed.';
+      setDownloadError(msg);
       onNotify?.(msg);
     } finally {
       setIsExportingZip(false);
@@ -1343,23 +1441,140 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   };
 
   const handleDownloadSingleItem = useCallback(
-    (target: FolderGalleryItem) => {
-      if (!target) return;
+    async (target: FolderGalleryItem) => {
+      if (!target || downloadingItemId) return;
       const safeName = sanitizeDownloadFilename(target.filename, 'media_file');
-      if (!isVirtualDemo && sessionId && target.relativePath) {
-        const url = buildSmbFileDownloadUrl(sessionId, target.relativePath);
-        triggerBrowserFileDownload(url, safeName);
-        onNotify?.(`Downloading ${safeName}...`);
+      setDownloadError(null);
+
+      const MAX_FETCH_TO_BLOB_BYTES = 60 * 1024 * 1024; // 60 MB
+
+      if (!isVirtualDemo && sessionId) {
+        const shareRelPath = resolveSmbMediaSharePath({
+          previewUrl: target.previewUrl,
+          relativePath: target.relativePath,
+          share,
+        });
+        if (!shareRelPath) {
+          const msg = `Could not resolve a valid SMB path for ${safeName}.`;
+          setDownloadError(msg);
+          onNotify?.(msg);
+          return;
+        }
+        const dlUrl = buildSmbFileDownloadUrl(sessionId, shareRelPath);
+
+        // Stream very large files directly to avoid exhausting browser memory
+        if ((target.sizeBytes || 0) > MAX_FETCH_TO_BLOB_BYTES) {
+          publishReadyDownload({
+            url: dlUrl,
+            filename: safeName,
+            isBlobUrl: false,
+            itemId: target.id,
+            detail: 'Large file direct stream',
+          });
+          triggerBrowserFileDownload(dlUrl, safeName);
+          onNotify?.(`Started downloading ${safeName}. If blocked, click Save.`);
+          return;
+        }
+
+        setDownloadingItemId(target.id);
+        try {
+          const res = await fetch(dlUrl);
+          if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            const msg = formatDownloadErrorMessage(
+              res.status,
+              errText,
+              `Failed to download ${safeName}.`
+            );
+            setDownloadError(msg);
+            onNotify?.(msg);
+            return;
+          }
+          const blob = await res.blob();
+          if (!blob || blob.size === 0) {
+            const msg = `${safeName} returned an empty file.`;
+            setDownloadError(msg);
+            onNotify?.(msg);
+            return;
+          }
+          const blobUrl = URL.createObjectURL(blob);
+          publishReadyDownload({
+            url: blobUrl,
+            filename: safeName,
+            isBlobUrl: true,
+            itemId: target.id,
+            detail: formatBytesCompact(blob.size),
+          });
+          triggerBrowserFileDownload(blobUrl, safeName);
+          onNotify?.(`Ready to save ${safeName}.`);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : `Failed to download ${safeName}.`;
+          setDownloadError(msg);
+          onNotify?.(msg);
+        } finally {
+          setDownloadingItemId(null);
+        }
         return;
       }
-      if (target.previewUrl) {
-        triggerBrowserFileDownload(target.previewUrl, safeName);
-        onNotify?.(`Downloading ${safeName}...`);
-      } else {
-        onNotify?.('No downloadable URL is available for this file.');
+
+      if (!target.previewUrl) {
+        const msg = 'No downloadable URL is available for this file.';
+        setDownloadError(msg);
+        onNotify?.(msg);
+        return;
+      }
+
+      setDownloadingItemId(target.id);
+      try {
+        const blob = await resolveFolderItemBlob(target.id, target.previewUrl);
+        if (blob && blob.size > 0) {
+          const blobUrl = URL.createObjectURL(blob);
+          publishReadyDownload({
+            url: blobUrl,
+            filename: safeName,
+            isBlobUrl: true,
+            itemId: target.id,
+            detail: formatBytesCompact(blob.size),
+          });
+          triggerBrowserFileDownload(blobUrl, safeName);
+          onNotify?.(`Ready to save ${safeName}.`);
+        } else {
+          publishReadyDownload({
+            url: target.previewUrl,
+            filename: safeName,
+            isBlobUrl: false,
+            itemId: target.id,
+          });
+          triggerBrowserFileDownload(target.previewUrl, safeName);
+          onNotify?.(`Downloading ${safeName}. If blocked, click Save.`);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : `Failed to download ${safeName}.`;
+        setDownloadError(msg);
+        onNotify?.(msg);
+      } finally {
+        setDownloadingItemId(null);
       }
     },
-    [isVirtualDemo, sessionId, onNotify]
+    [downloadingItemId, isVirtualDemo, sessionId, share, publishReadyDownload, onNotify]
+  );
+
+  const handleDownloadDemoOtherFile = useCallback(
+    (file: SmbRemoteFileRecord) => {
+      const safeName = sanitizeDownloadFilename(file.filename, 'file.txt');
+      const note = `${file.filename}\nPath: ${file.relativePath}\nSize: ${file.sizeBytes} bytes\n`;
+      const blob = new Blob([note], { type: 'text/plain;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      publishReadyDownload({
+        url: blobUrl,
+        filename: safeName,
+        isBlobUrl: true,
+        detail: 'Demo file metadata',
+      });
+      triggerBrowserFileDownload(blobUrl, safeName);
+      onNotify?.(`Ready to save ${safeName}.`);
+    },
+    [publishReadyDownload, onNotify]
   );
 
   const handleCancelFolderDownload = useCallback(() => {
@@ -1369,6 +1584,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const handleDownloadFolder = useCallback(
     async (folderPath: string, folderName: string, isTruncated = false) => {
       if (folderDownloadProgress) return;
+      setDownloadError(null);
       const entries = collectSmbFolderDownloadEntries({
         folderPath,
         items,
@@ -1376,7 +1592,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       });
 
       if (entries.length === 0) {
-        onNotify?.(`No indexed files found inside "${folderName || share || 'this folder'}".`);
+        const msg = `No indexed files found inside "${folderName || share || 'this folder'}".`;
+        setDownloadError(msg);
+        onNotify?.(msg);
         return;
       }
 
@@ -1394,6 +1612,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         const JSZip = (await import('jszip')).default;
         const zip = new JSZip();
         let added = 0;
+        let failedCount = 0;
+        let lastError = '';
 
         for (let i = 0; i < entries.length; i++) {
           if (abortController.signal.aborted) {
@@ -1404,20 +1624,51 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           let blob: Blob | null = null;
 
           if (entry.kind === 'media' && entry.mediaItem) {
-            if (!isVirtualDemo && sessionId && entry.relativePath) {
-              const res = await fetch(buildSmbFileDownloadUrl(sessionId, entry.relativePath), {
-                signal: abortController.signal,
+            if (!isVirtualDemo && sessionId) {
+              const shareRelPath = resolveSmbMediaSharePath({
+                previewUrl: entry.mediaItem.previewUrl,
+                relativePath: entry.relativePath,
+                share,
               });
-              if (res.ok) blob = await res.blob();
+              if (shareRelPath) {
+                const res = await fetch(buildSmbFileDownloadUrl(sessionId, shareRelPath), {
+                  signal: abortController.signal,
+                });
+                if (res.ok) {
+                  blob = await res.blob();
+                } else {
+                  failedCount++;
+                  const errText = await res.text().catch(() => '');
+                  lastError = formatDownloadErrorMessage(
+                    res.status,
+                    errText,
+                    `Could not download ${entry.filename}.`
+                  );
+                }
+              } else {
+                failedCount++;
+                lastError = `Missing valid SMB path for ${entry.filename}.`;
+              }
             } else {
               blob = await resolveFolderItemBlob(entry.mediaItem.id, entry.mediaItem.previewUrl);
+              if (!blob) failedCount++;
             }
           } else if (entry.kind === 'other' && entry.otherFile) {
             if (!isVirtualDemo && sessionId && entry.relativePath) {
               const res = await fetch(buildSmbFileDownloadUrl(sessionId, entry.relativePath), {
                 signal: abortController.signal,
               });
-              if (res.ok) blob = await res.blob();
+              if (res.ok) {
+                blob = await res.blob();
+              } else {
+                failedCount++;
+                const errText = await res.text().catch(() => '');
+                lastError = formatDownloadErrorMessage(
+                  res.status,
+                  errText,
+                  `Could not download ${entry.filename}.`
+                );
+              }
             } else {
               const note = `${entry.otherFile.filename}\nPath: ${entry.otherFile.relativePath}\nSize: ${entry.otherFile.sizeBytes} bytes\n`;
               blob = new Blob([note], { type: 'text/plain;charset=utf-8' });
@@ -1445,34 +1696,48 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         }
 
         if (added === 0) {
-          onNotify?.(`No readable files could be downloaded from "${displayLabel}".`);
+          const msg = lastError || `No readable files could be downloaded from "${displayLabel}".`;
+          setDownloadError(msg);
+          onNotify?.(msg);
           return;
         }
 
         const zipBlob = await zip.generateAsync({ type: 'blob' });
         const zipName = buildSmbFolderZipFilename(folderPath, share || 'smb_share', added);
         const url = URL.createObjectURL(zipBlob);
+        const partialSuffix =
+          isTruncated && !isVirtualDemo
+            ? ' · partially indexed folder'
+            : failedCount > 0
+              ? ` · ${failedCount} skipped`
+              : '';
+        publishReadyDownload({
+          url,
+          filename: zipName,
+          isBlobUrl: true,
+          detail: `${added} file(s) from "${displayLabel}" (${formatBytesCompact(zipBlob.size)})${partialSuffix}`,
+        });
         triggerBrowserFileDownload(url, zipName);
-        setTimeout(() => URL.revokeObjectURL(url), 4000);
 
         const partialNote =
           isTruncated && !isVirtualDemo
             ? ' (folder was partially indexed—use "Load All in Folder" first for remaining files)'
             : '';
-        onNotify?.(`Downloaded ${added} file(s) from "${displayLabel}" as ${zipName}.${partialNote}`);
+        onNotify?.(`Ready to save ${zipName} (${added} file(s)).${partialNote}`);
       } catch (err: unknown) {
         if ((err as { name?: string })?.name === 'AbortError') {
           onNotify?.(`Canceled downloading "${displayLabel}".`);
           return;
         }
         const msg = err instanceof Error ? err.message : 'Folder download failed.';
+        setDownloadError(msg);
         onNotify?.(msg);
       } finally {
         folderDownloadAbortRef.current = null;
         setFolderDownloadProgress(null);
       }
     },
-    [folderDownloadProgress, items, otherFiles, isVirtualDemo, sessionId, share, onNotify]
+    [folderDownloadProgress, items, otherFiles, isVirtualDemo, sessionId, share, publishReadyDownload, onNotify]
   );
 
   const accessibleShares = useMemo(
@@ -2691,6 +2956,68 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 </div>
               )}
 
+              {downloadError && !folderDownloadProgress && (
+                <div
+                  className="fv-surface border border-rose-500/35 bg-rose-50/70 dark:bg-rose-950/25 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+                  role="alert"
+                  data-testid="smb-download-error"
+                >
+                  <span className="text-rose-700 dark:text-rose-300 font-medium break-words">
+                    {downloadError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDownloadError(null)}
+                    aria-label="Dismiss download error"
+                    className="p-1 rounded-md text-rose-500 hover:text-rose-700 dark:hover:text-rose-200 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {readyDownload && !folderDownloadProgress && (
+                <div
+                  className="fv-surface border border-blue-500/35 bg-blue-50/60 dark:bg-blue-950/25 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+                  role="status"
+                  aria-live="polite"
+                  data-testid="smb-ready-download"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#111113] dark:text-[#F4F4F6] truncate block">
+                        Ready to save: {readyDownload.filename}
+                      </span>
+                      {readyDownload.detail && (
+                        <span className="text-[11px] text-zinc-600 dark:text-zinc-400 block truncate">
+                          {readyDownload.detail}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={readyDownload.url}
+                      download={readyDownload.filename}
+                      data-testid="smb-ready-download-link"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Save File</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={dismissReadyDownload}
+                      aria-label="Dismiss saved download link"
+                      className="p-1.5 rounded-lg text-zinc-500 hover:text-[#111113] dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {browseMode === 'folders' && visibleChildFolders.length > 0 && (
                 <FolderCardGrid
                   folders={visibleChildFolders}
@@ -2794,7 +3121,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                       onToggleSelect={handleToggleSelect}
                       onToggleStar={handleToggleStar}
                       onRotateItem={handleRotateItem}
-                      onDownloadItem={handleDownloadSingleItem}
+                      onDownloadItem={(it) => void handleDownloadSingleItem(it)}
+                      isDownloading={downloadingItemId === item.id}
                     />
                   ))}
                 </div>
@@ -2817,7 +3145,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                       onToggleSelect={handleToggleSelect}
                       onToggleStar={handleToggleStar}
                       onRotateItem={handleRotateItem}
-                      onDownloadItem={handleDownloadSingleItem}
+                      onDownloadItem={(it) => void handleDownloadSingleItem(it)}
+                      isDownloading={downloadingItemId === item.id}
                     />
                   ))}
                 </div>
@@ -2967,15 +3296,20 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                                 <div className="inline-flex items-center justify-end gap-1.5">
                                   <button
                                     type="button"
+                                    disabled={downloadingItemId === item.id}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleDownloadSingleItem(item);
+                                      void handleDownloadSingleItem(item);
                                     }}
                                     aria-label={`Download ${item.filename}`}
                                     title={`Download ${item.filename}`}
-                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-60 transition-colors cursor-pointer"
                                   >
-                                    <Download className="w-3.5 h-3.5" />
+                                    {downloadingItemId === item.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+                                    ) : (
+                                      <Download className="w-3.5 h-3.5" />
+                                    )}
                                   </button>
                                   {getGalleryMediaKind(item) !== 'audio' && (
                                     <button
@@ -3070,6 +3404,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                   files={visibleOtherFiles}
                   sessionId={sessionId}
                   isVirtualDemo={isVirtualDemo}
+                  onDownloadDemoFile={handleDownloadDemoOtherFile}
                 />
               )}
             </div>
@@ -3101,7 +3436,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           onSetTags={handleSetTags}
           availableTags={availableTags}
           onRotateItem={handleRotateItem}
-          onDownloadItem={handleDownloadSingleItem}
+          onDownloadItem={(it) => void handleDownloadSingleItem(it)}
+          isDownloadingItem={downloadingItemId === activeLightboxItem.id}
+          readyDownload={readyDownload}
           onMediaMetadata={handleMediaMetadata}
           onSendToImageEditor={
             onSendToImageEditor

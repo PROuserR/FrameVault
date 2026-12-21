@@ -560,7 +560,7 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({
                   )}
                 </div>
 
-                <div className={`p-2.5 space-y-0.5 min-w-0 ${canDownload ? 'pr-11' : ''}`}>
+                <div className="p-2.5 space-y-0.5 min-w-0">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <Folder className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                     <span className="text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] truncate">
@@ -588,13 +588,14 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({
                   onClick={() => onDownloadFolder?.(folder)}
                   aria-label={`Download folder ${folder.name} as ZIP`}
                   title={`Download ${folder.name} (.ZIP)`}
-                  className="absolute bottom-2.5 right-2.5 w-7 h-7 rounded-lg border border-[#E2E2DF] dark:border-white/[0.1] bg-[#F6F6F4] dark:bg-[#18181D] hover:border-blue-500/70 hover:bg-blue-50 dark:hover:bg-blue-950/40 disabled:opacity-45 text-zinc-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  className="absolute top-2.5 right-2.5 h-7 px-2 rounded-lg bg-black/60 hover:bg-blue-600 border border-white/20 disabled:opacity-55 text-white backdrop-blur-xs inline-flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   {isDownloadingThis ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <Download className="w-3.5 h-3.5" />
                   )}
+                  <span className="hidden sm:inline">{isDownloadingThis ? 'Zipping' : 'ZIP'}</span>
                 </button>
               )}
             </div>
@@ -621,6 +622,7 @@ interface OtherFilesSectionProps {
   files: SmbRemoteFileRecord[];
   sessionId: string;
   isVirtualDemo: boolean;
+  onDownloadDemoFile?: (file: SmbRemoteFileRecord) => void;
 }
 
 const OTHER_FILES_INITIAL_BATCH = 60;
@@ -629,6 +631,7 @@ export const OtherFilesSection: React.FC<OtherFilesSectionProps> = ({
   files,
   sessionId,
   isVirtualDemo,
+  onDownloadDemoFile,
 }) => {
   const [visibleLimit, setVisibleLimit] = useState<number>(OTHER_FILES_INITIAL_BATCH);
 
@@ -693,6 +696,16 @@ export const OtherFilesSection: React.FC<OtherFilesSectionProps> = ({
                         <Download className="w-3 h-3 text-blue-600 dark:text-blue-400" />
                         <span>Save</span>
                       </a>
+                    ) : onDownloadDemoFile ? (
+                      <button
+                        type="button"
+                        onClick={() => onDownloadDemoFile(file)}
+                        aria-label={`Download ${file.filename}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6F6F4] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 text-[11px] font-semibold text-[#111113] dark:text-[#F4F4F6] transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                        <span>Save</span>
+                      </button>
                     ) : (
                       <span className="text-[11px] text-zinc-400 font-mono">Demo</span>
                     )}

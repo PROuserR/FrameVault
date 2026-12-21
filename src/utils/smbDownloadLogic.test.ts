@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import {
   buildSmbFolderZipFilename,
   collectSmbFolderDownloadEntries,
+  formatDownloadErrorMessage,
   normalizeRelativeArchivePath,
+  resolveSmbMediaSharePath,
   sanitizeContentDispositionFallback,
   sanitizeDownloadFilename,
 } from './smbDownloadLogic';
@@ -126,3 +128,46 @@ test('collectSmbFolderDownloadEntries handles share-prefixed relativePaths via s
   assert.equal(entries[0].archivePath, 'Light & Glass/prism.jpg');
   assert.equal(entries[0].relativePath, 'Curated_Atelier/2026/Light & Glass/prism.jpg');
 });
+
+test('resolveSmbMediaSharePath extracts exact unprefixed path from previewUrl or strips share prefix', () => {
+  assert.equal(
+    resolveSmbMediaSharePath({
+      previewUrl: '/api/smb/file?sessionId=abc&path=Photos%2F2026%2Fshot.jpg',
+      relativePath: 'Photos/Photos/2026/shot.jpg',
+      share: 'Photos',
+    }),
+    'Photos/2026/shot.jpg'
+  );
+  assert.equal(
+    resolveSmbMediaSharePath({
+      previewUrl: '',
+      relativePath: 'Curated_Atelier/2026/prism.jpg',
+      share: 'curated_atelier',
+    }),
+    '2026/prism.jpg'
+  );
+  assert.equal(
+    resolveSmbMediaSharePath({
+      previewUrl: '',
+      relativePath: '2026/prism.jpg',
+      share: 'Photos',
+    }),
+    '2026/prism.jpg'
+  );
+});
+
+test('formatDownloadErrorMessage produces clean user-facing error text', () => {
+  assert.equal(
+    formatDownloadErrorMessage(401, 'SMB gallery session expired.'),
+    'SMB gallery session expired. (HTTP 401)'
+  );
+  assert.equal(
+    formatDownloadErrorMessage(404, '<!DOCTYPE html><html>404</html>', 'File missing.'),
+    'File was not found on the SMB share.'
+  );
+  assert.equal(
+    formatDownloadErrorMessage(502, '', 'Download failed.'),
+    'Download failed. (HTTP 502)'
+  );
+});
+

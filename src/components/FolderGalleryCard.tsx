@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Download, Film, ImageOff, Maximize2, Music, Play, RotateCw, Star } from 'lucide-react';
+import { Check, Download, Film, ImageOff, Loader2, Maximize2, Music, Play, RotateCw, Star } from 'lucide-react';
 import {
   FolderGalleryItem,
   formatMediaDuration,
@@ -33,6 +33,7 @@ interface FolderGalleryCardProps {
   onToggleStar: (id: string) => void;
   onRotateItem?: (id: string) => void;
   onDownloadItem?: (item: FolderGalleryItem) => void;
+  isDownloading?: boolean;
 }
 
 export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
@@ -48,6 +49,7 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
     onToggleStar,
     onRotateItem,
     onDownloadItem,
+    isDownloading = false,
   }) => {
     const mediaKind = getGalleryMediaKind(item);
     const isVideo = mediaKind === 'video';
@@ -376,15 +378,24 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
             {onDownloadItem && (
               <button
                 type="button"
+                disabled={isDownloading}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDownloadItem(item);
                 }}
                 aria-label={`Download ${item.filename}`}
                 title={`Download ${item.filename}`}
-                className="w-7 h-7 rounded-lg flex items-center justify-center bg-black/50 text-white/85 backdrop-blur-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-black/75 focus-visible:opacity-100 transition-opacity cursor-pointer"
+                className={`w-7 h-7 rounded-lg flex items-center justify-center bg-black/55 text-white/90 backdrop-blur-xs hover:bg-black/80 disabled:opacity-90 focus-visible:opacity-100 transition-opacity cursor-pointer ${
+                  isDownloading
+                    ? 'opacity-100'
+                    : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                }`}
               >
-                <Download className="w-3.5 h-3.5" />
+                {isDownloading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-300" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
               </button>
             )}
 

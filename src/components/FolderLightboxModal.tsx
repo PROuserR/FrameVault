@@ -32,6 +32,7 @@ import {
   Music,
   Tag,
   Plus,
+  Loader2,
 } from 'lucide-react';
 import {
   FolderGalleryItem,
@@ -82,6 +83,8 @@ interface FolderLightboxModalProps {
   onSendToImageGen?: (item: FolderGalleryItem) => void;
   onStageInTray?: (item: FolderGalleryItem) => void;
   onDownloadItem?: (item: FolderGalleryItem) => void;
+  isDownloadingItem?: boolean;
+  readyDownload?: { url: string; filename: string; itemId?: string } | null;
   onMediaMetadata?: (id: string, meta: { durationSec: number; width: number; height: number }) => void;
 }
 
@@ -105,6 +108,8 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   onSendToImageGen,
   onStageInTray,
   onDownloadItem,
+  isDownloadingItem = false,
+  readyDownload = null,
   onMediaMetadata,
 }) => {
   const [zoom, setZoom] = useState<number>(1);
@@ -1178,16 +1183,34 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               )}
 
               {onDownloadItem && (
-                <button
-                  type="button"
-                  onClick={() => onDownloadItem(item)}
-                  aria-label={`Download ${item.filename}`}
-                  title={`Download ${item.filename} to device`}
-                  className="w-9 h-9 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 rounded-lg bg-white/[0.06] border border-white/[0.08] text-slate-200 hover:text-white hover:bg-white/[0.12] flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-blue-400" />
-                  <span className="hidden md:inline">Download</span>
-                </button>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isDownloadingItem}
+                    onClick={() => onDownloadItem(item)}
+                    aria-label={`Download ${item.filename}`}
+                    title={`Download ${item.filename} to device`}
+                    className="w-9 h-9 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 rounded-lg bg-white/[0.06] border border-white/[0.08] text-slate-200 hover:text-white hover:bg-white/[0.12] disabled:opacity-65 flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    {isDownloadingItem ? (
+                      <Loader2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 animate-spin text-blue-400" />
+                    ) : (
+                      <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-blue-400" />
+                    )}
+                    <span className="hidden md:inline">{isDownloadingItem ? 'Saving…' : 'Download'}</span>
+                  </button>
+                  {readyDownload && readyDownload.itemId === item.id && (
+                    <a
+                      href={readyDownload.url}
+                      download={readyDownload.filename}
+                      data-testid="lightbox-ready-download-link"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Save</span>
+                    </a>
+                  )}
+                </div>
               )}
 
               <button
