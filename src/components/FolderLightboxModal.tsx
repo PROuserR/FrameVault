@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   X,
+  Download,
   ChevronLeft,
   ChevronRight,
   ZoomIn,
@@ -80,6 +81,7 @@ interface FolderLightboxModalProps {
   onSendToGemmaCaptioner?: (item: FolderGalleryItem) => void;
   onSendToImageGen?: (item: FolderGalleryItem) => void;
   onStageInTray?: (item: FolderGalleryItem) => void;
+  onDownloadItem?: (item: FolderGalleryItem) => void;
   onMediaMetadata?: (id: string, meta: { durationSec: number; width: number; height: number }) => void;
 }
 
@@ -102,6 +104,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   onSendToGemmaCaptioner,
   onSendToImageGen,
   onStageInTray,
+  onDownloadItem,
   onMediaMetadata,
 }) => {
   const [zoom, setZoom] = useState<number>(1);
@@ -1171,6 +1174,19 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 >
                   <ImagePlus className="w-3.5 h-3.5 text-blue-400" />
                   <span>AI Edit</span>
+                </button>
+              )}
+
+              {onDownloadItem && (
+                <button
+                  type="button"
+                  onClick={() => onDownloadItem(item)}
+                  aria-label={`Download ${item.filename}`}
+                  title={`Download ${item.filename} to device`}
+                  className="w-9 h-9 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 rounded-lg bg-white/[0.06] border border-white/[0.08] text-slate-200 hover:text-white hover:bg-white/[0.12] flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-blue-400" />
+                  <span className="hidden md:inline">Download</span>
                 </button>
               )}
 

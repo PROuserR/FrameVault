@@ -18,6 +18,7 @@ import {
   FolderTree,
   Layers,
   LayoutGrid,
+  Loader2,
   Lock,
   PanelLeft,
 } from 'lucide-react';
@@ -498,6 +499,8 @@ interface FolderCardGridProps {
   folders: FolderTreeNode[];
   testId?: string;
   onOpenFolder: (path: string) => void;
+  onDownloadFolder?: (folder: FolderTreeNode) => void;
+  downloadingFolderPath?: string | null;
 }
 
 const FOLDER_CARDS_INITIAL_BATCH = 48;
@@ -506,6 +509,8 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({
   folders,
   testId = 'smb-folder-grid',
   onOpenFolder,
+  onDownloadFolder,
+  downloadingFolderPath,
 }) => {
   const [visibleFoldersLimit, setVisibleFoldersLimit] = useState<number>(FOLDER_CARDS_INITIAL_BATCH);
 
@@ -532,43 +537,67 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({
       >
         {renderedFolders.map((folder) => {
           const metaText = formatFolderMetaSummary(folder);
+          const isDownloadingThis = downloadingFolderPath === folder.path;
+          const isAnyDownloading = Boolean(downloadingFolderPath);
+          const canDownload = Boolean(onDownloadFolder && (folder.totalCount > 0 || folder.totalOtherFileCount > 0));
           return (
-            <button
+            <div
               key={folder.path}
-              type="button"
-              onClick={() => onOpenFolder(folder.path)}
-              aria-label={`Open folder ${folder.name} (${metaText})`}
-              className="group text-left fv-surface border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 transition-colors rounded-xl overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="relative group fv-surface border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 transition-colors rounded-xl overflow-hidden"
             >
-              <div className="aspect-[16/10] bg-[#EEEEEC] dark:bg-[#09090B] overflow-hidden border-b border-[#E2E2DF]/70 dark:border-white/[0.06] relative">
-                <FolderMosaicPreview node={folder} />
-                {folder.folderSkipped && (
-                  <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
-                    <Lock className="w-5 h-5 text-white/90" />
-                  </div>
-                )}
-              </div>
-
-              <div className="p-2.5 space-y-0.5 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Folder className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                  <span className="text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] truncate">
-                    {folder.name}
-                  </span>
-                </div>
-                <div className="flex items-baseline justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
-                  <span className="truncate">
-                    {metaText}
-                    {folder.folderTruncated ? ' · partial' : ''}
-                  </span>
-                  {folder.totalBytes > 0 && (
-                    <span className="shrink-0 text-zinc-400 dark:text-zinc-500">
-                      {formatBytesCompact(folder.totalBytes)}
-                    </span>
+              <button
+                type="button"
+                onClick={() => onOpenFolder(folder.path)}
+                aria-label={`Open folder ${folder.name} (${metaText})`}
+                className="w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 block"
+              >
+                <div className="aspect-[16/10] bg-[#EEEEEC] dark:bg-[#09090B] overflow-hidden border-b border-[#E2E2DF]/70 dark:border-white/[0.06] relative">
+                  <FolderMosaicPreview node={folder} />
+                  {folder.folderSkipped && (
+                    <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                      <Lock className="w-5 h-5 text-white/90" />
+                    </div>
                   )}
                 </div>
-              </div>
-            </button>
+
+                <div className={`p-2.5 space-y-0.5 min-w-0 ${canDownload ? 'pr-11' : ''}`}>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Folder className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] truncate">
+                      {folder.name}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
+                    <span className="truncate">
+                      {metaText}
+                      {folder.folderTruncated ? ' · partial' : ''}
+                    </span>
+                    {folder.totalBytes > 0 && (
+                      <span className="shrink-0 text-zinc-400 dark:text-zinc-500">
+                        {formatBytesCompact(folder.totalBytes)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+
+              {canDownload && (
+                <button
+                  type="button"
+                  disabled={isAnyDownloading}
+                  onClick={() => onDownloadFolder?.(folder)}
+                  aria-label={`Download folder ${folder.name} as ZIP`}
+                  title={`Download ${folder.name} (.ZIP)`}
+                  className="absolute bottom-2.5 right-2.5 w-7 h-7 rounded-lg border border-[#E2E2DF] dark:border-white/[0.1] bg-[#F6F6F4] dark:bg-[#18181D] hover:border-blue-500/70 hover:bg-blue-50 dark:hover:bg-blue-950/40 disabled:opacity-45 text-zinc-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                >
+                  {isDownloadingThis ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+            </div>
           );
         })}
       </div>

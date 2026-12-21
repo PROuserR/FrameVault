@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Film, ImageOff, Maximize2, Music, Play, RotateCw, Star } from 'lucide-react';
+import { Check, Download, Film, ImageOff, Maximize2, Music, Play, RotateCw, Star } from 'lucide-react';
 import {
   FolderGalleryItem,
   formatMediaDuration,
@@ -32,6 +32,7 @@ interface FolderGalleryCardProps {
   onToggleSelect: (id: string, e?: React.MouseEvent) => void;
   onToggleStar: (id: string) => void;
   onRotateItem?: (id: string) => void;
+  onDownloadItem?: (item: FolderGalleryItem) => void;
 }
 
 export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
@@ -46,6 +47,7 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
     onToggleSelect,
     onToggleStar,
     onRotateItem,
+    onDownloadItem,
   }) => {
     const mediaKind = getGalleryMediaKind(item);
     const isVideo = mediaKind === 'video';
@@ -369,8 +371,23 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
             <Check className="w-3.5 h-3.5" />
           </button>
 
-          {/* Top-right favorite star + quick rotate controls */}
+          {/* Top-right download, rotate & favorite star controls */}
           <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
+            {onDownloadItem && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDownloadItem(item);
+                }}
+                aria-label={`Download ${item.filename}`}
+                title={`Download ${item.filename}`}
+                className="w-7 h-7 rounded-lg flex items-center justify-center bg-black/50 text-white/85 backdrop-blur-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-black/75 focus-visible:opacity-100 transition-opacity cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
+            )}
+
             {onRotateItem && !isAudio && (
               <button
                 type="button"

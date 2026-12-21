@@ -5,6 +5,7 @@ import {
   openSmbFileStream,
   readSmbShareImage,
 } from '@/server/smbService';
+import { sanitizeContentDispositionFallback } from '@/utils/smbDownloadLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -97,8 +98,9 @@ export async function GET(req: NextRequest) {
       headers['Content-Range'] = `bytes ${streamed.rangeStart}-${streamed.rangeEnd}/${streamed.totalSize}`;
     }
     if (download || !streamed.isMedia) {
+      const safeFallback = sanitizeContentDispositionFallback(streamed.filename);
       const encodedName = encodeURIComponent(streamed.filename);
-      headers['Content-Disposition'] = `attachment; filename="${streamed.filename}"; filename*=UTF-8''${encodedName}`;
+      headers['Content-Disposition'] = `attachment; filename="${safeFallback}"; filename*=UTF-8''${encodedName}`;
     }
 
     return new Response(streamed.stream, {
