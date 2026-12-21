@@ -66,9 +66,25 @@ import {
   sortFolderGalleryItems,
   summarizeMediaKinds,
   summarizeSelectionStats,
-  summarizeSubfolders,
   toggleListSortColumn,
 } from '../utils/folderGalleryLogic';
+import {
+  buildFolderTree,
+  buildLocalFolderSeeds,
+  collectAllExpandableFolderPaths,
+  collectVisibleOtherFiles,
+  countFolderTreeNodes,
+  extractLocalFileExtension,
+  filterChildFoldersByQuery,
+  filterItemsForFolderView,
+  findFolderNode,
+  getAncestorFolderPaths,
+  getDefaultExpandedFolderPaths,
+  indexItemsByFolder,
+  normalizeFolderNodePath,
+  type FolderBrowseMode,
+  type LocalOtherFileRecord,
+} from '../utils/folderTreeLogic';
 import {
   clearLocalFolderBlobs,
   extractDimensionsAndThumbnail,
@@ -78,6 +94,14 @@ import {
 } from '../utils/folderThumbnailCache';
 import { VideoPosterThumb } from './VideoPosterThumb';
 import { setCachedImageBlob } from '../utils/clientImageCache';
+import {
+  extractAvailableTags,
+  hydrateItemsWithMetadata,
+  setGalleryItemRating,
+  setGalleryItemStarred,
+  setGalleryItemTags,
+  setGalleryItemsStarredBatch,
+} from '../utils/galleryMetadataStore';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
 import {
   loadCustomLlmSettings,
@@ -96,6 +120,12 @@ import {
 } from '../utils/scraperLogic';
 import { FolderGalleryCard } from './FolderGalleryCard';
 import { FolderLightboxModal } from './FolderLightboxModal';
+import {
+  FolderBreadcrumbBar,
+  FolderCardGrid,
+  FolderTreeSidebar,
+  LocalOtherFilesSection,
+} from './SmbFolderExplorer';
 import { useExplorerSelection } from '../hooks/useExplorerSelection';
 import { MarqueeSelectionBox } from './MarqueeSelectionBox';
 
@@ -192,9 +222,19 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
   onStageInTray,
 }) => {
   const [items, setItems] = useState<FolderGalleryItem[]>([]);
+  const [otherFiles, setOtherFiles] = useState<LocalOtherFileRecord[]>([]);
   const [folderName, setFolderName] = useState<string>('');
   const [isReadingFolder, setIsReadingFolder] = useState<boolean>(false);
   const [isDragActive, setIsDragActive] = useState<boolean>(false);
+
+  // Folder Tree Explorer Navigation State
+  const [browseMode, setBrowseMode] = useState<FolderBrowseMode>('folders');
+  const [currentFolderPath, setCurrentFolderPath] = useState<string>('');
+  const [includeNestedInFolder, setIncludeNestedInFolder] = useState<boolean>(false);
+  const [showFolderSidebar, setShowFolderSidebar] = useState<boolean>(true);
+  const [expandedFolderPaths, setExpandedFolderPaths] = useState<Set<string>>(
+    () => new Set([''])
+  );
 
   // Gallery View, Zoom & Sort State
   const [layoutMode, setLayoutMode] = useState<GalleryLayoutMode>('grid');
@@ -209,6 +249,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
   const [orientationFilter, setOrientationFilter] =
     useState<GalleryOrientationFilter>('all');
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
+  const [ratingFilter, setRatingFilter] = useState<number>(0);
+  const [tagFilter, setTagFilter] = useState<string>('all');
   const [onlyHumanFaces, setOnlyHumanFaces] = useState<boolean>(false);
   const [faceScanMap, setFaceScanMap] = useState<Record<string, FaceScanResult>>({});
   const [faceScanStatus, setFaceScanStatus] = useState<{
@@ -229,6 +271,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
   const objectUrlsRef = useRef<string[]>([]);
   const ingestGenerationRef = useRef<number>(0);
   const faceScanAbortRef = useRef<AbortController | null>(null);
+  const itemsRef = useRef<FolderGalleryItem[]>([]);
+  itemsRef.current = items;
 
   const revokeStoredObjectUrls = useCallback(() => {
     for (const url of objectUrlsRef.current) {
@@ -298,11 +342,18 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
 
   const ingestFileList = useCallback(
     async (fileEntries: DropFileWithPath[], labelHint?: string) => {
-      const mediaEntries = fileEntries.filter(({ file }) =>
-        isSupportedGalleryMediaFile(file)
-      );
-      if (mediaEntries.length === 0) {
-        onNotify?.('No supported photo, video, or audio files found in that folder.');
+      const mediaEntries: DropFileWithPath[] = [];
+      const nonMediaEntries: DropFileWithPath[] = [];
+      for (const entry of fileEntries) {
+        if (isSupportedGalleryMediaFile(entry.file)) {
+          mediaEntries.push(entry);
+        } else {
+          nonMediaEntries.push(entry);
+        }
+      }
+
+      if (mediaEntries.length === 0 && nonMediaEntries.length === 0) {
+        onNotify?.('No files found in that folder.');
         return;
       }
 
@@ -313,6 +364,9 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       setSelectedIds(new Set());
       setLightboxItemId(null);
       setSubfolderFilter('all');
+      setCurrentFolderPath('');
+      setBrowseMode('folders');
+      setIncludeNestedInFolder(false);
       setFormatFilter('all');
       setMediaKindFilter('all');
       setOnlyHumanFaces(false);
@@ -320,7 +374,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       setFaceScanStatus({ isScanning: false, scanned: 0, total: 0, error: null });
       setVisibleLimit(60);
 
-      const firstPath = mediaEntries[0].relativePath || '';
+      const firstPath = mediaEntries[0]?.relativePath || nonMediaEntries[0]?.relativePath || '';
       const rootSegment = firstPath.includes('/') ? firstPath.split('/')[0] : '';
       const resolvedLabel = labelHint || rootSegment || 'Local Folder';
 
@@ -372,12 +426,43 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         return item;
       });
 
+      const initialOtherFiles: LocalOtherFileRecord[] = nonMediaEntries.map(
+        ({ file, relativePath }, idx) => {
+          const objUrl = URL.createObjectURL(file);
+          createdUrls.push(objUrl);
+          const rel = relativePath || file.name;
+          return {
+            id: `fg_other_${stamp}_${idx}`,
+            filename: file.name,
+            relativePath: rel,
+            subfolder: normalizeFolderNodePath(extractSubfolderPath(rel)),
+            sizeBytes: file.size || 0,
+            lastModified: file.lastModified || stamp,
+            ext: extractLocalFileExtension(file.name),
+            mimeType: file.type || 'application/octet-stream',
+            downloadUrl: objUrl,
+          };
+        }
+      );
+
       objectUrlsRef.current = createdUrls;
+      const hydratedItems = hydrateItemsWithMetadata(initialItems, 'local');
+      const nextTree = buildFolderTree(
+        hydratedItems,
+        resolvedLabel,
+        buildLocalFolderSeeds(initialOtherFiles)
+      );
       setFolderName(resolvedLabel);
-      setItems(initialItems);
+      setItems(hydratedItems);
+      setOtherFiles(initialOtherFiles);
+      setExpandedFolderPaths(getDefaultExpandedFolderPaths(nextTree, 2));
       setIsReadingFolder(false);
       onNotify?.(
-        `Loaded ${initialItems.length} media item${initialItems.length === 1 ? '' : 's'} from "${resolvedLabel}"${
+        `Loaded ${initialItems.length} media item${initialItems.length === 1 ? '' : 's'}${
+          initialOtherFiles.length > 0
+            ? ` and ${initialOtherFiles.length} other file${initialOtherFiles.length === 1 ? '' : 's'}`
+            : ''
+        } from "${resolvedLabel}"${
           cacheHits > 0 ? ` (${cacheHits} restored from thumbnail cache)` : ''
         }.`
       );
@@ -419,20 +504,33 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     setSelectedIds(new Set());
     setLightboxItemId(null);
     setSubfolderFilter('all');
+    setCurrentFolderPath('');
+    setBrowseMode('folders');
+    setIncludeNestedInFolder(false);
     setFormatFilter('all');
     setMediaKindFilter('all');
     setSearchQuery('');
     setOrientationFilter('all');
     setFavoritesOnly(false);
+    setRatingFilter(0);
+    setTagFilter('all');
     setOnlyHumanFaces(false);
     setFaceScanMap({});
     setFaceScanStatus({ isScanning: false, scanned: 0, total: 0, error: null });
     setVisibleLimit(60);
 
+    const nestedFolderMap: Record<string, string> = {
+      'Light & Glass': '2026/Light & Glass',
+      Horizons: '2026/Horizons',
+      Architecture: 'Exhibitions/Architecture',
+      'Atelier Portraits': 'Exhibitions/Atelier Portraits',
+    };
+
     const now = Date.now();
     const dayMs = 86_400_000;
     const sampleItems: FolderGalleryItem[] = SAMPLE_FOLDER_BLUEPRINT.map((bp, idx) => {
-      const rel = `Curated_Atelier/${bp.subfolder}/${bp.filename}`;
+      const nestedFolder = nestedFolderMap[bp.subfolder] || bp.subfolder;
+      const rel = `Curated_Atelier/${nestedFolder}/${bp.filename}`;
       const lastModified = now - bp.lastModifiedOffsetDays * dayMs;
       const signature = buildFolderFileSignature(rel, bp.sizeBytes, 1);
       const cachedMeta = getCachedThumbnailMeta(signature);
@@ -440,7 +538,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         id: `sample_fg_${idx + 1}`,
         filename: bp.filename,
         relativePath: rel,
-        subfolder: bp.subfolder,
+        subfolder: nestedFolder,
         previewUrl: bp.previewUrl,
         thumbnailUrl: cachedMeta?.thumbnailUrl,
         fileSignature: signature,
@@ -454,9 +552,52 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       };
     });
 
+    const sampleNoteContent =
+      'Curated Atelier Exhibition\n\nFolders:\n- 2026/Light & Glass\n- 2026/Horizons\n- Exhibitions/Architecture\n- Exhibitions/Atelier Portraits\n';
+    const sampleSpecContent =
+      '# 2026 Lighting Spec\n\n- Color Temp: 5400K daylight balance\n- Exposure Bias: +0.3 EV\n';
+    const noteBlob = new Blob([sampleNoteContent], { type: 'text/plain;charset=utf-8' });
+    const specBlob = new Blob([sampleSpecContent], { type: 'text/markdown;charset=utf-8' });
+    const noteUrl = URL.createObjectURL(noteBlob);
+    const specUrl = URL.createObjectURL(specBlob);
+    objectUrlsRef.current = [noteUrl, specUrl];
+
+    const sampleOtherFiles: LocalOtherFileRecord[] = [
+      {
+        id: 'sample_other_1',
+        filename: 'exhibition_notes.txt',
+        relativePath: 'Curated_Atelier/exhibition_notes.txt',
+        subfolder: '',
+        sizeBytes: noteBlob.size,
+        lastModified: now - dayMs,
+        ext: 'TXT',
+        mimeType: 'text/plain',
+        downloadUrl: noteUrl,
+      },
+      {
+        id: 'sample_other_2',
+        filename: 'lighting_spec.md',
+        relativePath: 'Curated_Atelier/2026/lighting_spec.md',
+        subfolder: '2026',
+        sizeBytes: specBlob.size,
+        lastModified: now - 2 * dayMs,
+        ext: 'MD',
+        mimeType: 'text/markdown',
+        downloadUrl: specUrl,
+      },
+    ];
+
+    const hydratedSamples = hydrateItemsWithMetadata(sampleItems, 'local');
+    const nextTree = buildFolderTree(
+      hydratedSamples,
+      'Curated_Atelier',
+      buildLocalFolderSeeds(sampleOtherFiles)
+    );
     setFolderName('Curated_Atelier');
-    setItems(sampleItems);
-    onNotify?.(`Loaded ${sampleItems.length} artistic works across 4 collections.`);
+    setItems(hydratedSamples);
+    setOtherFiles(sampleOtherFiles);
+    setExpandedFolderPaths(getDefaultExpandedFolderPaths(nextTree, 2));
+    onNotify?.(`Loaded ${hydratedSamples.length} works and ${sampleOtherFiles.length} companion files across nested folders.`);
 
     const uncached = sampleItems
       .filter((it) => !it.thumbnailUrl)
@@ -510,14 +651,21 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     faceScanAbortRef.current?.abort();
     revokeStoredObjectUrls();
     setItems([]);
+    setOtherFiles([]);
     setFolderName('');
     setSelectedIds(new Set());
     setLightboxItemId(null);
     setSearchQuery('');
     setSubfolderFilter('all');
+    setCurrentFolderPath('');
+    setBrowseMode('folders');
+    setIncludeNestedInFolder(false);
+    setExpandedFolderPaths(new Set(['']));
     setFormatFilter('all');
     setOrientationFilter('all');
     setFavoritesOnly(false);
+    setRatingFilter(0);
+    setTagFilter('all');
     setOnlyHumanFaces(false);
     setFaceScanMap({});
     setFaceScanStatus({ isScanning: false, scanned: 0, total: 0, error: null });
@@ -525,8 +673,35 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
   };
 
   const handleToggleStar = useCallback((id: string) => {
+    const target = itemsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    const nextStarred = !target.starred;
+    setGalleryItemStarred('local', target, nextStarred);
     setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, starred: !item.starred } : item))
+      prev.map((item) => (item.id === id ? { ...item, starred: nextStarred } : item))
+    );
+  }, []);
+
+  const handleSetRating = useCallback((id: string, rating: number) => {
+    const target = itemsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    const safeRating = Math.max(0, Math.min(5, Math.round(rating)));
+    setGalleryItemRating('local', target, safeRating);
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, rating: safeRating > 0 ? safeRating : undefined } : item
+      )
+    );
+  }, []);
+
+  const handleSetTags = useCallback((id: string, tags: string[]) => {
+    const target = itemsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    setGalleryItemTags('local', target, tags);
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, tags: tags.length > 0 ? tags : undefined } : item
+      )
     );
   }, []);
 
@@ -556,18 +731,32 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     []
   );
 
-  const subfolders = useMemo(() => summarizeSubfolders(items), [items]);
+  const folderSeeds = useMemo(() => buildLocalFolderSeeds(otherFiles), [otherFiles]);
+  const folderTree = useMemo(
+    () => buildFolderTree(items, folderName || 'Root', folderSeeds),
+    [items, folderName, folderSeeds]
+  );
+  const totalFolderCount = useMemo(() => countFolderTreeNodes(folderTree), [folderTree]);
+  const currentFolderNode = useMemo(
+    () => findFolderNode(folderTree, currentFolderPath) || folderTree,
+    [folderTree, currentFolderPath]
+  );
+  const itemsByFolderMap = useMemo(() => indexItemsByFolder(items), [items]);
   const mediaCounts = useMemo(() => summarizeMediaKinds(items), [items]);
   const hasNonImageMedia = mediaCounts.video > 0 || mediaCounts.audio > 0;
   const availableFormats = useMemo(() => extractAvailableFormats(items), [items]);
+  const availableTags = useMemo(() => extractAvailableTags(items), [items]);
   const starredCount = useMemo(() => items.filter((i) => i.starred).length, [items]);
   const cachedThumbsCount = useMemo(
     () => items.filter((i) => Boolean(i.thumbnailUrl)).length,
     [items]
   );
   const totalBytes = useMemo(
-    () => items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0),
-    [items]
+    () =>
+      folderTree.totalBytes > 0
+        ? folderTree.totalBytes
+        : items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0),
+    [folderTree.totalBytes, items]
   );
   const humanFaceCount = useMemo(
     () =>
@@ -582,26 +771,121 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     [items, faceScanMap]
   );
 
+  const handleNavigateFolder = useCallback((targetPath: string) => {
+    setBrowseMode('folders');
+    setCurrentFolderPath(targetPath);
+    setSubfolderFilter('all');
+    setSelectedIds(new Set());
+    setVisibleLimit(60);
+    setExpandedFolderPaths((prev) => {
+      const next = new Set(prev);
+      for (const anc of getAncestorFolderPaths(targetPath)) {
+        next.add(anc);
+      }
+      if (targetPath) next.add(targetPath);
+      return next;
+    });
+  }, []);
+
+  const handleToggleExpandFolder = useCallback((targetPath: string) => {
+    setExpandedFolderPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(targetPath)) next.delete(targetPath);
+      else next.add(targetPath);
+      return next;
+    });
+  }, []);
+
+  const handleExpandAllFolders = useCallback(() => {
+    setExpandedFolderPaths(collectAllExpandableFolderPaths(folderTree));
+  }, [folderTree]);
+
+  const handleCollapseAllFolders = useCallback(() => {
+    setExpandedFolderPaths(new Set(['']));
+  }, []);
+
+  const handleChangeBrowseMode = useCallback((mode: FolderBrowseMode) => {
+    setBrowseMode(mode);
+    setSelectedIds(new Set());
+    setVisibleLimit(60);
+  }, []);
+
+  const hasAttributeOrSearchFilter = useMemo(
+    () =>
+      Boolean(searchQuery.trim()) ||
+      formatFilter !== 'all' ||
+      mediaKindFilter !== 'all' ||
+      orientationFilter !== 'all' ||
+      favoritesOnly ||
+      ratingFilter > 0 ||
+      tagFilter !== 'all' ||
+      onlyHumanFaces,
+    [
+      searchQuery,
+      formatFilter,
+      mediaKindFilter,
+      orientationFilter,
+      favoritesOnly,
+      ratingFilter,
+      tagFilter,
+      onlyHumanFaces,
+    ]
+  );
+
+  const visibleChildFolders = useMemo(() => {
+    if (browseMode !== 'folders') return [];
+    return filterChildFoldersByQuery(currentFolderNode, searchQuery);
+  }, [browseMode, currentFolderNode, searchQuery]);
+
+  const visibleOtherFiles = useMemo(
+    () =>
+      collectVisibleOtherFiles(otherFiles, {
+        currentFolderPath,
+        mode: browseMode,
+        includeNestedInFolder: includeNestedInFolder || hasAttributeOrSearchFilter,
+        query: searchQuery,
+      }),
+    [otherFiles, currentFolderPath, browseMode, includeNestedInFolder, hasAttributeOrSearchFilter, searchQuery]
+  );
+
   const visibleItems = useMemo(() => {
-    const filtered = filterFolderGalleryItems(items, {
+    const scopeNested = includeNestedInFolder || hasAttributeOrSearchFilter;
+    const folderScoped =
+      browseMode === 'folders' && !scopeNested
+        ? itemsByFolderMap.get(normalizeFolderNodePath(currentFolderPath)) || []
+        : filterItemsForFolderView(items, {
+            currentFolderPath,
+            mode: browseMode,
+            includeNestedInFolder: scopeNested,
+          });
+    const filtered = filterFolderGalleryItems(folderScoped, {
       query: searchQuery,
       subfolder: subfolderFilter,
       formatFilter,
       mediaKindFilter,
       orientation: orientationFilter,
       favoritesOnly,
+      minRating: ratingFilter,
+      tagFilter,
       onlyHumanFaces,
       faceScanMap,
     });
     return sortFolderGalleryItems(filtered, sortField, sortDirection);
   }, [
     items,
+    itemsByFolderMap,
+    currentFolderPath,
+    browseMode,
+    includeNestedInFolder,
+    hasAttributeOrSearchFilter,
     searchQuery,
     subfolderFilter,
     formatFilter,
     mediaKindFilter,
     orientationFilter,
     favoritesOnly,
+    ratingFilter,
+    tagFilter,
     onlyHumanFaces,
     faceScanMap,
     sortField,
@@ -674,6 +958,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         mediaKindFilter,
         orientation: orientationFilter,
         favoritesOnly,
+        minRating: ratingFilter,
+        tagFilter,
         onlyHumanFaces,
       }),
     [
@@ -683,6 +969,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       mediaKindFilter,
       orientationFilter,
       favoritesOnly,
+      ratingFilter,
+      tagFilter,
       onlyHumanFaces,
     ]
   );
@@ -699,6 +987,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     setMediaKindFilter('all');
     setOrientationFilter('all');
     setFavoritesOnly(false);
+    setRatingFilter(0);
+    setTagFilter('all');
     setOnlyHumanFaces(false);
   }, []);
 
@@ -738,8 +1028,10 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     if (actionTargets.length === 0) return;
     const targetSet = new Set(actionTargets.map((it) => it.id));
     const allStarred = actionTargets.every((it) => it.starred);
+    const nextStarred = !allStarred;
+    setGalleryItemsStarredBatch('local', actionTargets, nextStarred);
     setItems((prev) =>
-      prev.map((it) => (targetSet.has(it.id) ? { ...it, starred: !allStarred } : it))
+      prev.map((it) => (targetSet.has(it.id) ? { ...it, starred: nextStarred } : it))
     );
     onNotify?.(
       allStarred
@@ -961,7 +1253,6 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       <input
         ref={folderInputRef}
         type="file"
-        accept="image/*,video/*,audio/*"
         multiple
         onChange={handleFolderInputChange}
         className="hidden"
@@ -979,7 +1270,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       />
 
       {/* Empty State: Single Unified Studio Intake Stage */}
-      {items.length === 0 ? (
+      {items.length === 0 && otherFiles.length === 0 ? (
         <motion.div
           animate={{ scale: isDragActive ? 1.008 : 1 }}
           transition={{ type: 'spring', stiffness: 360, damping: 28 }}
@@ -1016,7 +1307,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   type="button"
                   onClick={() => folderInputRef.current?.click()}
                   disabled={isReadingFolder}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="fv-press inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FolderOpen className="w-4 h-4" />
                   <span>Pick Folder</span>
@@ -1026,7 +1317,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isReadingFolder}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-zinc-300 dark:hover:border-white/20 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="fv-press inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-zinc-300 dark:hover:border-white/20 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <ImagePlus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                   <span>Pick Files</span>
@@ -1060,7 +1351,9 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                     scale: isDragActive ? 1.06 : 1,
                   }}
                   transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                  className="w-10 h-10 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0"
+                  className={`w-10 h-10 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0 ${
+                    isDragActive ? '' : 'fv-ambient-float'
+                  }`}
                 >
                   <FolderOpen className="w-5 h-5" />
                 </motion.div>
@@ -1094,13 +1387,22 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
               <button
                 type="button"
                 onClick={handleLoadSampleFolder}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 dark:hover:border-blue-500/50 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                className="fv-press w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 dark:hover:border-blue-500/50 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 <span>Try Sample Exhibition (6 Works)</span>
               </button>
             </div>
           </div>
+          {isReadingFolder && (
+            <div className="mt-6 space-y-2" role="status" aria-live="polite">
+              <div className="flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>Loading files and folders…</span>
+              </div>
+              <div className="h-1 w-full rounded-full bg-blue-500/15 fv-loading-bar" />
+            </div>
+          )}
         </motion.div>
       ) : (
         /* Loaded State: Unboxed Studio Header + Single Streamlined Toolbar */
@@ -1119,8 +1421,11 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
               <p className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
                 {folderName} · {visibleItems.length}
                 {visibleItems.length !== items.length ? ` of ${items.length}` : ''}{' '}
-                {hasNonImageMedia ? 'items' : 'images'} ·{' '}
-                {subfolders.length} folder{subfolders.length === 1 ? '' : 's'}
+                {hasNonImageMedia ? 'items' : 'images'}
+                {otherFiles.length > 0
+                  ? ` · ${otherFiles.length} other file${otherFiles.length === 1 ? '' : 's'}`
+                  : ''}{' '}
+                · {totalFolderCount} folder{totalFolderCount === 1 ? '' : 's'}
                 {totalBytes > 0 ? ` · ${formatBytesCompact(totalBytes)}` : ''}
                 {cachedThumbsCount > 0 ? ` · ${cachedThumbsCount} cached` : ''}
                 {starredCount > 0 ? ` · ${starredCount} starred` : ''}
@@ -1132,7 +1437,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                 type="button"
                 onClick={() => folderInputRef.current?.click()}
                 disabled={isReadingFolder}
-                className="inline-flex items-center gap-2 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="fv-press inline-flex items-center gap-2 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>Change Folder</span>
@@ -1161,48 +1466,24 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
           </header>
 
           <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] overflow-hidden">
-            {/* Subfolder Album Navigation Bar (1-click segmented tabs for <=12 folders, dropdown otherwise) */}
-            {subfolders.length > 1 && subfolders.length <= 12 && (
-              <div
-                role="tablist"
-                aria-label="Filter by collection subfolder"
-                className="px-3.5 py-2 flex items-center gap-1.5 overflow-x-auto bg-[#F6F6F4]/50 dark:bg-white/[0.01]"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={subfolderFilter === 'all'}
-                  onClick={() => setSubfolderFilter('all')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    subfolderFilter === 'all'
-                      ? 'bg-[#111113] dark:bg-white text-white dark:text-[#111113]'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06]'
-                  }`}
-                >
-                  All <span className="font-mono tabular-nums opacity-75">({items.length})</span>
-                </button>
-                {subfolders.map((sf) => {
-                  const active = subfolderFilter === sf.name;
-                  return (
-                    <button
-                      key={sf.name}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setSubfolderFilter(sf.name)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'bg-[#111113] dark:bg-white text-white dark:text-[#111113]'
-                          : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      {sf.name}{' '}
-                      <span className="font-mono tabular-nums opacity-75">({sf.count})</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {/* Folder Explorer Breadcrumbs, Tree Sidebar Toggle & Nested/Flat Switch */}
+            <FolderBreadcrumbBar
+              rootLabel={folderName || 'Local Folder'}
+              currentFolderPath={currentFolderPath}
+              browseMode={browseMode}
+              includeNestedInFolder={includeNestedInFolder}
+              currentHasSubfolders={currentFolderNode.children.length > 0}
+              showSidebar={showFolderSidebar}
+              totalCount={items.length}
+              ariaLabel="Local folder breadcrumbs"
+              itemNoun={hasNonImageMedia ? 'items' : 'photos'}
+              nestedToggleLabel={hasNonImageMedia ? 'Show nested items' : 'Show nested photos'}
+              nestedToggleShortLabel="Nested"
+              onToggleSidebar={() => setShowFolderSidebar((s) => !s)}
+              onNavigateFolder={handleNavigateFolder}
+              onChangeBrowseMode={handleChangeBrowseMode}
+              onToggleIncludeNested={() => setIncludeNestedInFolder((v) => !v)}
+            />
 
             {/* Row 1: Search, Filters, Sort, Zoom & View Switch */}
             <div className="p-3 sm:px-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -1214,7 +1495,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search filename or folder..."
+                    placeholder="Search name or tag..."
                     aria-label="Search gallery images"
                     className="w-full h-8.5 pl-8 pr-7 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
@@ -1229,22 +1510,6 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                     </button>
                   )}
                 </div>
-
-                {subfolders.length > 12 && (
-                  <select
-                    aria-label="Filter by subfolder"
-                    value={subfolderFilter}
-                    onChange={(e) => setSubfolderFilter(e.target.value)}
-                    className="h-8.5 px-2.5 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
-                  >
-                    <option value="all">Folders ({items.length})</option>
-                    {subfolders.map((sf) => (
-                      <option key={sf.name} value={sf.name}>
-                        {sf.name} ({sf.count})
-                      </option>
-                    ))}
-                  </select>
-                )}
 
                 {hasNonImageMedia && (
                   <select
@@ -1310,6 +1575,36 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   <Star className={`w-3.5 h-3.5 ${favoritesOnly ? 'fill-amber-400' : ''}`} />
                   <span className="font-mono tabular-nums">{starredCount}</span>
                 </button>
+
+                <select
+                  aria-label="Filter by minimum rating"
+                  value={ratingFilter}
+                  onChange={(e) => setRatingFilter(Number(e.target.value) || 0)}
+                  className="h-8.5 px-2.5 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+                >
+                  <option value={0}>All Ratings</option>
+                  <option value={5}>5 ★</option>
+                  <option value={4}>4+ ★</option>
+                  <option value={3}>3+ ★</option>
+                  <option value={2}>2+ ★</option>
+                  <option value={1}>1+ ★</option>
+                </select>
+
+                {availableTags.length > 0 && (
+                  <select
+                    aria-label="Filter by tag"
+                    value={tagFilter}
+                    onChange={(e) => setTagFilter(e.target.value)}
+                    className="h-8.5 px-2.5 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer max-w-[140px]"
+                  >
+                    <option value="all">All Tags</option>
+                    {availableTags.map((entry) => (
+                      <option key={entry.tag} value={entry.tag}>
+                        #{entry.tag} ({entry.count})
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 <button
                   type="button"
@@ -1380,6 +1675,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                     <option value="size">Size</option>
                     <option value="resolution">Resolution</option>
                     <option value="aspect">Aspect</option>
+                    <option value="rating">Rating</option>
                     <option value="folder">Folder</option>
                   </select>
                   <button
@@ -1527,7 +1823,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                     : `Select Visible (${visibleItems.length})`}
                 </button>
                 {selectionStats.count > 0 && (
-                  <>
+                  <span className="inline-flex items-center gap-1.5 animate-fadeIn">
                     <span
                       data-testid="folder-selection-summary"
                       className="font-mono tabular-nums text-slate-700 dark:text-slate-200 font-medium"
@@ -1544,7 +1840,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                     >
                       Clear
                     </button>
-                  </>
+                  </span>
                 )}
 
                 {actionTargets.length > 0 && (
@@ -1674,28 +1970,112 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
             </div>
           </div>
 
-          {/* Empty Filter State / Gallery Marquee Container */}
-          {visibleItems.length === 0 ? (
-            <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-10 text-center space-y-3">
-              <p className="text-sm font-semibold text-[#111113] dark:text-[#F4F4F6]">
-                No images match the current filter criteria.
-              </p>
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+          {/* Folder Tree Sidebar + Nested Subfolder Cards, Media Gallery & Other Files */}
+          <div
+            className={`grid grid-cols-1 gap-5 items-start ${
+              showFolderSidebar ? 'lg:grid-cols-[248px_minmax(0,1fr)]' : ''
+            }`}
+          >
+            {showFolderSidebar && (
+              <motion.div
+                initial={{ opacity: 0, x: -10 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="min-w-0"
               >
-                Reset Filters
-              </button>
-            </div>
-          ) : (
-            <div
-              ref={galleryContainerRef}
-              data-testid="folder-marquee-zone"
-              onMouseDown={handleContainerMouseDown}
-              onClickCapture={handleContainerClickCapture}
-              className={`p-2 -m-2 rounded-2xl ${isDraggingMarquee ? 'select-none' : ''}`}
-            >
+                <FolderTreeSidebar
+                  root={folderTree}
+                  currentFolderPath={currentFolderPath}
+                  browseMode={browseMode}
+                  expandedPaths={expandedFolderPaths}
+                  ariaLabel="Local folder structure"
+                  allLabel={hasNonImageMedia ? 'All Media' : 'All Photos'}
+                  onSelectFolder={handleNavigateFolder}
+                  onSelectAllFlat={() => handleChangeBrowseMode('flat')}
+                  onToggleExpand={handleToggleExpandFolder}
+                  onExpandAll={handleExpandAllFolders}
+                  onCollapseAll={handleCollapseAllFolders}
+                />
+              </motion.div>
+            )}
+
+            <div className="min-w-0 space-y-5">
+              {isReadingFolder && (
+                <div className="fv-surface border border-blue-500/25 rounded-xl px-4 py-3 space-y-2" role="status" aria-live="polite">
+                  <div className="flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>Loading files and folders…</span>
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-blue-500/15 fv-loading-bar" />
+                </div>
+              )}
+              {browseMode === 'folders' && visibleChildFolders.length > 0 && (
+                <FolderCardGrid
+                  testId="local-folder-grid"
+                  folders={visibleChildFolders}
+                  onOpenFolder={handleNavigateFolder}
+                />
+              )}
+
+              {visibleItems.length === 0 ? (
+                visibleChildFolders.length === 0 && visibleOtherFiles.length === 0 ? (
+                  <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-10 text-center space-y-3">
+                    <p className="text-sm font-semibold text-[#111113] dark:text-[#F4F4F6]">
+                      {activeFiltersApplied
+                        ? 'No items match the current filter criteria.'
+                        : 'This folder has no media files directly inside.'}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {activeFiltersApplied && (
+                        <button
+                          type="button"
+                          onClick={handleResetFilters}
+                          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
+                      {browseMode === 'folders' && currentFolderPath && (
+                        <button
+                          type="button"
+                          onClick={() => handleNavigateFolder('')}
+                          className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60 transition-colors cursor-pointer"
+                        >
+                          Back to Root Folder
+                        </button>
+                      )}
+                      {browseMode === 'folders' && (
+                        <button
+                          type="button"
+                          onClick={() => handleChangeBrowseMode('flat')}
+                          className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60 transition-colors cursor-pointer"
+                        >
+                          View All Flat
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : null
+              ) : (
+                <div className="space-y-2.5">
+                  {browseMode === 'folders' && visibleChildFolders.length > 0 && (
+                    <h2 className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 px-0.5">
+                      {includeNestedInFolder || hasAttributeOrSearchFilter
+                        ? `Matching ${hasNonImageMedia ? 'Items' : 'Photos'}`
+                        : `${hasNonImageMedia ? 'Items' : 'Photos'} in this Folder`}{' '}
+                      <span className="font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+                        ({visibleItems.length})
+                      </span>
+                    </h2>
+                  )}
+
+                  <div
+                    ref={galleryContainerRef}
+                    data-testid="folder-marquee-zone"
+                    onMouseDown={handleContainerMouseDown}
+                    onClickCapture={handleContainerClickCapture}
+                    className={`p-2 -m-2 rounded-2xl ${isDraggingMarquee ? 'select-none' : ''}`}
+                  >
               {layoutMode === 'grid' ? (
                 /* GRID VIEW */
                 <div
@@ -1971,40 +2351,54 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   </table>
                 </div>
               )}
-            </div>
-          )}
+                  </div>
+                </div>
+              )}
 
-          <MarqueeSelectionBox
-            box={dragBox}
-            selectedCount={selectedIds.size}
-            modifier={activeModifier}
-          />
+              {visibleOtherFiles.length > 0 && (
+                <LocalOtherFilesSection
+                  files={visibleOtherFiles}
+                  showFolderColumn={
+                    browseMode === 'flat' ||
+                    includeNestedInFolder ||
+                    hasAttributeOrSearchFilter
+                  }
+                />
+              )}
 
-          {/* Progressive batch loader sentinel for large directories */}
-          {hasMoreToRender && (
-            <div
-              ref={loadMoreSentinelRef}
-              className="flex items-center justify-center gap-3 py-4 text-xs text-zinc-500 dark:text-zinc-400"
-            >
-              <span className="font-mono tabular-nums">
-                Showing {renderedCount} of {visibleItems.length}
-              </span>
-              <button
-                type="button"
-                onClick={() => setVisibleLimit((prev) => prev + 120)}
-                className="px-3.5 py-1.5 rounded-lg bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500 transition-colors cursor-pointer"
-              >
-                Load More
-              </button>
-              <button
-                type="button"
-                onClick={() => setVisibleLimit(visibleItems.length)}
-                className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors cursor-pointer"
-              >
-                Show All ({visibleItems.length})
-              </button>
+              <MarqueeSelectionBox
+                box={dragBox}
+                selectedCount={selectedIds.size}
+                modifier={activeModifier}
+              />
+
+              {/* Progressive batch loader sentinel for large directories */}
+              {hasMoreToRender && (
+                <div
+                  ref={loadMoreSentinelRef}
+                  className="flex items-center justify-center gap-3 py-4 text-xs text-zinc-500 dark:text-zinc-400"
+                >
+                  <span className="font-mono tabular-nums">
+                    Showing {renderedCount} of {visibleItems.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleLimit((prev) => prev + 120)}
+                    className="px-3.5 py-1.5 rounded-lg bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500 transition-colors cursor-pointer"
+                  >
+                    Load More
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleLimit(visibleItems.length)}
+                    className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors cursor-pointer"
+                  >
+                    Show All ({visibleItems.length})
+                  </button>
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </>
       )}
 
@@ -2018,6 +2412,9 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         onSelectItem={(next) => setLightboxItemId(next.id)}
         onToggleSelect={(id) => handleToggleSelect(id)}
         onToggleStar={handleToggleStar}
+        onSetRating={handleSetRating}
+        onSetTags={handleSetTags}
+        availableTags={availableTags}
         onRotateItem={handleRotateItem}
         onMediaMetadata={handleMediaMetadata}
         onSendToImageEditor={

@@ -7,6 +7,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   FlipHorizontal2,
   RotateCcw,
   Upload,
@@ -41,6 +42,7 @@ interface VideoPlayerSettingsMenuProps {
   onSetLoopA: () => void;
   onSetLoopB: () => void;
   onClearLoopAB: () => void;
+  onSaveLoopAsMarker?: () => void;
   adjustments: VideoAdjustments;
   onChangeAdjustments: (next: VideoAdjustments) => void;
   onResetAdjustments: () => void;
@@ -59,6 +61,7 @@ const SHORTCUT_ROWS: Array<{ keys: string; label: string }> = [
   { keys: '↑ / ↓', label: 'Volume ±5%' },
   { keys: 'M', label: 'Mute / unmute' },
   { keys: '< / >', label: 'Speed down / up' },
+  { keys: 'B', label: 'Add bookmark at time' },
   { keys: 'F', label: 'Toggle fullscreen' },
   { keys: 'A', label: 'Cycle aspect fit' },
   { keys: 'C', label: 'Toggle captions' },
@@ -81,6 +84,7 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
   onSetLoopA,
   onSetLoopB,
   onClearLoopAB,
+  onSaveLoopAsMarker,
   adjustments,
   onChangeAdjustments,
   onResetAdjustments,
@@ -285,6 +289,16 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                   Clear
                 </button>
               </div>
+              {onSaveLoopAsMarker && loopA !== null && loopB !== null && loopB > loopA + 0.1 && (
+                <button
+                  type="button"
+                  onClick={onSaveLoopAsMarker}
+                  className="w-full h-7 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  <span>Save A-B Range as Clip Marker</span>
+                </button>
+              )}
             </div>
 
             {/* Auto-play Next */}

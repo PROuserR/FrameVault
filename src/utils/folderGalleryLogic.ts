@@ -29,7 +29,8 @@ export type GallerySortField =
   | 'size'
   | 'resolution'
   | 'aspect'
-  | 'folder';
+  | 'folder'
+  | 'rating';
 
 export type GallerySortDirection = 'asc' | 'desc';
 
@@ -56,6 +57,8 @@ export interface FolderGalleryItem {
   lastModified: number;
   format: string;
   starred: boolean;
+  rating?: number; // 0 = unrated, 1..5 stars
+  tags?: string[]; // Normalized custom tags
   rotationDeg: number; // 0 | 90 | 180 | 270
   mediaKind?: GalleryMediaKind; // Defaults to 'image' when omitted
   durationSec?: number;
@@ -67,6 +70,8 @@ export interface FolderGalleryFilterOptions {
   subfolder: string; // 'all' or specific subfolder
   orientation: GalleryOrientationFilter;
   favoritesOnly: boolean;
+  minRating?: number; // 0 = any rating, 1..5 = rating >= minRating
+  tagFilter?: string; // 'all' or specific tag (case-insensitive)
   formatFilter?: string; // 'all' or uppercase format like 'JPG', 'PNG', 'WEBP', 'MP4'
   mediaKindFilter?: GalleryMediaKindFilter;
   onlyHumanFaces?: boolean;
@@ -293,10 +298,17 @@ export function filterFolderGalleryItems(
   const q = options.query.trim().toLowerCase();
   const formatFilter = (options.formatFilter || 'all').trim().toUpperCase();
   const mediaKindFilter = options.mediaKindFilter || 'all';
+  const minRating = Math.max(0, Math.min(5, Math.round(options.minRating || 0)));
+  const tagFilter = (options.tagFilter || 'all').trim().replace(/^#+/, '').toLowerCase();
   return items.filter((item) => {
     const kind = getGalleryMediaKind(item);
     if (mediaKindFilter !== 'all' && kind !== mediaKindFilter) return false;
     if (options.favoritesOnly && !item.starred) return false;
+    if (minRating > 0 && (item.rating || 0) < minRating) return false;
+    if (tagFilter && tagFilter !== 'all') {
+      const hasTag = Array.isArray(item.tags) && item.tags.some((t) => t.toLowerCase() === tagFilter);
+      if (!hasTag) return false;
+    }
     if (options.onlyHumanFaces) {
       if (kind !== 'image') return false;
       const scan = options.faceScanMap?.[item.id];
@@ -313,7 +325,8 @@ export function filterFolderGalleryItems(
       }
     }
     if (q) {
-      const hay = `${item.filename} ${item.relativePath} ${item.subfolder} ${item.format} ${kind}`.toLowerCase();
+      const tagsText = Array.isArray(item.tags) && item.tags.length > 0 ? ` ${item.tags.join(' ')}` : '';
+      const hay = `${item.filename} ${item.relativePath} ${item.subfolder} ${item.format} ${kind}${tagsText}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -346,6 +359,10 @@ export function sortFolderGalleryItems(
         const ra = a.height > 0 ? a.width / a.height : 1;
         const rb = b.height > 0 ? b.width / b.height : 1;
         cmp = ra - rb;
+        break;
+      }
+      case 'rating': {
+        cmp = (a.rating || 0) - (b.rating || 0);
         break;
       }
       case 'folder': {
@@ -663,6 +680,8 @@ export function hasActiveGalleryFilters(options: {
   mediaKindFilter?: GalleryMediaKindFilter;
   orientation: GalleryOrientationFilter;
   favoritesOnly: boolean;
+  minRating?: number;
+  tagFilter?: string;
   onlyHumanFaces?: boolean;
 }): boolean {
   if ((options.query || '').trim().length > 0) return true;
@@ -671,6 +690,8 @@ export function hasActiveGalleryFilters(options: {
   if (options.formatFilter && options.formatFilter.toLowerCase() !== 'all') return true;
   if (options.orientation && options.orientation !== 'all') return true;
   if (Boolean(options.favoritesOnly)) return true;
+  if ((options.minRating || 0) > 0) return true;
+  if (options.tagFilter && options.tagFilter.toLowerCase() !== 'all') return true;
   if (Boolean(options.onlyHumanFaces)) return true;
   return false;
 }
@@ -688,7 +709,10 @@ export function toggleListSortColumn(
     };
   }
   const defaultDesc =
-    clickedField === 'size' || clickedField === 'resolution' || clickedField === 'date';
+    clickedField === 'size' ||
+    clickedField === 'resolution' ||
+    clickedField === 'date' ||
+    clickedField === 'rating';
   return {
     field: clickedField,
     direction: defaultDesc ? 'desc' : 'asc',

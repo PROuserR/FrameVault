@@ -42,6 +42,7 @@ import {
 } from './workspaceTransferHelpers';
 
 export type SettingsSectionId =
+  | 'account'
   | 'appearance'
   | 'ai-engines'
   | 'export-presets'
@@ -60,6 +61,23 @@ export interface SettingsSectionMeta {
 }
 
 export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
+  {
+    id: 'account',
+    title: 'Account & Sync',
+    subtitle: 'Optional local SQLite account to save and restore your settings, presets, and gallery tags',
+    keywords: [
+      'account',
+      'login',
+      'auth',
+      'sqlite',
+      'database',
+      'profile',
+      'sync',
+      'register',
+      'password',
+      'sign in',
+    ],
+  },
   {
     id: 'appearance',
     title: 'Appearance & Themes',

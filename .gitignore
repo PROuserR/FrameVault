@@ -15,3 +15,8 @@ __pycache__/
 .vscode/
 .idea/
 models/
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+

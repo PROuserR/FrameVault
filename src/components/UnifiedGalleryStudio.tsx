@@ -14,10 +14,18 @@ import type { ScrapedImage } from '../utils/scraperLogic';
 export type GallerySourceId = 'local' | 'smb';
 
 const PanelFallback = () => (
-  <div className="fv-surface rounded-2xl p-6 min-h-[260px] flex items-center justify-center">
-    <div className="flex items-center gap-2.5 text-xs font-mono text-[#71717A] dark:text-[#A1A1AA]">
-      <span className="w-2 h-2 rounded-full bg-[#2F6BFF] animate-pulse" />
-      <span>Loading gallery source...</span>
+  <div className="fv-surface rounded-2xl p-6 min-h-[260px] space-y-5">
+    <div className="flex items-center justify-between gap-4">
+      <div className="space-y-2">
+        <div className="h-5 w-36 rounded-lg fv-shimmer" />
+        <div className="h-3 w-64 max-w-[70vw] rounded fv-shimmer" />
+      </div>
+      <div className="h-9 w-28 rounded-xl fv-shimmer shrink-0" />
+    </div>
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {Array.from({ length: 4 }).map((_, idx) => (
+        <div key={idx} className="aspect-[4/3] rounded-xl fv-shimmer" />
+      ))}
     </div>
   </div>
 );
@@ -151,7 +159,7 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
         role="tabpanel"
         aria-labelledby="gallery-source-tab-local"
         hidden={activeSource !== 'local'}
-        className={activeSource === 'local' ? 'block' : 'hidden'}
+        className={activeSource === 'local' ? 'block animate-panel-enter' : 'hidden'}
       >
         {visitedSources.has('local') && (
           <FolderGalleryStudio
@@ -174,7 +182,7 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
         role="tabpanel"
         aria-labelledby="gallery-source-tab-smb"
         hidden={activeSource !== 'smb'}
-        className={activeSource === 'smb' ? 'block' : 'hidden'}
+        className={activeSource === 'smb' ? 'block animate-panel-enter' : 'hidden'}
       >
         {visitedSources.has('smb') && (
           <SmbGalleryStudio

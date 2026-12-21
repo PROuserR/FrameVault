@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import type { FolderGalleryItem } from './folderGalleryLogic';
 import {
   buildFolderTree,
+  buildLocalFolderSeeds,
+  collectAllExpandableFolderPaths,
+  collectVisibleOtherFiles,
   countFolderTreeNodes,
+  extractLocalFileExtension,
   filterChildFoldersByQuery,
   filterItemsForFolderView,
   findFolderNode,
@@ -258,4 +262,76 @@ test('buildFolderTree excludes video and audio items from folder coverUrls mosai
   assert.equal(trips.totalCount, 3);
   assert.deepEqual(trips.coverUrls, ['/thumb/i1.webp']);
   assert.deepEqual(tree.coverUrls, ['/thumb/i1.webp']);
+});
+
+test('extractLocalFileExtension handles standard, multi-dot, dotfiles, and extensionless files', () => {
+  assert.equal(extractLocalFileExtension('notes.txt'), 'TXT');
+  assert.equal(extractLocalFileExtension('archive/spec.v2.pdf'), 'PDF');
+  assert.equal(extractLocalFileExtension('README'), 'FILE');
+  assert.equal(extractLocalFileExtension('.gitignore'), 'FILE');
+  assert.equal(extractLocalFileExtension('trailing.'), 'FILE');
+});
+
+test('buildLocalFolderSeeds sums non-media bytes with media bytes and reveals non-media-only nested folders', () => {
+  const media = [makeItem('1', 'photo.jpg', '2026', 1000)];
+  const otherFiles = [
+    { filename: 'notes.txt', ext: 'TXT', subfolder: '2026', sizeBytes: 250 },
+    { filename: 'spec.pdf', ext: 'PDF', subfolder: 'Docs/Specs', sizeBytes: 500 },
+    { filename: 'data.json', ext: 'JSON', subfolder: 'Docs/Specs', sizeBytes: 300 },
+  ];
+
+  const tree = buildFolderTree(media, 'LocalRoot', buildLocalFolderSeeds(otherFiles));
+  assert.equal(tree.totalCount, 1);
+  assert.equal(tree.totalOtherFileCount, 3);
+  assert.equal(tree.totalBytes, 2050);
+
+  const year = findFolderNode(tree, '2026');
+  assert.ok(year);
+  assert.equal(year.directCount, 1);
+  assert.equal(year.directOtherFileCount, 1);
+  assert.equal(year.totalBytes, 1250);
+
+  const specs = findFolderNode(tree, 'Docs/Specs');
+  assert.ok(specs);
+  assert.equal(specs.directCount, 0);
+  assert.equal(specs.totalOtherFileCount, 2);
+  assert.equal(specs.totalBytes, 800);
+  assert.equal(formatFolderMetaSummary(specs), '2 files');
+
+  const expandable = collectAllExpandableFolderPaths(tree);
+  assert.deepEqual(Array.from(expandable).sort(), ['', 'Docs']);
+});
+
+test('collectVisibleOtherFiles filters direct, nested, flat, and search queries accurately', () => {
+  const otherFiles = [
+    { filename: 'readme.txt', ext: 'TXT', subfolder: '' },
+    { filename: 'lighting.md', ext: 'MD', subfolder: '2026' },
+    { filename: 'camera_list.csv', ext: 'CSV', subfolder: '2026/Light & Glass' },
+    { filename: 'contract.pdf', ext: 'PDF', subfolder: 'Docs' },
+  ];
+
+  assert.deepEqual(
+    collectVisibleOtherFiles(otherFiles, { currentFolderPath: '', mode: 'folders' }).map((f) => f.filename),
+    ['readme.txt']
+  );
+  assert.deepEqual(
+    collectVisibleOtherFiles(otherFiles, { currentFolderPath: '2026', mode: 'folders' }).map((f) => f.filename),
+    ['lighting.md']
+  );
+  assert.deepEqual(
+    collectVisibleOtherFiles(otherFiles, {
+      currentFolderPath: '2026',
+      mode: 'folders',
+      includeNestedInFolder: true,
+    }).map((f) => f.filename),
+    ['lighting.md', 'camera_list.csv']
+  );
+  assert.deepEqual(
+    collectVisibleOtherFiles(otherFiles, {
+      currentFolderPath: '2026',
+      mode: 'flat',
+      query: 'csv',
+    }).map((f) => f.filename),
+    ['camera_list.csv']
+  );
 });

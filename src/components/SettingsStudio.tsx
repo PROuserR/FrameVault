@@ -108,6 +108,7 @@ import {
   resetSettingsScope,
 } from '../utils/settingsConfigLogic';
 import { LlmProviderPanel } from './LlmProviderPanel';
+import { LocalAccountCard } from './LocalAccountCard';
 import type { WorkspaceTabId } from './Header';
 
 interface SettingsStudioProps {
@@ -671,6 +672,26 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
             Show All Settings
           </button>
         </section>
+      )}
+
+      {/* SECTION 0: OPTIONAL LOCAL SQLITE ACCOUNT & PROFILE SYNC */}
+      {visibleSectionIds.has('account') && (
+        <LocalAccountCard
+          onApplyTheme={onChangeThemeConfig}
+          onApplySidebarCollapsed={(collapsed) => {
+            if (collapsed !== isSidebarCollapsed) onToggleSidebarCollapsed();
+          }}
+          onApplyCapturePreviews={(show) => {
+            if (show !== showCapturePreviews) onToggleCapturePreviews();
+          }}
+          onApplyRelayUrl={onRelayUrlChange}
+          onProfileSynced={() => {
+            setExportPresets(loadBatchExportPresets());
+            setActiveExportPreset(getActiveExportPreset());
+            setStorageVersion((t) => t + 1);
+          }}
+          onNotify={onNotify}
+        />
       )}
 
       {/* SECTION 1: APPEARANCE & THEMES */}

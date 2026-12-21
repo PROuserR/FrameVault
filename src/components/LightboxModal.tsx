@@ -129,9 +129,11 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [image, onClose, onNavigate, onSetTriage, onSetRating, triageFlag, starRating]);
 
-  // Reset state on image change without triggering a duplicate network probe
+  const activeImageId = image?.id ?? null;
+
+  // Reset state only when switching to a different image ID
   useEffect(() => {
-    if (image) {
+    if (activeImageId) {
       setZoomLevel(1);
       setShowComparison(false);
       setIsCopied(false);
@@ -139,7 +141,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
       setCandidateIdx(0);
       setIsImageLoading(true);
     }
-  }, [image]);
+  }, [activeImageId]);
 
   const activeFullSrc = image ? candidateUrls[candidateIdx] || image.fullUrl : '';
   const displayedSrc = image ? (showComparison ? image.thumbnailUrl : activeFullSrc) : '';
@@ -232,7 +234,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             )}
 
             <div
-              className="relative transition-transform duration-200 ease-out flex items-center justify-center max-w-full max-h-full"
+              className="relative flex items-center justify-center max-w-full max-h-full"
               style={{ transform: `scale(${zoomLevel})` }}
             >
               <img

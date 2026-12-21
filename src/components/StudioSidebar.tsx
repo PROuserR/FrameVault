@@ -298,7 +298,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
                     )}
                     <div className="relative z-10 flex items-center gap-2.5 min-w-0">
                       <Icon
-                        className={`w-4 h-4 shrink-0 transition-colors duration-150 ${
+                        className={`w-4 h-4 shrink-0 transition-[color,transform] duration-150 group-hover:scale-105 ${
                           isActive
                             ? 'text-blue-600 dark:text-blue-400'
                             : 'text-[#71717A] dark:text-[#7E808D] group-hover:text-[#111113] dark:group-hover:text-slate-200'

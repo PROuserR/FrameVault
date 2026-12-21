@@ -6,6 +6,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ChevronDown,
   ChevronRight,
@@ -26,6 +27,7 @@ import {
   getParentFolderPath,
   type FolderBrowseMode,
   type FolderTreeNode,
+  type LocalOtherFileRecord,
 } from '../utils/folderTreeLogic';
 import { formatGalleryDate } from '../utils/folderGalleryLogic';
 import {
@@ -63,7 +65,7 @@ const FolderCoverTile: React.FC<FolderCoverTileProps> = ({ src, alt }) => {
       loading="lazy"
       decoding="async"
       onError={() => setFailed(true)}
-      className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+      className="w-full h-full object-cover"
     />
   );
 };
@@ -140,6 +142,10 @@ export interface FolderBreadcrumbBarProps {
   currentHasSubfolders: boolean;
   showSidebar: boolean;
   totalCount: number;
+  ariaLabel?: string;
+  itemNoun?: string;
+  nestedToggleLabel?: string;
+  nestedToggleShortLabel?: string;
   onToggleSidebar: () => void;
   onNavigateFolder: (path: string) => void;
   onChangeBrowseMode: (mode: FolderBrowseMode) => void;
@@ -154,6 +160,10 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
   currentHasSubfolders,
   showSidebar,
   totalCount,
+  ariaLabel = 'Folder breadcrumbs',
+  itemNoun = 'photos',
+  nestedToggleLabel = 'Show nested photos',
+  nestedToggleShortLabel = 'Nested',
   onToggleSidebar,
   onNavigateFolder,
   onChangeBrowseMode,
@@ -196,7 +206,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
             </button>
 
             <nav
-              aria-label="SMB folder breadcrumbs"
+              aria-label={ariaLabel}
               className="flex items-center gap-0.5 overflow-x-auto min-w-0 py-0.5"
             >
               {breadcrumbs.map((crumb, idx) => {
@@ -235,7 +245,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
           <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 min-w-0 px-1">
             <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
             <span className="font-semibold text-[#111113] dark:text-[#F4F4F6] truncate">
-              All photos in {rootLabel}
+              All {itemNoun} in {rootLabel}
             </span>
             <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
               · {totalCount}
@@ -253,8 +263,8 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
               onChange={onToggleIncludeNested}
               className="accent-blue-600"
             />
-            <span className="sm:hidden">Nested</span>
-            <span className="hidden sm:inline">Show nested photos</span>
+            <span className="sm:hidden">{nestedToggleShortLabel}</span>
+            <span className="hidden sm:inline">{nestedToggleLabel}</span>
           </label>
         )}
 
@@ -263,32 +273,38 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
           aria-label="Folder organization mode"
           className="inline-flex p-0.5 rounded-lg bg-[#EEEEEC] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0"
         >
-          <button
-            type="button"
-            onClick={() => onChangeBrowseMode('folders')}
-            aria-pressed={browseMode === 'folders'}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-              browseMode === 'folders'
-                ? 'bg-white dark:bg-[#1E1E26] text-[#111113] dark:text-white shadow-xs'
-                : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'
-            }`}
-          >
-            <FolderTree className="w-3.5 h-3.5" />
-            <span>By Folder</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeBrowseMode('flat')}
-            aria-pressed={browseMode === 'flat'}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-              browseMode === 'flat'
-                ? 'bg-white dark:bg-[#1E1E26] text-[#111113] dark:text-white shadow-xs'
-                : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span>All Flat</span>
-          </button>
+          {(
+            [
+              { id: 'folders', label: 'By Folder', icon: FolderTree },
+              { id: 'flat', label: 'All Flat', icon: LayoutGrid },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => {
+            const active = browseMode === id;
+            const pillId = `folder-browse-mode-${ariaLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onChangeBrowseMode(id)}
+                aria-pressed={active}
+                className={`relative inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer fv-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  active
+                    ? 'text-[#111113] dark:text-white'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId={pillId}
+                    transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.8 }}
+                    className="absolute inset-0 rounded-md bg-white dark:bg-[#1E1E26] shadow-xs pointer-events-none"
+                  />
+                )}
+                <Icon className="relative z-10 w-3.5 h-3.5" />
+                <span className="relative z-10">{label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -300,9 +316,13 @@ interface FolderTreeSidebarProps {
   currentFolderPath: string;
   browseMode: FolderBrowseMode;
   expandedPaths: Set<string>;
+  ariaLabel?: string;
+  allLabel?: string;
   onSelectFolder: (path: string) => void;
   onSelectAllFlat: () => void;
   onToggleExpand: (path: string) => void;
+  onExpandAll?: () => void;
+  onCollapseAll?: () => void;
 }
 
 export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
@@ -310,10 +330,16 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
   currentFolderPath,
   browseMode,
   expandedPaths,
+  ariaLabel = 'Folder structure',
+  allLabel = 'All Photos',
   onSelectFolder,
   onSelectAllFlat,
   onToggleExpand,
+  onExpandAll,
+  onCollapseAll,
 }) => {
+  const treePillId = `folder-tree-active-${ariaLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
   const renderNode = (node: FolderTreeNode): React.ReactNode => {
     const hasChildren = node.children.length > 0;
     const isExpanded = expandedPaths.has(node.path);
@@ -323,51 +349,58 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
     return (
       <li key={node.path || '__root__'} role="treeitem" aria-expanded={hasChildren ? isExpanded : undefined} aria-selected={isActive}>
         <div
-          className={`flex items-center gap-0.5 pr-2 py-1 rounded-lg transition-colors ${
+          className={`relative flex items-center gap-0.5 pr-2 py-1 rounded-lg transition-colors duration-150 ${
             isActive
-              ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+              ? 'text-blue-700 dark:text-blue-300'
               : 'text-zinc-700 dark:text-zinc-300 hover:bg-[#EEEEEC] dark:hover:bg-white/[0.05]'
           }`}
           style={{ paddingLeft: `${6 + indentPx}px` }}
         >
+          {isActive && (
+            <motion.span
+              layoutId={treePillId}
+              transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
+              className="absolute inset-0 rounded-lg bg-blue-50 dark:bg-blue-950/45 pointer-events-none"
+            />
+          )}
           {hasChildren ? (
             <button
               type="button"
               onClick={() => onToggleExpand(node.path)}
               aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${node.name}`}
-              className="w-5 h-5 inline-flex items-center justify-center rounded hover:bg-black/5 dark:hover:bg-white/10 text-zinc-400 hover:text-[#111113] dark:hover:text-white shrink-0 cursor-pointer"
+              className="relative z-10 w-5 h-5 inline-flex items-center justify-center rounded hover:bg-black/5 dark:hover:bg-white/10 text-zinc-400 hover:text-[#111113] dark:hover:text-white shrink-0 cursor-pointer fv-press"
             >
-              {isExpanded ? (
-                <ChevronDown className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
-              )}
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-150 ease-out ${
+                  isExpanded ? 'rotate-0' : '-rotate-90'
+                }`}
+              />
             </button>
           ) : (
-            <span className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <span className="relative z-10 w-5 h-5 shrink-0" aria-hidden="true" />
           )}
 
           <button
             type="button"
             onClick={() => onSelectFolder(node.path)}
-            className="flex-1 min-w-0 flex items-center justify-between gap-2 py-0.5 text-left text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+            className="relative z-10 flex-1 min-w-0 flex items-center justify-between gap-2 py-0.5 text-left text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
           >
             <span className="flex items-center gap-1.5 min-w-0">
               {isActive || (hasChildren && isExpanded) ? (
                 <FolderOpen
-                  className={`w-3.5 h-3.5 shrink-0 ${
+                  className={`w-3.5 h-3.5 shrink-0 transition-colors duration-150 ${
                     isActive ? 'text-blue-600 dark:text-blue-400' : 'text-zinc-500 dark:text-zinc-400'
                   }`}
                 />
               ) : (
-                <Folder className="w-3.5 h-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                <Folder className="w-3.5 h-3.5 shrink-0 text-zinc-400 dark:text-zinc-500 transition-colors duration-150" />
               )}
               <span className={`truncate ${isActive ? 'font-semibold' : 'font-medium'}`}>
                 {node.name}
               </span>
             </span>
             <span
-              className={`font-mono tabular-nums text-[11px] shrink-0 ${
+              className={`font-mono tabular-nums text-[11px] shrink-0 transition-colors duration-150 ${
                 isActive ? 'text-blue-700 dark:text-blue-300' : 'text-zinc-400 dark:text-zinc-500'
               }`}
               title={`${node.totalCount} photo(s)${node.totalOtherFileCount ? `, ${node.totalOtherFileCount} other file(s)` : ''} inside ${node.name}`}
@@ -382,7 +415,7 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
         </div>
 
         {hasChildren && isExpanded && (
-          <ul role="group" className="mt-0.5 space-y-0.5">
+          <ul role="group" className="mt-0.5 space-y-0.5 fv-tree-branch">
             {node.children.map((child) => renderNode(child))}
           </ul>
         )}
@@ -392,16 +425,42 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
 
   return (
     <aside
-      aria-label="Share folder structure"
+      aria-label={ariaLabel}
       className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-3 lg:sticky lg:top-4 self-start max-h-[70vh] overflow-y-auto"
     >
-      <div className="flex items-center justify-between px-2 pb-2 mb-2 border-b border-[#E2E2DF]/70 dark:border-white/[0.06]">
-        <span className="text-xs font-semibold text-[#111113] dark:text-[#F4F4F6]">
-          Folder Structure
-        </span>
-        <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-          {root.totalCount}
-        </span>
+      <div className="px-2 pb-2 mb-2 border-b border-[#E2E2DF]/70 dark:border-white/[0.06] space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] whitespace-nowrap">
+            Folder Structure
+          </span>
+          <span
+            className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0"
+            title={`${root.totalCount} media item(s)${root.totalOtherFileCount ? `, ${root.totalOtherFileCount} other file(s)` : ''}`}
+          >
+            {root.totalCount}
+          </span>
+        </div>
+        {onExpandAll && onCollapseAll && root.children.some((c) => c.children.length > 0) && (
+          <div className="flex items-center gap-2 text-[11px] font-medium">
+            <button
+              type="button"
+              onClick={onExpandAll}
+              className="text-zinc-500 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
+              title="Expand all nested folders"
+            >
+              Expand all
+            </button>
+            <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={onCollapseAll}
+              className="text-zinc-500 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
+              title="Collapse all nested folders"
+            >
+              Collapse all
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="space-y-1">
@@ -422,7 +481,7 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
                   : 'text-zinc-400 dark:text-zinc-500'
               }`}
             />
-            <span className="truncate">All Photos</span>
+            <span className="truncate">{allLabel}</span>
           </span>
           <span className="font-mono tabular-nums text-[11px] opacity-80">{root.totalCount}</span>
         </button>
@@ -437,12 +496,17 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
 
 interface FolderCardGridProps {
   folders: FolderTreeNode[];
+  testId?: string;
   onOpenFolder: (path: string) => void;
 }
 
 const FOLDER_CARDS_INITIAL_BATCH = 48;
 
-export const FolderCardGrid: React.FC<FolderCardGridProps> = ({ folders, onOpenFolder }) => {
+export const FolderCardGrid: React.FC<FolderCardGridProps> = ({
+  folders,
+  testId = 'smb-folder-grid',
+  onOpenFolder,
+}) => {
   const [visibleFoldersLimit, setVisibleFoldersLimit] = useState<number>(FOLDER_CARDS_INITIAL_BATCH);
 
   useEffect(() => {
@@ -463,7 +527,7 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({ folders, onOpenF
       </div>
 
       <div
-        data-testid="smb-folder-grid"
+        data-testid={testId}
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"
       >
         {renderedFolders.map((folder) => {
@@ -474,7 +538,7 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({ folders, onOpenF
               type="button"
               onClick={() => onOpenFolder(folder.path)}
               aria-label={`Open folder ${folder.name} (${metaText})`}
-              className="group text-left fv-surface border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 rounded-xl overflow-hidden transition-transform duration-150 ease-out hover:-translate-y-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="group text-left fv-surface border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 transition-colors rounded-xl overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
               <div className="aspect-[16/10] bg-[#EEEEEC] dark:bg-[#09090B] overflow-hidden border-b border-[#E2E2DF]/70 dark:border-white/[0.06] relative">
                 <FolderMosaicPreview node={folder} />
@@ -492,11 +556,17 @@ export const FolderCardGrid: React.FC<FolderCardGridProps> = ({ folders, onOpenF
                     {folder.name}
                   </span>
                 </div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums truncate">
-                  {metaText}
-                  {folder.totalBytes > 0 ? ` · ${formatBytesCompact(folder.totalBytes)}` : ''}
-                  {folder.folderTruncated ? ' · partial' : ''}
-                </p>
+                <div className="flex items-baseline justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
+                  <span className="truncate">
+                    {metaText}
+                    {folder.folderTruncated ? ' · partial' : ''}
+                  </span>
+                  {folder.totalBytes > 0 && (
+                    <span className="shrink-0 text-zinc-400 dark:text-zinc-500">
+                      {formatBytesCompact(folder.totalBytes)}
+                    </span>
+                  )}
+                </div>
               </div>
             </button>
           );
@@ -543,7 +613,7 @@ export const OtherFilesSection: React.FC<OtherFilesSectionProps> = ({
   const remaining = Math.max(0, files.length - renderedFiles.length);
 
   return (
-    <section aria-label="Other files in folder" className="space-y-2.5">
+    <section aria-label="Other files in folder" className="space-y-2.5 animate-fadeIn">
       <h2 className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 px-0.5">
         Other Files <span className="font-mono tabular-nums text-zinc-400 dark:text-zinc-500">({files.length})</span>
       </h2>
@@ -596,6 +666,112 @@ export const OtherFilesSection: React.FC<OtherFilesSectionProps> = ({
                       </a>
                     ) : (
                       <span className="text-[11px] text-zinc-400 font-mono">Demo</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {remaining > 0 && (
+        <div className="pt-1 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setVisibleLimit((prev) => prev + OTHER_FILES_INITIAL_BATCH)}
+            className="px-4 py-1.5 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] transition-colors cursor-pointer"
+          >
+            Load Next {Math.min(OTHER_FILES_INITIAL_BATCH, remaining)} Files ({remaining} remaining)
+          </button>
+        </div>
+      )}
+    </section>
+  );
+};
+
+interface LocalOtherFilesSectionProps {
+  files: LocalOtherFileRecord[];
+  showFolderColumn?: boolean;
+}
+
+export const LocalOtherFilesSection: React.FC<LocalOtherFilesSectionProps> = ({
+  files,
+  showFolderColumn = false,
+}) => {
+  const [visibleLimit, setVisibleLimit] = useState<number>(OTHER_FILES_INITIAL_BATCH);
+
+  useEffect(() => {
+    setVisibleLimit(OTHER_FILES_INITIAL_BATCH);
+  }, [files.length]);
+
+  if (files.length === 0) return null;
+
+  const renderedFiles = files.slice(0, visibleLimit);
+  const remaining = Math.max(0, files.length - renderedFiles.length);
+
+  return (
+    <section aria-label="Other files in folder" data-testid="local-other-files" className="space-y-2.5 animate-fadeIn">
+      <h2 className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 px-0.5">
+        Other Files <span className="font-mono tabular-nums text-zinc-400 dark:text-zinc-500">({files.length})</span>
+      </h2>
+
+      <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                <th className="py-2 pl-4 pr-3">File</th>
+                {showFolderColumn && (
+                  <th className="py-2 px-3 hidden sm:table-cell">Folder</th>
+                )}
+                <th className="py-2 px-3 hidden sm:table-cell">Type</th>
+                <th className="py-2 px-3 hidden md:table-cell">Size</th>
+                <th className="py-2 px-3 hidden lg:table-cell">Modified</th>
+                <th className="py-2 pl-3 pr-4 text-right">Save</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] text-xs">
+              {renderedFiles.map((file) => (
+                <tr
+                  key={file.id}
+                  className="hover:bg-[#F6F6F4] dark:hover:bg-white/[0.03] transition-colors"
+                >
+                  <td className="py-2 pl-4 pr-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <span className="font-medium text-[#111113] dark:text-[#F4F4F6] truncate max-w-[260px]">
+                        {file.filename}
+                      </span>
+                    </div>
+                  </td>
+                  {showFolderColumn && (
+                    <td className="py-2 px-3 hidden sm:table-cell text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+                      {file.subfolder || 'Root'}
+                    </td>
+                  )}
+                  <td className="py-2 px-3 hidden sm:table-cell font-mono text-zinc-500 dark:text-zinc-400">
+                    {file.ext}
+                  </td>
+                  <td className="py-2 px-3 hidden md:table-cell font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {formatBytesCompact(file.sizeBytes)}
+                  </td>
+                  <td className="py-2 px-3 hidden lg:table-cell font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {formatGalleryDate(file.lastModified)}
+                  </td>
+                  <td className="py-2 pl-3 pr-4 text-right">
+                    {file.downloadUrl ? (
+                      <a
+                        href={file.downloadUrl}
+                        download={file.filename}
+                        aria-label={`Download ${file.filename}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F6F6F4] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 text-[11px] font-semibold text-[#111113] dark:text-[#F4F4F6] transition-colors"
+                      >
+                        <Download className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                        <span>Save</span>
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-zinc-400 font-mono">Local</span>
                     )}
                   </td>
                 </tr>

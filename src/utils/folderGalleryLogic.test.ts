@@ -584,5 +584,76 @@ test('media player helpers detect video/audio formats, MIME types, durations, an
   );
 });
 
+test('filterFolderGalleryItems and sortFolderGalleryItems support 5-star ratings and custom tags', () => {
+  const taggedItems: FolderGalleryItem[] = [
+    { ...SAMPLE_ITEMS[0], rating: 5, tags: ['editorial', 'hero'] },
+    { ...SAMPLE_ITEMS[1], rating: 3, tags: ['editorial', 'studio'] },
+    { ...SAMPLE_ITEMS[2], rating: 0, tags: ['draft'] },
+  ];
 
+  // Min rating filter
+  assert.deepEqual(
+    filterFolderGalleryItems(taggedItems, {
+      query: '',
+      subfolder: 'all',
+      orientation: 'all',
+      favoritesOnly: false,
+      minRating: 4,
+    }).map((i) => i.id),
+    ['1']
+  );
 
+  // Tag filter (case-insensitive & ignores leading #)
+  assert.deepEqual(
+    filterFolderGalleryItems(taggedItems, {
+      query: '',
+      subfolder: 'all',
+      orientation: 'all',
+      favoritesOnly: false,
+      tagFilter: '#Editorial',
+    }).map((i) => i.id),
+    ['1', '2']
+  );
+
+  // Text query matches custom tags
+  assert.deepEqual(
+    filterFolderGalleryItems(taggedItems, {
+      query: 'draft',
+      subfolder: 'all',
+      orientation: 'all',
+      favoritesOnly: false,
+    }).map((i) => i.id),
+    ['3']
+  );
+
+  // Rating sort descending places highest rated first
+  assert.deepEqual(
+    sortFolderGalleryItems(taggedItems, 'rating', 'desc').map((i) => i.id),
+    ['1', '2', '3']
+  );
+
+  assert.equal(
+    hasActiveGalleryFilters({
+      query: '',
+      subfolder: 'all',
+      orientation: 'all',
+      favoritesOnly: false,
+      minRating: 3,
+    }),
+    true
+  );
+  assert.equal(
+    hasActiveGalleryFilters({
+      query: '',
+      subfolder: 'all',
+      orientation: 'all',
+      favoritesOnly: false,
+      tagFilter: 'editorial',
+    }),
+    true
+  );
+  assert.deepEqual(toggleListSortColumn('name', 'asc', 'rating'), {
+    field: 'rating',
+    direction: 'desc',
+  });
+});

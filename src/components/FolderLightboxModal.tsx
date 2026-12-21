@@ -29,6 +29,8 @@ import {
   Layers,
   Check,
   Music,
+  Tag,
+  Plus,
 } from 'lucide-react';
 import {
   FolderGalleryItem,
@@ -43,9 +45,18 @@ import {
   getGalleryMediaKind,
   isLightboxTapGesture,
 } from '../utils/folderGalleryLogic';
+import {
+  loadPlayerPreferences,
+  savePlayerPreferences,
+} from '../utils/mediaPlayerState';
 import { LightboxMediaPlayer } from './LightboxMediaPlayer';
 import { VideoPosterThumb } from './VideoPosterThumb';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
+import {
+  normalizeGalleryTags,
+  parseTagInput,
+  type GalleryTagCount,
+} from '../utils/galleryMetadataStore';
 import type { FaceScanResult } from '../utils/scraperLogic';
 
 type LightboxMatte = 'obsidian' | 'slate' | 'paper';
@@ -59,6 +70,9 @@ interface FolderLightboxModalProps {
   onSelectItem: (item: FolderGalleryItem) => void;
   onToggleSelect?: (id: string) => void;
   onToggleStar: (id: string) => void;
+  onSetRating?: (id: string, rating: number) => void;
+  onSetTags?: (id: string, tags: string[]) => void;
+  availableTags?: GalleryTagCount[];
   onRotateItem: (id: string) => void;
   onSendToImageEditor?: (item: FolderGalleryItem) => void;
   onSendToGifMaker?: (item: FolderGalleryItem) => void;
@@ -78,6 +92,9 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   onSelectItem,
   onToggleSelect,
   onToggleStar,
+  onSetRating,
+  onSetTags,
+  availableTags,
   onRotateItem,
   onSendToImageEditor,
   onSendToGifMaker,
@@ -98,6 +115,13 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   const [isSlideshow, setIsSlideshow] = useState<boolean>(false);
   const [autoPlayNext, setAutoPlayNext] = useState<boolean>(true);
   const [matte, setMatte] = useState<LightboxMatte>('obsidian');
+  const [tagDraft, setTagDraft] = useState<string>('');
+  useEffect(() => {
+    setAutoPlayNext(loadPlayerPreferences().autoPlayNext);
+  }, []);
+  useEffect(() => {
+    setTagDraft('');
+  }, [item?.id]);
   const [stageBounds, setStageBounds] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -184,9 +208,11 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
     });
   };
 
+  const activeItemId = item?.id ?? null;
+
   // Reset transient state when lightbox closes so reopening always starts clean
   useEffect(() => {
-    if (!item) {
+    if (!isOpen) {
       setIsUiHidden(false);
       setShowHiddenHint(false);
       setShowInfo(false);
@@ -208,7 +234,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
         historyPushedRef.current = false;
       }
     }
-  }, [item]);
+  }, [isOpen]);
 
   useEffect(() => {
     return () => {
@@ -249,39 +275,49 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
     onSelectItem(items[nextIdx]);
   };
 
-  // Reset zoom, pan & swipe offset whenever active item changes, center filmstrip thumb, and preload neighbors
-  useEffect(() => {
+  const [trackedItemId, setTrackedItemId] = useState<string | null>(activeItemId);
+  if (trackedItemId !== activeItemId) {
+    setTrackedItemId(activeItemId);
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setSwipeOffset({ x: 0, y: 0 });
     setIsSwiping(false);
+  }
+
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  // Scroll active filmstrip thumb into view and preload neighbors when active item ID changes
+  useEffect(() => {
+    if (!activeItemId) return;
     activeThumbRef.current?.scrollIntoView({
-      behavior: 'smooth',
+      behavior: 'auto',
       block: 'nearest',
       inline: 'center',
     });
     activeMobileThumbRef.current?.scrollIntoView({
-      behavior: 'smooth',
+      behavior: 'auto',
       block: 'nearest',
       inline: 'center',
     });
-    if (!item || items.length <= 1 || typeof Image === 'undefined') return;
-    const idx = items.findIndex((i) => i.id === item.id);
+    const list = itemsRef.current;
+    if (list.length <= 1 || typeof Image === 'undefined') return;
+    const idx = list.findIndex((i) => i.id === activeItemId);
     if (idx === -1) return;
     const neighborIndices = [
-      (idx + 1) % items.length,
-      (idx - 1 + items.length) % items.length,
+      (idx + 1) % list.length,
+      (idx - 1 + list.length) % list.length,
     ];
     for (const ni of neighborIndices) {
       if (ni === idx) continue;
-      const target = items[ni];
+      const target = list[ni];
       if (target?.previewUrl && getGalleryMediaKind(target) === 'image') {
         const preloader = new Image();
         preloader.decoding = 'async';
         preloader.src = target.previewUrl;
       }
     }
-  }, [item, items]);
+  }, [activeItemId]);
 
   // Slideshow timer (3 seconds per slide, skipped while viewing video/audio so media finishes naturally)
   useEffect(() => {
@@ -379,16 +415,21 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (isMediaPlayback) return;
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    setZoom((prev) => {
-      const next = clampLightboxZoom(prev * factor);
-      if (next <= 1.01) setPan({ x: 0, y: 0 });
-      return next;
-    });
-  };
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || !isOpen || isMediaPlayback) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      setZoom((prev) => {
+        const next = clampLightboxZoom(prev * factor);
+        if (next <= 1.01) setPan({ x: 0, y: 0 });
+        return next;
+      });
+    };
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, [isOpen, isMediaPlayback]);
 
   const getPinchDistance = (map: Map<number, { x: number; y: number }>) => {
     const pts = Array.from(map.values());
@@ -628,6 +669,29 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   const effectiveTx = pan.x + swipeOffset.x;
   const effectiveTy = pan.y + swipeOffset.y;
 
+  const currentRating = Math.max(0, Math.min(5, Math.round(item?.rating || 0)));
+  const currentTags = Array.isArray(item?.tags) ? item!.tags : [];
+  const suggestedTags = (availableTags || [])
+    .map((entry) => entry.tag)
+    .filter((tag) => !currentTags.includes(tag))
+    .slice(0, 8);
+
+  const handleAddTagsFromDraft = () => {
+    if (!item || !onSetTags) return;
+    const incoming = parseTagInput(tagDraft);
+    if (incoming.length === 0) return;
+    onSetTags(item.id, normalizeGalleryTags([...currentTags, ...incoming]));
+    setTagDraft('');
+  };
+
+  const handleRemoveTag = (tagToRemove: string) => {
+    if (!item || !onSetTags) return;
+    onSetTags(
+      item.id,
+      currentTags.filter((t) => t !== tagToRemove)
+    );
+  };
+
   const inspectorBody = item ? (
     <>
       <div>
@@ -644,6 +708,123 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {(onSetRating || onSetTags) && (
+          <div className="mb-4 pb-3 border-b border-white/[0.08] space-y-3">
+            {onSetRating && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-semibold text-zinc-400">Rating</span>
+                  {currentRating > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onSetRating(item.id, 0)}
+                      className="text-[10px] font-medium text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-1" role="group" aria-label="Star rating">
+                  {[1, 2, 3, 4, 5].map((starValue) => {
+                    const active = starValue <= currentRating;
+                    return (
+                      <button
+                        key={starValue}
+                        type="button"
+                        onClick={() =>
+                          onSetRating(item.id, currentRating === starValue ? 0 : starValue)
+                        }
+                        aria-label={`Rate ${starValue} star${starValue === 1 ? '' : 's'}`}
+                        aria-pressed={currentRating === starValue}
+                        className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-amber-500/15 border-amber-400/50 text-amber-400'
+                            : 'bg-white/[0.04] border-white/[0.08] text-zinc-500 hover:text-amber-300 hover:border-amber-400/40'
+                        }`}
+                      >
+                        <Star className={`w-4 h-4 ${active ? 'fill-amber-400' : ''}`} />
+                      </button>
+                    );
+                  })}
+                  <span className="ml-1.5 text-[11px] font-mono tabular-nums text-zinc-400">
+                    {currentRating > 0 ? `${currentRating}/5` : 'Unrated'}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {onSetTags && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400">
+                  <Tag className="w-3 h-3" />
+                  <span>Tags</span>
+                </div>
+                {currentTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {currentTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/35 text-[11px] font-medium text-blue-200"
+                      >
+                        <span>#{tag}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTag(tag)}
+                          aria-label={`Remove tag ${tag}`}
+                          className="text-blue-200/80 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleAddTagsFromDraft();
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={tagDraft}
+                    onChange={(e) => setTagDraft(e.target.value)}
+                    placeholder="Add tag (comma-separated)"
+                    aria-label="Add custom tags"
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#09090B] border border-white/[0.12] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Add tags"
+                    disabled={!tagDraft.trim()}
+                    className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add</span>
+                  </button>
+                </form>
+                {suggestedTags.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {suggestedTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() =>
+                          onSetTags(item.id, normalizeGalleryTags([...currentTags, tag]))
+                        }
+                        className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[10px] font-medium text-zinc-300 cursor-pointer"
+                      >
+                        + #{tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <dl className="space-y-2.5 text-xs">
           <div className="flex justify-between gap-3 py-1.5 border-b border-white/[0.06]">
             <dt className="text-zinc-400">Type</dt>
@@ -1047,7 +1228,6 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           <div className="flex-1 flex min-h-0 overflow-hidden relative">
             <div
               ref={stageRef}
-              onWheel={handleWheel}
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
@@ -1079,7 +1259,13 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                   isUiHidden={isUiHidden}
                   hasMultipleItems={items.length > 1}
                   autoPlayNext={autoPlayNext}
-                  onToggleAutoPlayNext={() => setAutoPlayNext((v) => !v)}
+                  onToggleAutoPlayNext={() =>
+                    setAutoPlayNext((v) => {
+                      const next = !v;
+                      savePlayerPreferences({ autoPlayNext: next });
+                      return next;
+                    })
+                  }
                   onEndedNext={() => navigateBy(1)}
                   onPrevItem={() => navigateBy(-1)}
                   onNextItem={() => navigateBy(1)}
@@ -1098,46 +1284,33 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                   }}
                 />
               ) : (
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={item.id}
-                    initial={{ opacity: 0, scale: 0.985 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.985 }}
-                    transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-                    className="w-full h-full min-w-0 min-h-0 flex items-center justify-center pointer-events-none"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    {(() => {
-                      const isQuarterTurn = Math.abs(item.rotationDeg) % 180 !== 0;
-                      const hasBounds = stageBounds.w > 0 && stageBounds.h > 0;
-                      return (
-                        <img
-                          src={item.previewUrl}
-                          alt={item.filename}
-                          referrerPolicy="no-referrer"
-                          draggable={false}
-                          style={{
-                            transform: `translate3d(${effectiveTx}px, ${effectiveTy}px, 0) scale(${effectiveScale}) rotate(${item.rotationDeg}deg)`,
-                            ...(hasBounds
-                              ? {
-                                  maxWidth: isQuarterTurn ? stageBounds.h : stageBounds.w,
-                                  maxHeight: isQuarterTurn ? stageBounds.w : stageBounds.h,
-                                }
-                              : {}),
-                          }}
-                          className={`${
-                            hasBounds ? '' : 'max-w-full max-h-full '
-                          }w-auto h-auto object-contain rounded shadow-2xl pointer-events-none ${
-                            isDragging || isSwiping
-                              ? ''
-                              : 'transition-transform duration-180 ease-out'
-                          }`}
-                        />
-                      );
-                    })()}
-                  </motion.div>
-                </AnimatePresence>
+                <div className="w-full h-full min-w-0 min-h-0 flex items-center justify-center pointer-events-none">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {(() => {
+                    const isQuarterTurn = Math.abs(item.rotationDeg) % 180 !== 0;
+                    const hasBounds = stageBounds.w > 0 && stageBounds.h > 0;
+                    return (
+                      <img
+                        src={item.previewUrl}
+                        alt={item.filename}
+                        referrerPolicy="no-referrer"
+                        draggable={false}
+                        style={{
+                          transform: `translate3d(${effectiveTx}px, ${effectiveTy}px, 0) scale(${effectiveScale}) rotate(${item.rotationDeg}deg)`,
+                          ...(hasBounds
+                            ? {
+                                maxWidth: isQuarterTurn ? stageBounds.h : stageBounds.w,
+                                maxHeight: isQuarterTurn ? stageBounds.w : stageBounds.h,
+                              }
+                            : {}),
+                        }}
+                        className={`${
+                          hasBounds ? '' : 'max-w-full max-h-full '
+                        }w-auto h-auto object-contain rounded shadow-2xl pointer-events-none`}
+                      />
+                    );
+                  })()}
+                </div>
               )}
 
               {/* Desktop Prev / Next Overlay Navigation (mobile uses touch swipe gestures) */}

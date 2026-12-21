@@ -6,6 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowDown,
   ArrowDownWideNarrow,
@@ -94,6 +95,15 @@ import {
 } from '../utils/smbGalleryLogic';
 import { getVirtualSmbDemoExhibition } from '../utils/smbDemoFixture';
 import { resolveFolderItemBlob } from '../utils/folderThumbnailCache';
+import {
+  buildSmbMetaScope,
+  extractAvailableTags,
+  hydrateItemsWithMetadata,
+  setGalleryItemRating,
+  setGalleryItemStarred,
+  setGalleryItemTags,
+  setGalleryItemsStarredBatch,
+} from '../utils/galleryMetadataStore';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
 import {
   classifyResolution,
@@ -237,6 +247,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [orientationFilter, setOrientationFilter] =
     useState<GalleryOrientationFilter>('all');
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
+  const [ratingFilter, setRatingFilter] = useState<number>(0);
+  const [tagFilter, setTagFilter] = useState<string>('all');
   const [browseMode, setBrowseMode] = useState<FolderBrowseMode>('folders');
   const [currentFolderPath, setCurrentFolderPath] = useState<string>('');
   const [includeNestedInFolder, setIncludeNestedInFolder] = useState<boolean>(false);
@@ -248,6 +260,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [lightboxItemId, setLightboxItemId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState<number>(60);
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
+  const itemsRef = useRef<FolderGalleryItem[]>([]);
+  itemsRef.current = items;
+  const metaScopeRef = useRef<string>('smb:default');
 
   // Collapse folder sidebar by default on narrow mobile screens to preserve viewport space
   useEffect(() => {
@@ -416,6 +431,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     setMediaKindFilter('all');
     setOrientationFilter('all');
     setFavoritesOnly(false);
+    setRatingFilter(0);
+    setTagFilter('all');
   }, []);
 
   const handleUncInputChange = (val: string) => {
@@ -715,9 +732,12 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             it.subfolder.toLowerCase().includes(cleanFilter)
           );
         }
-        const demoTree = buildFolderTree(demoItems, activeShare);
+        const demoScope = buildSmbMetaScope(demo.device.hostname, activeShare);
+        metaScopeRef.current = demoScope;
+        const hydratedDemoItems = hydrateItemsWithMetadata(demoItems, demoScope);
+        const demoTree = buildFolderTree(hydratedDemoItems, activeShare);
         setSessionId(`virtual-${activeShare}`);
-        setItems(demoItems);
+        setItems(hydratedDemoItems);
         setOtherFiles([]);
         setRemoteFolders([]);
         setConnectedUnc(formatSmbUncPath(demo.device.hostname, activeShare, subPath));
@@ -782,10 +802,13 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         coverUrls: f.coverPaths?.map((p) => buildSmbThumbnailUrl(sid, p)),
       }));
 
-      const mountedTree = buildFolderTree(mapped, activeShare, seeds);
+      const smbScope = buildSmbMetaScope(activeHost, activeShare);
+      metaScopeRef.current = smbScope;
+      const hydratedMapped = hydrateItemsWithMetadata(mapped, smbScope);
+      const mountedTree = buildFolderTree(hydratedMapped, activeShare, seeds);
       const totalFolderCount = countFolderTreeNodes(mountedTree);
       setSessionId(sid);
-      setItems(mapped);
+      setItems(hydratedMapped);
       setOtherFiles(fileRecords);
       setRemoteFolders(folderRecords);
       setConnectedUnc(formatSmbUncPath(activeHost, activeShare, subPath));
@@ -940,8 +963,35 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   };
 
   const handleToggleStar = useCallback((id: string) => {
+    const target = itemsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    const nextStarred = !target.starred;
+    setGalleryItemStarred(metaScopeRef.current, target, nextStarred);
     setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, starred: !item.starred } : item))
+      prev.map((item) => (item.id === id ? { ...item, starred: nextStarred } : item))
+    );
+  }, []);
+
+  const handleSetRating = useCallback((id: string, rating: number) => {
+    const target = itemsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    const safeRating = Math.max(0, Math.min(5, Math.round(rating)));
+    setGalleryItemRating(metaScopeRef.current, target, safeRating);
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, rating: safeRating > 0 ? safeRating : undefined } : item
+      )
+    );
+  }, []);
+
+  const handleSetTags = useCallback((id: string, tags: string[]) => {
+    const target = itemsRef.current.find((item) => item.id === id);
+    if (!target) return;
+    setGalleryItemTags(metaScopeRef.current, target, tags);
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, tags: tags.length > 0 ? tags : undefined } : item
+      )
     );
   }, []);
 
@@ -1044,14 +1094,18 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     setVisibleLimit(60);
   }, []);
 
+  const availableTags = useMemo(() => extractAvailableTags(items), [items]);
+
   const hasAttributeOrSearchFilter = useMemo(
     () =>
       Boolean(searchQuery.trim()) ||
       formatFilter !== 'all' ||
       mediaKindFilter !== 'all' ||
       orientationFilter !== 'all' ||
-      favoritesOnly,
-    [searchQuery, formatFilter, mediaKindFilter, orientationFilter, favoritesOnly]
+      favoritesOnly ||
+      ratingFilter > 0 ||
+      tagFilter !== 'all',
+    [searchQuery, formatFilter, mediaKindFilter, orientationFilter, favoritesOnly, ratingFilter, tagFilter]
   );
 
   const visibleChildFolders = useMemo(() => {
@@ -1077,6 +1131,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       mediaKindFilter,
       orientation: orientationFilter,
       favoritesOnly,
+      minRating: ratingFilter,
+      tagFilter,
     });
     return sortFolderGalleryItems(filtered, sortField, sortDirection);
   }, [
@@ -1092,6 +1148,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     mediaKindFilter,
     orientationFilter,
     favoritesOnly,
+    ratingFilter,
+    tagFilter,
     sortField,
     sortDirection,
   ]);
@@ -1171,8 +1229,10 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         mediaKindFilter,
         orientation: orientationFilter,
         favoritesOnly,
+        minRating: ratingFilter,
+        tagFilter,
       }),
-    [searchQuery, subfolderFilter, formatFilter, mediaKindFilter, orientationFilter, favoritesOnly]
+    [searchQuery, subfolderFilter, formatFilter, mediaKindFilter, orientationFilter, favoritesOnly, ratingFilter, tagFilter]
   );
 
   const selectionStats = useMemo(
@@ -1216,8 +1276,10 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     if (actionTargets.length === 0) return;
     const targetSet = new Set(actionTargets.map((it) => it.id));
     const allStarred = actionTargets.every((it) => it.starred);
+    const nextStarred = !allStarred;
+    setGalleryItemsStarredBatch(metaScopeRef.current, actionTargets, nextStarred);
     setItems((prev) =>
-      prev.map((it) => (targetSet.has(it.id) ? { ...it, starred: !allStarred } : it))
+      prev.map((it) => (targetSet.has(it.id) ? { ...it, starred: nextStarred } : it))
     );
   };
 
@@ -1924,6 +1986,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 <span>{isConnecting ? 'Mounting SMB Share...' : 'Connect & Open Online Gallery'}</span>
               </button>
             </div>
+            {isConnecting && (
+              <div className="h-1 w-full rounded-full bg-blue-500/15 fv-loading-bar" role="status" aria-label="Loading SMB share" />
+            )}
           </div>
         </div>
       )}
@@ -1956,7 +2021,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search photos or folder..."
+                    placeholder="Search name or tag..."
                     aria-label="Search remote SMB images"
                     className="w-full h-8.5 pl-8 pr-7 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
@@ -2037,6 +2102,36 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                   <span className="font-mono tabular-nums">{starredCount}</span>
                 </button>
 
+                <select
+                  aria-label="Filter by minimum rating"
+                  value={ratingFilter}
+                  onChange={(e) => setRatingFilter(Number(e.target.value) || 0)}
+                  className="h-8.5 px-2.5 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+                >
+                  <option value={0}>All Ratings</option>
+                  <option value={5}>5 ★</option>
+                  <option value={4}>4+ ★</option>
+                  <option value={3}>3+ ★</option>
+                  <option value={2}>2+ ★</option>
+                  <option value={1}>1+ ★</option>
+                </select>
+
+                {availableTags.length > 0 && (
+                  <select
+                    aria-label="Filter by tag"
+                    value={tagFilter}
+                    onChange={(e) => setTagFilter(e.target.value)}
+                    className="h-8.5 px-2.5 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer max-w-[140px]"
+                  >
+                    <option value="all">All Tags</option>
+                    {availableTags.map((entry) => (
+                      <option key={entry.tag} value={entry.tag}>
+                        #{entry.tag} ({entry.count})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 {activeFiltersApplied && (
                   <button
                     type="button"
@@ -2063,6 +2158,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                     <option value="size">Size</option>
                     <option value="resolution">Resolution</option>
                     <option value="aspect">Aspect Ratio</option>
+                    <option value="rating">Rating</option>
                     <option value="folder">Folder</option>
                   </select>
                   <button
@@ -2340,18 +2436,34 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             }`}
           >
             {showFolderSidebar && (
-              <FolderTreeSidebar
-                root={folderTree}
-                currentFolderPath={currentFolderPath}
-                browseMode={browseMode}
-                expandedPaths={expandedFolderPaths}
-                onSelectFolder={handleNavigateFolder}
-                onSelectAllFlat={() => handleChangeBrowseMode('flat')}
-                onToggleExpand={handleToggleExpandFolder}
-              />
+              <motion.div
+                initial={{ opacity: 0, x: -10 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="min-w-0"
+              >
+                <FolderTreeSidebar
+                  root={folderTree}
+                  currentFolderPath={currentFolderPath}
+                  browseMode={browseMode}
+                  expandedPaths={expandedFolderPaths}
+                  onSelectFolder={handleNavigateFolder}
+                  onSelectAllFlat={() => handleChangeBrowseMode('flat')}
+                  onToggleExpand={handleToggleExpandFolder}
+                />
+              </motion.div>
             )}
 
             <div className="min-w-0 space-y-5">
+              {isLoadingFolder && (
+                <div className="fv-surface border border-blue-500/25 rounded-xl px-4 py-3 space-y-2" role="status" aria-live="polite">
+                  <div className="flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>Loading folder contents…</span>
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-blue-500/15 fv-loading-bar" />
+                </div>
+              )}
               {browseMode === 'folders' && currentFolderNode.folderTruncated && !isVirtualDemo && (
                 <div className="fv-surface border border-blue-500/30 bg-blue-50/40 dark:bg-blue-950/20 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-zinc-700 dark:text-zinc-300">
@@ -2753,6 +2865,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           onSelectItem={(next) => setLightboxItemId(next.id)}
           onToggleSelect={(id) => handleToggleSelect(id)}
           onToggleStar={handleToggleStar}
+          onSetRating={handleSetRating}
+          onSetTags={handleSetTags}
+          availableTags={availableTags}
           onRotateItem={handleRotateItem}
           onMediaMetadata={handleMediaMetadata}
           onSendToImageEditor={

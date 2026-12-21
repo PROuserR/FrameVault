@@ -2,7 +2,6 @@
 
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import { motion } from 'motion/react';
 import {
   Download,
   Maximize2,
@@ -239,15 +238,7 @@ const GalleryCard: React.FC<GalleryCardProps> = React.memo(({
   };
 
   return (
-    <motion.article
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{
-        duration: 0.22,
-        delay: Math.min(cardIndex, 11) * 0.022,
-        ease: [0.16, 1, 0.3, 1],
-      }}
-      whileHover={{ y: -2 }}
+    <article
       data-selectable-id={img.id}
       data-selected={isSelected ? 'true' : 'false'}
       data-triage={triageFlag || 'none'}
@@ -332,7 +323,7 @@ const GalleryCard: React.FC<GalleryCardProps> = React.memo(({
                   });
                 }}
                 onError={advanceFallback}
-                className={`w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300 ease-out ${
+                className={`w-full h-full object-cover ${
                   isLoaded ? 'opacity-100' : 'opacity-0'
                 }`}
               />
@@ -604,7 +595,7 @@ const GalleryCard: React.FC<GalleryCardProps> = React.memo(({
           </div>
         </div>
       </div>
-    </motion.article>
+    </article>
   );
 });
 

@@ -30,6 +30,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Scaling,
+  Bookmark,
 } from 'lucide-react';
 import {
   formatMediaDuration,
@@ -60,11 +61,30 @@ import {
   computeScaledPreviewSize,
   computeSeekPreviewBucketKey,
 } from '../utils/videoPreviewLogic';
+import {
+  buildMediaStorageKey,
+  clearPlaybackPosition,
+  computeMarkerTickPercents,
+  createBookmarkMarker,
+  createClipMarker,
+  deleteMediaMarker,
+  loadMediaMarkers,
+  loadPlaybackPosition,
+  loadPlayerPreferences,
+  saveMediaMarker,
+  savePlaybackPosition,
+  savePlayerPreferences,
+  shouldResumePosition,
+  type MediaMarker,
+} from '../utils/mediaPlayerState';
 import { VideoPlayerSettingsMenu } from './VideoPlayerSettingsMenu';
 import { VideoGifExtractorModal } from './VideoGifExtractorModal';
+import { MediaMarkersPopover } from './MediaMarkersPopover';
 
 const FRAME_STEP_SEC = 1 / 30;
 const FULLSCREEN_IDLE_HIDE_MS = 2800;
+const POSITION_SAVE_INTERVAL_MS = 2000;
+const RESUME_CHIP_TIMEOUT_MS = 6000;
 
 interface LightboxMediaPlayerProps {
   item: FolderGalleryItem;
@@ -139,11 +159,27 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [markersOpen, setMarkersOpen] = useState<boolean>(false);
   const [gifModalOpen, setGifModalOpen] = useState<boolean>(false);
+  const [gifOverrideRange, setGifOverrideRange] = useState<{ start: number; end: number } | null>(
+    null
+  );
   const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
   const [subtitleName, setSubtitleName] = useState<string | null>(null);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState<boolean>(true);
   const [activeCueText, setActiveCueText] = useState<string>('');
+
+  // Persisted preferences, per-file resume position & bookmarks/clip markers
+  const prefsHydratedRef = useRef<boolean>(false);
+  const mediaKey = useMemo(() => buildMediaStorageKey(item), [item]);
+  const mediaKeyRef = useRef<string>(mediaKey);
+  const latestTimeRef = useRef<number>(0);
+  const latestDurationRef = useRef<number>(item.durationSec || 0);
+  const lastSavedPosAtRef = useRef<number>(0);
+  const appliedResumeForKeyRef = useRef<string | null>(null);
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [resumeChipSec, setResumeChipSec] = useState<number | null>(null);
+  const [markers, setMarkers] = useState<MediaMarker[]>([]);
 
   // Seek hover preview tooltip + live frame thumbnail cache
   const scrubVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -157,6 +193,80 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
   const [hudMessage, setHudMessage] = useState<string | null>(null);
 
   const isEffectiveFullscreen = isNativeFullscreen || isCinemaFullscreen;
+
+  // Hydrate persisted player preferences once on mount (SSR-safe)
+  useEffect(() => {
+    const prefs = loadPlayerPreferences();
+    setVolume(prefs.volume);
+    setIsMuted(prefs.isMuted);
+    setPlaybackRate(prefs.playbackRate);
+    setIsLooping(prefs.isLooping);
+    setShowRemaining(prefs.showRemaining);
+    setFitMode(prefs.fitMode);
+    if (mediaRef.current) {
+      mediaRef.current.volume = prefs.volume;
+      mediaRef.current.muted = prefs.isMuted;
+      mediaRef.current.playbackRate = prefs.playbackRate;
+      mediaRef.current.loop = prefs.isLooping;
+    }
+    prefsHydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    mediaKeyRef.current = mediaKey;
+  }, [mediaKey]);
+
+  useEffect(() => {
+    latestTimeRef.current = currentTime;
+  }, [currentTime]);
+
+  useEffect(() => {
+    latestDurationRef.current = duration;
+  }, [duration]);
+
+  const dismissResumeChip = useCallback(() => {
+    setResumeChipSec(null);
+    if (resumeTimerRef.current) {
+      clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+  }, []);
+
+  const persistCurrentPosition = useCallback(
+    (force = false, timeOverride?: number, durOverride?: number) => {
+      const now = Date.now();
+      if (!force && now - lastSavedPosAtRef.current < POSITION_SAVE_INTERVAL_MS) return;
+      const t = timeOverride ?? latestTimeRef.current;
+      const d = durOverride ?? latestDurationRef.current;
+      if (d > 0) {
+        savePlaybackPosition(mediaKeyRef.current, t, d, undefined, now);
+        lastSavedPosAtRef.current = now;
+      }
+    },
+    []
+  );
+
+  const tryRestoreResumePosition = useCallback(
+    (el: HTMLVideoElement | HTMLAudioElement, dur: number) => {
+      const key = mediaKeyRef.current;
+      if (!key || appliedResumeForKeyRef.current === key || dur <= 0) return;
+      const saved = loadPlaybackPosition(key);
+      appliedResumeForKeyRef.current = key;
+      if (saved && shouldResumePosition(saved.timeSec, dur)) {
+        const clamped = clampMediaTime(saved.timeSec, dur);
+        el.currentTime = clamped;
+        setCurrentTime(clamped);
+        latestTimeRef.current = clamped;
+        setResumeChipSec(clamped);
+        if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = setTimeout(() => {
+          setResumeChipSec(null);
+          resumeTimerRef.current = null;
+        }, RESUME_CHIP_TIMEOUT_MS);
+      }
+    },
+    []
+  );
 
   const showHud = useCallback((msg: string) => {
     setHudMessage(msg);
@@ -175,9 +285,18 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
 
   useEffect(() => {
     return () => {
+      // Flush last watched position when leaving the lightbox/player
+      if (latestDurationRef.current > 0) {
+        savePlaybackPosition(
+          mediaKeyRef.current,
+          latestTimeRef.current,
+          latestDurationRef.current
+        );
+      }
       if (hudTimerRef.current) clearTimeout(hudTimerRef.current);
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current);
+      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
       if (scrubVideoRef.current) {
         try {
           scrubVideoRef.current.pause();
@@ -229,13 +348,13 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       clearTimeout(idleTimerRef.current);
       idleTimerRef.current = null;
     }
-    if (isEffectiveFullscreen && isPlaying && !settingsOpen && !gifModalOpen) {
+    if (isEffectiveFullscreen && isPlaying && !settingsOpen && !markersOpen && !gifModalOpen) {
       idleTimerRef.current = setTimeout(() => {
         setFsControlsVisible(false);
         idleTimerRef.current = null;
       }, FULLSCREEN_IDLE_HIDE_MS);
     }
-  }, [isEffectiveFullscreen, isPlaying, settingsOpen, gifModalOpen]);
+  }, [isEffectiveFullscreen, isPlaying, settingsOpen, markersOpen, gifModalOpen]);
 
   useEffect(() => {
     if (!isEffectiveFullscreen) {
@@ -247,10 +366,22 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       return;
     }
     wakeFsControls();
-  }, [isEffectiveFullscreen, isPlaying, settingsOpen, gifModalOpen, wakeFsControls]);
+  }, [isEffectiveFullscreen, isPlaying, settingsOpen, markersOpen, gifModalOpen, wakeFsControls]);
 
-  // Reset per-item playback state when changing items (keep volume/mute/rate/fit preferences)
+  // Reset per-item playback state when changing items (save previous item's position & keep prefs)
   useEffect(() => {
+    const prevKey = mediaKeyRef.current;
+    if (prevKey && prevKey !== mediaKey && latestDurationRef.current > 0) {
+      savePlaybackPosition(prevKey, latestTimeRef.current, latestDurationRef.current);
+    }
+    mediaKeyRef.current = mediaKey;
+    appliedResumeForKeyRef.current = null;
+    lastSavedPosAtRef.current = 0;
+    latestTimeRef.current = 0;
+    latestDurationRef.current = item.durationSec || 0;
+    dismissResumeChip();
+    setMarkers(loadMediaMarkers(mediaKey));
+
     setHasError(false);
     setIsBuffering(false);
     setCurrentTime(0);
@@ -278,7 +409,9 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       scrubVideoRef.current = null;
     }
     setSettingsOpen(false);
+    setMarkersOpen(false);
     setGifModalOpen(false);
+    setGifOverrideRange(null);
     if (subtitleUrlRef.current) {
       URL.revokeObjectURL(subtitleUrlRef.current);
       subtitleUrlRef.current = null;
@@ -287,12 +420,13 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     setSubtitleName(null);
     setActiveCueText('');
 
+    const prefs = loadPlayerPreferences();
     const el = mediaRef.current;
     if (el) {
-      el.volume = volume;
-      el.muted = isMuted;
-      el.playbackRate = playbackRate;
-      el.loop = isLooping;
+      el.volume = prefs.volume;
+      el.muted = prefs.isMuted;
+      el.playbackRate = prefs.playbackRate;
+      el.loop = prefs.isLooping;
       const playPromise = el.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch(() => {
@@ -301,7 +435,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.id, item.previewUrl]);
+  }, [item.id, item.previewUrl, mediaKey]);
 
   // Keep native HTML5 track in 'hidden' mode so browser parses cues without mirroring them on Flip H,
   // and mirror active cue text into a crisp un-flipped HTML caption overlay.
@@ -380,10 +514,14 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       const next = clampMediaTime(timeSec, total);
       el.currentTime = next;
       setCurrentTime(next);
+      latestTimeRef.current = next;
+      if (total > 0 && el.paused) {
+        persistCurrentPosition(true, next, total);
+      }
       if (announce) showHud(announce);
       wakeFsControls();
     },
-    [duration, showHud, wakeFsControls]
+    [duration, persistCurrentPosition, showHud, wakeFsControls]
   );
 
   const seekBy = useCallback(
@@ -507,6 +645,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     setIsMuted((prev) => {
       const next = !prev;
       if (el) el.muted = next;
+      savePlayerPreferences({ isMuted: next });
       showHud(next ? 'Muted' : `Volume ${Math.round(volume * 100)}%`);
       return next;
     });
@@ -518,20 +657,27 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       const val = clampVolume(nextRaw);
       setVolume(val);
       const el = mediaRef.current;
+      let nextMuted = isMuted;
       if (el) {
         el.volume = val;
         if (val > 0 && el.muted) {
           el.muted = false;
           setIsMuted(false);
+          nextMuted = false;
         } else if (val === 0) {
           el.muted = true;
           setIsMuted(true);
+          nextMuted = true;
         }
+      } else if (val === 0) {
+        setIsMuted(true);
+        nextMuted = true;
       }
+      savePlayerPreferences({ volume: val, isMuted: nextMuted });
       if (announce) showHud(val === 0 ? 'Muted' : `Volume ${Math.round(val * 100)}%`);
       wakeFsControls();
     },
-    [showHud, wakeFsControls]
+    [isMuted, showHud, wakeFsControls]
   );
 
   const applyPlaybackRate = useCallback(
@@ -540,6 +686,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       if (mediaRef.current) {
         mediaRef.current.playbackRate = rate;
       }
+      savePlayerPreferences({ playbackRate: rate });
       showHud(`${rate}×`);
       wakeFsControls();
     },
@@ -550,6 +697,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     setIsLooping((prev) => {
       const next = !prev;
       if (mediaRef.current) mediaRef.current.loop = next;
+      savePlayerPreferences({ isLooping: next });
       showHud(next ? 'Loop On' : 'Loop Off');
       return next;
     });
@@ -579,9 +727,76 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     showHud('A-B Cleared');
   }, [showHud]);
 
+  const handleAddBookmark = useCallback(
+    (label?: string) => {
+      const t = mediaRef.current ? mediaRef.current.currentTime : currentTime;
+      const marker = createBookmarkMarker(t, label);
+      const next = saveMediaMarker(mediaKeyRef.current, marker);
+      setMarkers(next);
+      showHud(`Bookmarked · ${formatMediaDuration(t)}`);
+      wakeFsControls();
+    },
+    [currentTime, showHud, wakeFsControls]
+  );
+
+  const handleSaveClipMarker = useCallback(
+    (label?: string) => {
+      if (loopA === null || loopB === null) return;
+      const marker = createClipMarker(loopA, loopB, label);
+      if (!marker) {
+        showHud('Clip range too short');
+        return;
+      }
+      const next = saveMediaMarker(mediaKeyRef.current, marker);
+      setMarkers(next);
+      showHud(`Clip saved · ${formatMediaDuration(marker.timeSec)}–${formatMediaDuration(marker.endSec ?? marker.timeSec)}`);
+      wakeFsControls();
+    },
+    [loopA, loopB, showHud, wakeFsControls]
+  );
+
+  const handleDeleteMarker = useCallback(
+    (markerId: string) => {
+      const next = deleteMediaMarker(mediaKeyRef.current, markerId);
+      setMarkers(next);
+      showHud('Marker removed');
+    },
+    [showHud]
+  );
+
+  const handleLoadClipLoop = useCallback(
+    (marker: MediaMarker) => {
+      if (marker.kind !== 'clip' || typeof marker.endSec !== 'number') return;
+      setLoopA(marker.timeSec);
+      setLoopB(marker.endSec);
+      seekTo(marker.timeSec, `Loop · ${marker.label}`);
+      setMarkersOpen(false);
+    },
+    [seekTo]
+  );
+
+  const handleOpenClipInGif = useCallback(
+    (marker: MediaMarker) => {
+      if (marker.kind !== 'clip' || typeof marker.endSec !== 'number') return;
+      setMarkersOpen(false);
+      setSettingsOpen(false);
+      mediaRef.current?.pause();
+      setGifOverrideRange({ start: marker.timeSec, end: marker.endSec });
+      setGifModalOpen(true);
+    },
+    []
+  );
+
+  const handleStartOver = useCallback(() => {
+    clearPlaybackPosition(mediaKeyRef.current);
+    dismissResumeChip();
+    seekTo(0, 'Started over');
+  }, [dismissResumeChip, seekTo]);
+
   const handleCycleFitMode = useCallback(() => {
     setFitMode((prev) => {
       const next = cycleVideoFitMode(prev);
+      savePlayerPreferences({ fitMode: next });
       showHud(`Fit: ${VIDEO_FIT_MODE_LABELS[next]}`);
       return next;
     });
@@ -753,7 +968,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       if (
         e.key === 'Escape' &&
         (isCinemaFullscreen || isNativeFullscreen || Boolean(document.fullscreenElement)) &&
-        !settingsOpen
+        !settingsOpen &&
+        !markersOpen
       ) {
         e.preventDefault();
         e.stopPropagation();
@@ -817,6 +1033,10 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
         e.preventDefault();
         e.stopPropagation();
         stepFrame(1);
+      } else if (lower === 'b') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleAddBookmark();
       } else if (/^[0-9]$/.test(e.key) && duration > 0) {
         e.preventDefault();
         e.stopPropagation();
@@ -830,12 +1050,14 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     applyPlaybackRate,
     duration,
     exitFullscreen,
+    handleAddBookmark,
     handleCycleFitMode,
     handleToggleSubtitles,
     isCinemaFullscreen,
     isNativeFullscreen,
     isMuted,
     kind,
+    markersOpen,
     playbackRate,
     seekBy,
     seekTo,
@@ -872,6 +1094,10 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
     loopA !== null && safeDuration > 0 ? Math.max(0, Math.min(100, (loopA / safeDuration) * 100)) : null;
   const loopBPct =
     loopB !== null && safeDuration > 0 ? Math.max(0, Math.min(100, (loopB / safeDuration) * 100)) : null;
+  const markerTicks = useMemo(
+    () => computeMarkerTickPercents(markers, safeDuration),
+    [markers, safeDuration]
+  );
 
   const isQuarterTurn = Math.abs(item.rotationDeg) % 180 !== 0;
   const hasBounds = Boolean(stageBounds && stageBounds.w > 0 && stageBounds.h > 0);
@@ -1064,24 +1290,34 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               }}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
+                const prefs = loadPlayerPreferences();
+                v.volume = prefs.volume;
+                v.muted = prefs.isMuted;
+                v.playbackRate = prefs.playbackRate;
+                v.loop = prefs.isLooping;
                 const dur = Number.isFinite(v.duration) ? v.duration : 0;
                 const w = v.videoWidth || 0;
                 const h = v.videoHeight || 0;
                 setDuration(dur);
+                latestDurationRef.current = dur;
                 setVideoDims({ width: w, height: h });
                 onMetadata?.({ durationSec: dur, width: w, height: h });
                 if (subtitleUrl && v.textTracks.length > 0) {
                   v.textTracks[0].mode = 'hidden';
                 }
+                tryRestoreResumePosition(v, dur);
               }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget;
+                let activeTime = v.currentTime;
                 if (shouldLoopToA(v.currentTime, loopA, loopB) && loopA !== null) {
                   v.currentTime = loopA;
-                  setCurrentTime(loopA);
-                } else {
-                  setCurrentTime(v.currentTime);
+                  activeTime = loopA;
                 }
+                setCurrentTime(activeTime);
+                latestTimeRef.current = activeTime;
+                const dur = Number.isFinite(v.duration) ? v.duration : latestDurationRef.current;
+                if (dur > 0) persistCurrentPosition(false, activeTime, dur);
                 updateBuffered();
               }}
               onProgress={updateBuffered}
@@ -1089,7 +1325,13 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                 setIsPlaying(true);
                 setIsBuffering(false);
               }}
-              onPause={() => setIsPlaying(false)}
+              onPause={(e) => {
+                const v = e.currentTarget;
+                setIsPlaying(false);
+                latestTimeRef.current = v.currentTime;
+                const dur = Number.isFinite(v.duration) ? v.duration : latestDurationRef.current;
+                if (dur > 0) persistCurrentPosition(true, v.currentTime, dur);
+              }}
               onWaiting={() => setIsBuffering(true)}
               onCanPlay={() => setIsBuffering(false)}
               onError={() => {
@@ -1099,6 +1341,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               }}
               onEnded={() => {
                 setIsPlaying(false);
+                clearPlaybackPosition(mediaKeyRef.current);
+                dismissResumeChip();
                 if (loopA !== null && loopB !== null && loopB > loopA + 0.05) {
                   seekTo(loopA);
                   void mediaRef.current?.play().catch(() => {});
@@ -1209,12 +1453,23 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               data-testid="lightbox-audio-element"
               onLoadedMetadata={(e) => {
                 const a = e.currentTarget;
+                const prefs = loadPlayerPreferences();
+                a.volume = prefs.volume;
+                a.muted = prefs.isMuted;
+                a.playbackRate = prefs.playbackRate;
+                a.loop = prefs.isLooping;
                 const dur = Number.isFinite(a.duration) ? a.duration : 0;
                 setDuration(dur);
+                latestDurationRef.current = dur;
                 onMetadata?.({ durationSec: dur, width: 0, height: 0 });
+                tryRestoreResumePosition(a, dur);
               }}
               onTimeUpdate={(e) => {
-                setCurrentTime(e.currentTarget.currentTime);
+                const a = e.currentTarget;
+                setCurrentTime(a.currentTime);
+                latestTimeRef.current = a.currentTime;
+                const dur = Number.isFinite(a.duration) ? a.duration : latestDurationRef.current;
+                if (dur > 0) persistCurrentPosition(false, a.currentTime, dur);
                 updateBuffered();
               }}
               onProgress={updateBuffered}
@@ -1222,7 +1477,13 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                 setIsPlaying(true);
                 setIsBuffering(false);
               }}
-              onPause={() => setIsPlaying(false)}
+              onPause={(e) => {
+                const a = e.currentTarget;
+                setIsPlaying(false);
+                latestTimeRef.current = a.currentTime;
+                const dur = Number.isFinite(a.duration) ? a.duration : latestDurationRef.current;
+                if (dur > 0) persistCurrentPosition(true, a.currentTime, dur);
+              }}
               onWaiting={() => setIsBuffering(true)}
               onCanPlay={() => setIsBuffering(false)}
               onError={() => {
@@ -1232,6 +1493,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               }}
               onEnded={() => {
                 setIsPlaying(false);
+                clearPlaybackPosition(mediaKeyRef.current);
+                dismissResumeChip();
                 if (!isLooping && autoPlayNextRef.current && hasMultipleRef.current) {
                   onEndedNextRef.current();
                 }
@@ -1327,6 +1590,39 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                 : 'rounded-2xl bg-[#111114]/92 border border-white/[0.12] backdrop-blur-md px-2.5 sm:px-4 py-2.5 shadow-2xl space-y-2'
             }`}
           >
+            {/* Resumed Playback Position Chip */}
+            {resumeChipSec !== null && (
+              <div
+                data-testid="resume-position-chip"
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/30 text-[11px] text-sky-100"
+              >
+                <span className="truncate font-medium">
+                  Resumed from{' '}
+                  <span className="font-mono tabular-nums text-sky-200">
+                    {formatMediaDuration(resumeChipSec)}
+                  </span>
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="resume-start-over-btn"
+                    onClick={handleStartOver}
+                    className="font-semibold text-sky-200 hover:text-white underline underline-offset-2 cursor-pointer"
+                  >
+                    Start over
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissResumeChip}
+                    aria-label="Dismiss resume notice"
+                    className="text-sky-200/75 hover:text-white cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Seek Bar Row */}
             <div className="flex items-center gap-2 sm:gap-2.5">
               <span
@@ -1391,6 +1687,16 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                       className="absolute top-0 bottom-0 bg-white/25"
                     />
                   ))}
+                  {/* Saved Clip Marker Ranges */}
+                  {markerTicks
+                    .filter((t) => t.kind === 'clip')
+                    .map((t) => (
+                      <div
+                        key={t.id}
+                        style={{ left: `${t.startPct}%`, width: `${t.widthPct}%` }}
+                        className="absolute top-0 bottom-0 bg-emerald-400/45"
+                      />
+                    ))}
                   {/* A-B Loop Highlight Span */}
                   {loopAPct !== null && loopBPct !== null && loopBPct > loopAPct && (
                     <div
@@ -1403,6 +1709,19 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                     className="absolute left-0 top-0 bottom-0 rounded-full bg-blue-500"
                   />
                 </div>
+
+                {/* Saved Bookmark Tick Dots */}
+                {markerTicks
+                  .filter((t) => t.kind === 'bookmark')
+                  .map((t) => (
+                    <span
+                      key={t.id}
+                      data-testid="seek-bookmark-tick"
+                      title={t.label}
+                      style={{ left: `${t.startPct}%` }}
+                      className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-sky-300 ring-1 ring-black/60 z-10"
+                    />
+                  ))}
 
                 {/* Loop A / B Pin Markers */}
                 {loopAPct !== null && (
@@ -1437,7 +1756,13 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               <button
                 type="button"
                 data-testid="media-duration-time"
-                onClick={() => setShowRemaining((prev) => !prev)}
+                onClick={() =>
+                  setShowRemaining((prev) => {
+                    const next = !prev;
+                    savePlayerPreferences({ showRemaining: next });
+                    return next;
+                  })
+                }
                 title={showRemaining ? 'Show total duration' : 'Show remaining time'}
                 aria-label={showRemaining ? 'Show total duration' : 'Show remaining time'}
                 className="text-[11px] font-mono tabular-nums text-zinc-400 hover:text-zinc-200 min-w-[42px] text-left shrink-0 cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400/70"
@@ -1603,6 +1928,32 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                   </button>
                 )}
 
+                {/* Bookmarks & Saved Clips Trigger (video & audio) */}
+                <button
+                  type="button"
+                  data-markers-trigger="true"
+                  data-testid="open-markers-btn"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setMarkersOpen((prev) => !prev);
+                  }}
+                  aria-label="Bookmarks and clip markers"
+                  aria-expanded={markersOpen}
+                  title="Bookmarks & saved A-B clips (B to quick-mark)"
+                  className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                    markersOpen
+                      ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40'
+                      : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <Bookmark className={`w-4 h-4 ${markers.length > 0 ? 'fill-sky-400/35 text-sky-300' : ''}`} />
+                  {markers.length > 0 && !markersOpen && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-sky-500 text-[9px] font-mono font-bold text-white flex items-center justify-center">
+                      {markers.length > 9 ? '9+' : markers.length}
+                    </span>
+                  )}
+                </button>
+
                 {kind === 'video' && (
                   <>
                     <button
@@ -1624,6 +1975,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                       data-testid="open-gif-extractor-btn"
                       onClick={() => {
                         setSettingsOpen(false);
+                        setMarkersOpen(false);
+                        setGifOverrideRange(null);
                         mediaRef.current?.pause();
                         setGifModalOpen(true);
                       }}
@@ -1663,7 +2016,10 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                     <button
                       type="button"
                       data-settings-trigger="true"
-                      onClick={() => setSettingsOpen((prev) => !prev)}
+                      onClick={() => {
+                        setMarkersOpen(false);
+                        setSettingsOpen((prev) => !prev);
+                      }}
                       aria-label="Video settings"
                       aria-expanded={settingsOpen}
                       title="Video settings (Speed, Fit, A-B Loop, Picture, Captions)"
@@ -1711,6 +2067,26 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                   </button>
                 )}
 
+                {/* Bookmarks & Saved Clip Markers Popover (video & audio) */}
+                <MediaMarkersPopover
+                  isOpen={markersOpen}
+                  onClose={() => setMarkersOpen(false)}
+                  kind={kind}
+                  currentTime={currentTime}
+                  loopA={loopA}
+                  loopB={loopB}
+                  markers={markers}
+                  onAddBookmark={(lbl) => handleAddBookmark(lbl)}
+                  onSaveClipMarker={(lbl) => handleSaveClipMarker(lbl)}
+                  onJumpToMarker={(m) => {
+                    seekTo(m.timeSec, m.label);
+                    setMarkersOpen(false);
+                  }}
+                  onLoadClipLoop={handleLoadClipLoop}
+                  onOpenClipInGif={kind === 'video' ? handleOpenClipInGif : undefined}
+                  onDeleteMarker={handleDeleteMarker}
+                />
+
                 {/* Video Player Settings Popover */}
                 {kind === 'video' && (
                   <VideoPlayerSettingsMenu
@@ -1721,6 +2097,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                     fitMode={fitMode}
                     onChangeFitMode={(mode) => {
                       setFitMode(mode);
+                      savePlayerPreferences({ fitMode: mode });
                       showHud(`Fit: ${VIDEO_FIT_MODE_LABELS[mode]}`);
                     }}
                     hasMultipleItems={hasMultipleItems}
@@ -1731,6 +2108,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                     onSetLoopA={handleSetLoopA}
                     onSetLoopB={handleSetLoopB}
                     onClearLoopAB={handleClearLoopAB}
+                    onSaveLoopAsMarker={() => handleSaveClipMarker()}
                     adjustments={adjustments}
                     onChangeAdjustments={setAdjustments}
                     onResetAdjustments={() => {
@@ -1755,15 +2133,18 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       {kind === 'video' && (
         <VideoGifExtractorModal
           isOpen={gifModalOpen}
-          onClose={() => setGifModalOpen(false)}
+          onClose={() => {
+            setGifModalOpen(false);
+            setGifOverrideRange(null);
+          }}
           videoUrl={item.previewUrl}
           filename={item.filename}
           durationSec={safeDuration}
           videoWidth={videoDims.width}
           videoHeight={videoDims.height}
           currentTimeSec={currentTime}
-          loopA={loopA}
-          loopB={loopB}
+          loopA={gifOverrideRange ? gifOverrideRange.start : loopA}
+          loopB={gifOverrideRange ? gifOverrideRange.end : loopB}
           adjustments={adjustments}
           rotationDeg={item.rotationDeg}
           onSeekPreview={(ts) => seekTo(ts)}

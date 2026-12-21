@@ -47,9 +47,26 @@ export interface FolderSeedMetadata {
   directImageCount?: number;
   directOtherFileCount?: number;
   directBytes?: number;
+  /** Additional direct bytes strictly from non-media files (summed with media bytes instead of maxed). */
+  directOtherBytes?: number;
   coverUrls?: string[];
   truncated?: boolean;
   skipped?: boolean;
+}
+
+export interface LocalOtherFileRecord {
+  id: string;
+  filename: string;
+  relativePath: string;
+  /** Normalized slash-separated folder path (`''` for root, `'2026/Docs'` for nested). */
+  subfolder: string;
+  sizeBytes: number;
+  lastModified: number;
+  /** Uppercase file extension without dot (e.g. `'PDF'`, `'TXT'`, `'FILE'`). */
+  ext: string;
+  mimeType: string;
+  /** Local object URL created in the browser for direct download (revoked on clear/unmount). */
+  downloadUrl?: string;
 }
 
 export interface FolderBreadcrumb {
@@ -171,6 +188,9 @@ export function buildFolderTree(
       }
       if (typeof seed.directBytes === 'number' && seed.directBytes > (directBytesMap.get(folderPath) || 0)) {
         directBytesMap.set(folderPath, seed.directBytes);
+      }
+      if (typeof seed.directOtherBytes === 'number' && seed.directOtherBytes > 0) {
+        directBytesMap.set(folderPath, (directBytesMap.get(folderPath) || 0) + seed.directOtherBytes);
       }
       if (seed.truncated) node.folderTruncated = true;
       if (seed.skipped) node.folderSkipped = true;
@@ -386,4 +406,81 @@ export function formatFolderMetaSummary(
     parts.push(`${otherTotal} file${otherTotal === 1 ? '' : 's'}`);
   }
   return parts.join(' · ');
+}
+
+/** Extracts an uppercase extension label from a filename without leading dot (e.g. `'PDF'`, `'FILE'`). */
+export function extractLocalFileExtension(filename: string): string {
+  const base = (filename || '').trim().split(/[/\\]/).pop() || '';
+  const dotIdx = base.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === base.length - 1) return 'FILE';
+  return base.slice(dotIdx + 1).toUpperCase().slice(0, 10);
+}
+
+/**
+ * Aggregates local non-media files into folder seed metadata so folders containing
+ * only non-media files still appear in the tree with accurate counts and byte sizes.
+ */
+export function buildLocalFolderSeeds(
+  otherFiles: Array<Pick<LocalOtherFileRecord, 'subfolder' | 'sizeBytes'>>
+): FolderSeedMetadata[] {
+  const map = new Map<string, { count: number; bytes: number }>();
+  for (const file of otherFiles) {
+    const key = normalizeFolderNodePath(file.subfolder);
+    const existing = map.get(key);
+    if (existing) {
+      existing.count += 1;
+      existing.bytes += Math.max(0, file.sizeBytes || 0);
+    } else {
+      map.set(key, { count: 1, bytes: Math.max(0, file.sizeBytes || 0) });
+    }
+  }
+  return Array.from(map.entries()).map(([path, stats]) => ({
+    path,
+    directOtherFileCount: stats.count,
+    directOtherBytes: stats.bytes,
+  }));
+}
+
+/** Collects every folder path that has child subfolders so the UI can expand all nodes in one click. */
+export function collectAllExpandableFolderPaths(root: FolderTreeNode): Set<string> {
+  const paths = new Set<string>();
+  const walk = (node: FolderTreeNode) => {
+    if (node.children.length > 0) {
+      paths.add(node.path);
+      for (const child of node.children) walk(child);
+    }
+  };
+  walk(root);
+  return paths;
+}
+
+/** Filters non-media files by folder view mode, nested inclusion, and optional search query. */
+export function collectVisibleOtherFiles<
+  T extends Pick<LocalOtherFileRecord, 'filename' | 'ext' | 'subfolder'>
+>(
+  files: T[],
+  options: {
+    currentFolderPath: string;
+    mode: FolderBrowseMode;
+    includeNestedInFolder?: boolean;
+    query?: string;
+  }
+): T[] {
+  const target = normalizeFolderNodePath(options.currentFolderPath);
+  const q = (options.query || '').trim().toLowerCase();
+
+  return files.filter((file) => {
+    if (options.mode === 'folders') {
+      if (options.includeNestedInFolder) {
+        if (target && !isFolderDescendantOrSelf(file.subfolder, target)) return false;
+      } else if (normalizeFolderNodePath(file.subfolder) !== target) {
+        return false;
+      }
+    }
+    if (q) {
+      const hay = `${file.filename} ${file.ext} ${file.subfolder}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
 }
