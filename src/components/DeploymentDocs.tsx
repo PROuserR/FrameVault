@@ -80,24 +80,49 @@ const STUDIO_PARTITION_DOCS = [
     partition: 'Documentation',
     studio: '7 · User Manual & Docs',
     highlights:
-      'Complete User Manual & best-practice workflows paired with Tech Stack & Rationale, interactive REST API sandbox (/api/health, /api/process, /api/convert, /api/ai/gemini/image-gen), OpenAPI 3.1 schema, codebase export, and keyboard shortcut reference.',
+      'Complete User Manual & best-practice workflows paired with Tech Stack & Rationale, interactive REST API sandbox (/api/health, /api/process, /api/convert, /api/storage/backup, /api/storage/search, /api/ai/gemini/image-gen), OpenAPI 3.1 schema, codebase export, and full keyboard shortcut reference.',
   },
   {
     partition: 'Settings',
-    studio: '9 · Unified Settings & Configuration',
+    studio: '9 · Unified Settings & SQLite Backup',
     highlights:
-      'Single consolidated configuration hub for Appearance & Studio Themes, AI Assistant/Image Gen engines, Batch Export Presets, Workspace & Capture defaults, and local preference maintenance.',
+      'Single consolidated configuration hub for Appearance & Studio Themes (dark & light parity), AI Assistant/Image Gen engines, Batch Export Presets, Capture defaults, and SQLite Database Backup & Restore (live DB size/row stats, non-secret JSON export, atomic Merge/Replace restore).',
   },
 ];
 
 const WORKSPACE_SHORTCUTS = [
-  { keys: '⌘K / Ctrl+K', action: 'Open Command Palette' },
-  { keys: '1 – 9', action: 'Switch Studios (Capture → Gallery → Settings; 8 jumps to SMB)' },
+  { keys: '⌘K / Ctrl+K', action: 'Command Palette + live SQLite global search (albums, tags, files)' },
+  { keys: '1 – 7, 9', action: 'Switch Studios (Capture → Gallery → Settings)' },
+  { keys: '8', action: 'Jump straight to Gallery · Online SMB' },
   { keys: 'Drag Box', action: 'Marquee select anywhere around gallery grids' },
   { keys: 'Shift + Click', action: 'Select contiguous range in gallery' },
   { keys: 'Ctrl/⌘ + Click', action: 'Toggle individual image selection' },
   { keys: 'Ctrl/⌘ + A', action: 'Select all matching visible images' },
-  { keys: 'Esc', action: 'Clear selection / exit fullscreen / close active modal' },
+  { keys: 'Esc', action: 'Clear selection / exit fullscreen / close modal' },
+];
+
+const STUDIO_TOOL_SHORTCUTS = [
+  { keys: 'K / X / U', action: 'Capture triage: Keep / Reject / Clear flag' },
+  { keys: '1 – 5 / 0', action: 'Capture triage: Set 1–5★ rating / clear' },
+  { keys: 'C', action: 'Capture triage: Compare 2–4 selected images' },
+  { keys: 'Ctrl/⌘ + Z', action: 'Photo Editor: Undo' },
+  { keys: 'Ctrl/⌘ + Shift + Z', action: 'Photo Editor: Redo (also Ctrl/⌘ + Y)' },
+  { keys: 'Delete / Backspace', action: 'Photo Editor: Remove selected overlay' },
+  { keys: 'Ctrl/⌘ + V', action: 'AI Edit: Paste reference photo from clipboard' },
+  { keys: 'Space · I / O · [ / ]', action: 'GIF trimmer: Play · In/Out · Jump · ←/→ ±0.5s' },
+];
+
+const LIGHTBOX_SHORTCUTS = [
+  { keys: '← / →', action: 'Previous / next item' },
+  { keys: '+ / -', action: 'Zoom in / out (photos)' },
+  { keys: '0 / 1 / 2', action: 'Zoom 100% / 150% / 200% (photos)' },
+  { keys: 'Space', action: 'Toggle slideshow (photos)' },
+  { keys: 'R', action: 'Rotate item 90°' },
+  { keys: 'F', action: 'Star / favorite item' },
+  { keys: 'S', action: 'Toggle selection' },
+  { keys: 'I', action: 'Toggle info, rating & tags panel' },
+  { keys: 'H', action: 'Hide / show viewer UI chrome' },
+  { keys: 'Esc', action: 'Close info / show UI / exit viewer' },
 ];
 
 const VIDEO_PLAYER_SHORTCUTS = [
@@ -112,6 +137,7 @@ const VIDEO_PLAYER_SHORTCUTS = [
   { keys: 'C', action: 'Toggle loaded .srt / .vtt captions' },
   { keys: 'M', action: 'Mute / unmute audio' },
   { keys: 'P', action: 'Toggle Picture-in-Picture' },
+  { keys: 'B', action: 'Add timestamp bookmark marker' },
 ];
 
 const TECH_STACK_DOCS = [
@@ -119,25 +145,25 @@ const TECH_STACK_DOCS = [
     layer: 'Framework & UI',
     stack: 'Next.js 16 · React 19 · TypeScript 7 · Tailwind CSS v4',
     rationale:
-      'App Router delivers both the responsive SPA UI and co-located /api/* server routes in one repo. React 19 keeps large media grids snappy, strict TypeScript catches state bugs early, and Tailwind v4 provides zero-runtime styling with light/dark parity.',
+      'App Router delivers both the responsive SPA UI and co-located /api/* server routes in one repo. React 19 deferred search & memoized list/card rows keep large media grids snappy, strict TypeScript catches state bugs early, and Tailwind v4 provides zero-runtime styling with light/dark parity.',
   },
   {
-    layer: 'Motion & Icons',
-    stack: 'Motion 12 · Lucide React',
+    layer: 'Local Database & Search',
+    stack: 'SQLite (node:sqlite) · Indexed Search · Atomic Backup/Restore',
     rationale:
-      'Lightweight spring/layout transitions for drawers, lightbox chrome, and mobile gestures paired with crisp, tree-shakable vector icons.',
+      'Stores workspace settings, stars, ratings, tags, and cross-folder Virtual Albums in data/framevault.sqlite with performance PRAGMAs, parameterized LIKE-escaped global search (⌘K), and transactional JSON backup/restore (secret-stripped, 5 MB cap).',
   },
   {
     layer: 'Client Media & GIF Engine',
     stack: 'HTML5 Video/Audio · Canvas 2D · Pure TS GIF89a Encoder',
     rationale:
-      'Video poster extraction, hover/seek frame previews, live brightness/contrast/saturation filters, PNG snapshots, and in-player GIF89a encoding run 100% locally in the browser with zero server upload delay or FFmpeg dependency.',
+      'Static photo viewing (no distracting transitions), poster extraction, hover/seek frame previews, printable Contact Sheet PNG export, Side-by-Side / Split Wipe compare, PNG snapshots, and in-player GIF89a encoding run 100% locally in the browser.',
   },
   {
     layer: 'LAN SMB & Streaming',
     stack: '@miguel-cagide/smb2 · HTTP Byte-Range Streaming',
     rationale:
-      'Connects directly to NAS, Windows, Samba, and macOS shares over TCP port 445 while serving video/audio via Range 206 requests so large LAN clips seek instantly without downloading whole files.',
+      'Connects directly to NAS, Windows, Samba, and macOS shares over TCP port 445 while serving video/audio via Range 206 requests and single-file or folder .ZIP downloads with a Ready-to-Save fallback banner.',
   },
   {
     layer: 'Image & Capture Backend',
@@ -149,7 +175,7 @@ const TECH_STACK_DOCS = [
     layer: 'Testing & Tooling',
     stack: 'Node Built-in Test Runner (node:test) · tsx · tsc --noEmit',
     rationale:
-      'Pure logic modules (video player state, preview sampling, GIF export planning, manual search) are tested directly in milliseconds via tsx with zero extra test-framework bloat.',
+      'Pure logic modules (SQLite backup/search, compare, metadata, tools, video player state, GIF export planning, assistant guide, manual search) are tested directly in milliseconds via tsx with zero extra test-framework bloat.',
   },
 ];
 
@@ -904,6 +930,46 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
               </div>
               <div className="pt-2 border-t border-[#E2E2DF]/70 dark:border-white/[0.06] space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Capture Triage, Photo Editor, AI Edit &amp; GIF Trimmer
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 text-xs">
+                  {STUDIO_TOOL_SHORTCUTS.map((sc) => (
+                    <div
+                      key={sc.keys}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-[#E2E2DF]/70 dark:border-white/[0.06]"
+                    >
+                      <kbd className="px-1.5 py-0.5 rounded bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] font-mono text-[11px] text-[#111113] dark:text-zinc-100 shrink-0">
+                        {sc.keys}
+                      </kbd>
+                      <span className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                        {sc.action}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="pt-2 border-t border-[#E2E2DF]/70 dark:border-white/[0.06] space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Gallery Lightbox Shortcuts (Photos)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 text-xs">
+                  {LIGHTBOX_SHORTCUTS.map((sc) => (
+                    <div
+                      key={sc.keys}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-[#E2E2DF]/70 dark:border-white/[0.06]"
+                    >
+                      <kbd className="px-1.5 py-0.5 rounded bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] font-mono text-[11px] text-[#111113] dark:text-zinc-100 shrink-0">
+                        {sc.keys}
+                      </kbd>
+                      <span className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                        {sc.action}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="pt-2 border-t border-[#E2E2DF]/70 dark:border-white/[0.06] space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                   Video &amp; Audio Player Shortcuts
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 text-xs">
@@ -992,6 +1058,24 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                 </h3>
                 <div className="space-y-2 text-xs">
                   {WORKSPACE_SHORTCUTS.map((sc) => (
+                    <div
+                      key={sc.keys}
+                      className="flex items-center justify-between gap-2 py-1 border-b border-[#E2E2DF]/70 dark:border-white/[0.06] last:border-b-0"
+                    >
+                      <kbd className="px-1.5 py-0.5 rounded bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] font-mono text-[11px] text-[#111113] dark:text-zinc-100 shrink-0">
+                        {sc.keys}
+                      </kbd>
+                      <span className="text-[11px] text-zinc-600 dark:text-zinc-400 text-right">
+                        {sc.action}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="pt-2 border-t border-[#E2E2DF]/70 dark:border-white/[0.06] space-y-2 text-xs">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    Gallery Lightbox Shortcuts
+                  </div>
+                  {LIGHTBOX_SHORTCUTS.map((sc) => (
                     <div
                       key={sc.keys}
                       className="flex items-center justify-between gap-2 py-1 border-b border-[#E2E2DF]/70 dark:border-white/[0.06] last:border-b-0"

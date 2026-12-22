@@ -45,12 +45,12 @@ export const STUDIO_DIRECTORY_META: Record<
   gallery: {
     name: 'Gallery',
     summary:
-      'Unified media gallery combining Local Folder and Online SMB LAN/NAS shares with photos, video & audio playback, lazy poster & hover video previews, fullscreen player (captions, A-B loop, adjustments, snapshots), in-player GIF89a clip export, mobile tap/swipe gestures, and instant studio handoffs.',
+      'Unified static media gallery combining Local Folder and Online SMB LAN/NAS shares with photos, video & audio playback, single & folder .ZIP downloads, smart filters (date, size, multi-tag), duplicate detection, bulk rename plans, SQLite cross-folder Virtual Albums, Side-by-Side / Split Wipe image compare, Contact Sheet export, and fullscreen player with in-player GIF89a clip export.',
     keyActions: [
       'Switch cleanly between Local Folder and Online SMB inside the single Gallery section (keys 2 / 8)',
-      'Hover desktop video cards for muted preview scrubbing, or open any clip in the fullscreen player',
-      'Click the GIF button inside the video player to export trimmed Loop or Ping-Pong GIF89a clips',
-      'Send selected photos to Photo Editor, Face Sort, GIF89a, AI Edit, or AI Assistant',
+      'Create SQLite Virtual Albums, filter by date/size/multi-tag, detect duplicates, and generate bulk rename plans',
+      'Compare photos Side-by-Side or with Split Wipe, or export printable Contact Sheets (Dark / Paper / White)',
+      'Download individual files or whole folders as .ZIP (with Ready-to-Save fallback banner if browser blocks auto-download)',
     ],
   },
   editor: {
@@ -59,6 +59,7 @@ export const STUDIO_DIRECTORY_META: Record<
       'Unified gallery-style image editor combining Rotate & Flip, Paint & Erase brushwork, Text overlays, Stickers & Image stamps, Aspect-Ratio Crop & Resize, Color Filters & AR Lenses, and Convert Format (PNG, JPEG, WebP, AVIF, ICO, BMP, TIFF, GIF).',
     keyActions: [
       'Switch between Rotate, Paint, Text, Stickers, Crop, Filters, and Convert Format from one unified toolbar',
+      'Use Ctrl/⌘+Z to Undo, Ctrl/⌘+Shift+Z or Ctrl/⌘+Y to Redo, and Delete/Backspace to remove selected overlays',
       'Convert images between PNG, JPEG, WebP, AVIF, ICO, BMP, TIFF, and GIF or batch-export processed sets',
     ],
   },
@@ -67,7 +68,7 @@ export const STUDIO_DIRECTORY_META: Record<
     summary:
       'Build looping animated GIFs from extracted images or trim segments from video clips with 256-color quantization, Bayer dithering, boomerang loops, and text captions.',
     keyActions: [
-      'Extract frames from a local or URL video clip',
+      'Extract frames from a local or URL video clip (trimmer shortcuts: Space, I/O, [/], ←/→)',
       'Reorder frames, tune FPS / boomerang loop / crossfade, and export GIF89a',
     ],
   },
@@ -87,26 +88,26 @@ export const STUDIO_DIRECTORY_META: Record<
     keyActions: [
       'Stack up to 3 Prompt Styles (Cinema, Illustration, 3D Craft, Print) and adjust Style Strength',
       'Click Surprise Mix to pair a creative prompt with matching artistic styles',
-      'Switch to AI Edit to restyle or edit an existing photo',
+      'Switch to AI Edit and paste (Ctrl/⌘+V) or drop a reference photo to restyle or edit',
     ],
   },
   docs: {
     name: 'User Manual & Docs',
     summary:
-      'Interactive User Manual, API endpoints, OpenAPI reference, and local connection guides for Online Gemini and local inference engines.',
+      'Interactive User Manual, full Keyboard Shortcuts reference (workspace, Capture triage, Gallery lightbox, video player, Photo Editor, clip trimmer), Tech Stack & Rationale, API endpoints, OpenAPI 3.1 reference, and local connection guides.',
     keyActions: [
-      'Browse the interactive User Manual and studio playbooks',
-      'Review REST endpoints and OpenAPI specification',
+      'Browse the interactive User Manual, playbooks, and categorized keyboard shortcuts',
+      'Review Tech Stack (including SQLite persistence), REST endpoints, and OpenAPI 3.1 specification',
     ],
   },
   settings: {
     name: 'Settings',
     summary:
-      'Unified configuration hub for Look & Feel themes, AI Assistant & Image Gen engines, Batch Export Presets, Capture defaults, and local storage resets.',
+      'Unified configuration hub for Look & Feel themes (full dark & light parity), AI Assistant & Image Gen engines, Batch Export Presets, Capture defaults, and SQLite Database Backup & Restore (live stats, non-secret JSON export, Merge/Replace restore).',
     keyActions: [
+      'Export or restore your local SQLite database (settings, stars, ratings, tags, virtual albums) under Storage & Maintenance',
       'Customize themes, accent hue, typography, corners, and spacing density',
       'Configure Online Gemini, Ollama, OpenAI-compatible, ComfyUI, and SD WebUI backends',
-      'Manage Batch Export Presets, Data Saver capture defaults, and local storage resets',
     ],
   },
 };
@@ -129,32 +130,36 @@ export function getAssistantQuickPrompts(
           prompt: 'How do I capture full-resolution images from a webpage or Instagram profile without getting thumbnails?',
         },
         {
-          id: 'scraper-lossless',
-          label: 'Verify lossless downloads',
-          prompt: 'How do I make sure my .ZIP or folder download did not miss any images and verify checksums?',
+          id: 'scraper-triage',
+          label: 'Triage & compare shortcuts',
+          prompt: 'What keyboard shortcuts exist for triaging, starring, comparing, and navigating?',
         },
         baseTour,
       ];
     case 'gallery':
       return [
         {
-          id: 'gallery-browse',
-          label: 'Browse & sort a local folder',
-          prompt: 'How do I browse a local folder and send selected photos to edit or sort faces?',
+          id: 'gallery-organize',
+          label: 'Albums, compare & downloads',
+          prompt: 'How do SQLite virtual albums, smart filters, image compare, contact sheets, and SMB folder downloads work?',
         },
         {
           id: 'smb-discover',
           label: 'How to discover SMB devices?',
           prompt: 'How does Online SMB Gallery discover NAS, Mac, or Windows shares on my local network?',
         },
-        baseTour,
+        {
+          id: 'gallery-shortcuts',
+          label: 'Gallery & player shortcuts',
+          prompt: 'What keyboard shortcuts exist for the Gallery viewer, video player, and global search?',
+        },
       ];
     case 'editor':
       return [
         {
           id: 'editor-tools',
           label: 'How to use Rotate, Paint & Stickers?',
-          prompt: 'How do all 6 tools inside the unified Photo Editor work together?',
+          prompt: 'How do all 7 tools inside the unified Photo Editor work together?',
         },
         {
           id: 'editor-batch',
@@ -209,30 +214,30 @@ export function getAssistantQuickPrompts(
       return [
         baseTour,
         {
-          id: 'docs-engines',
-          label: 'Where do I configure AI engines?',
-          prompt: 'How do I configure Online Gemini or connect local Ollama / ComfyUI / SD WebUI?',
+          id: 'docs-shortcuts',
+          label: 'All keyboard shortcuts',
+          prompt: 'What keyboard shortcuts exist across FrameVault?',
         },
         {
-          id: 'docs-shortcuts',
-          label: 'Keyboard shortcuts & Working Tray',
-          prompt: 'What keyboard shortcuts exist and how does the Working Tray pass photos between studios?',
+          id: 'docs-backup',
+          label: 'SQLite backup & restore',
+          prompt: 'How do I export or restore my SQLite database backup in Settings?',
         },
       ];
     case 'settings':
     default:
       return [
-        baseTour,
+        {
+          id: 'settings-backup',
+          label: 'SQLite backup & restore',
+          prompt: 'How do I export or restore my SQLite database backup in Settings?',
+        },
         {
           id: 'settings-engines',
           label: 'Connect Gemini or local AI',
           prompt: 'How do I configure Online Gemini or connect local Ollama / ComfyUI / SD WebUI?',
         },
-        {
-          id: 'settings-presets',
-          label: 'Configure export presets & themes',
-          prompt: 'How do themes, batch export presets, and capture data-saver mode work?',
-        },
+        baseTour,
       ];
   }
 }
@@ -248,11 +253,21 @@ export function buildAssistantSystemPrompt(ctx: AssistantAppContext): string {
     `The user is currently viewing "${current.name}". Extracted images in session: ${ctx.extractedCount}. Items staged in Working Tray: ${ctx.trayCount}.`,
     'Available FrameVault studios:',
     directoryLines,
-    'Shortcuts & cross-studio features:',
-    '- Press Cmd/Ctrl+K anytime to open Quick Jump Command Palette, or keys 1-9 to switch studios (2 opens Gallery, 8 jumps to Online SMB inside Gallery).',
+    'Latest platform capabilities & SQLite persistence:',
+    '- FrameVault uses local SQLite storage (`node:sqlite`, `data/framevault.sqlite`) for workspace settings, stars, ratings, tags, and cross-folder Virtual Albums (with performance indexes and parameterized queries). Secrets like SMB passwords and API tokens are never saved to SQLite or backups.',
+    '- Settings → Storage & Maintenance → SQLite Database Backup & Restore shows live DB size/row counts, exports a non-secret JSON backup, and restores backups in Merge or Replace mode (5 MB cap, atomic transaction, inline confirmation).',
+    '- Global Search inside the Command Palette (⌘K / Ctrl+K) live-searches SQLite Virtual Albums, tags, and saved files across folders and jumps straight to Gallery with the matching filter active.',
+    '- Gallery uses static media viewing with subtle loading bars only (no photo fade/zoom snap-back animations), deferred search filtering, O(1) folder indexing, and memoized cards/list rows for fast browsing of large libraries.',
+    '- Gallery workflows include single-file & whole-folder .ZIP downloads (with a Ready-to-Save fallback banner if blocked), Smart Filters (date, size, multi-tag AND), Duplicate Detection (exact/size/filename), Bulk Rename plans, Side-by-Side & Split Wipe Image Compare, Contact Sheet Canvas PNG export (Dark / Paper / White), and full video/audio playback with in-player GIF89a export.',
+    'Complete keyboard shortcuts:',
+    '- Global & Selection: Cmd/Ctrl+K (Command Palette + live SQLite search), 1-7 & 9 (switch studios), 8 (jump to Gallery · Online SMB), Drag Box (marquee select), Shift+Click (range), Ctrl/⌘+Click (toggle), Ctrl/⌘+A (select visible), Esc (clear/exit/close).',
+    '- Capture Studio Triage (when selected): K (keep), X (reject), U (clear flag), 1-5 / 0 (star rating), C (compare 2-4 selected images).',
+    '- Gallery Lightbox (photos): ←/→ (prev/next), +/- (zoom), 0/1/2 (100%/150%/200%), Space (slideshow), R (rotate 90°), F (star/favorite), S (toggle select), I (info/tags), H (hide/show UI), Esc.',
+    '- Video & Audio Player: Space/K (play/pause), J/L (±10s), ↑/↓ (volume ±5%), </> (speed 0.25×-3×), 0-9 (0%-90% seek), F (fullscreen/cinema fallback), ,/. (frame step), A (cycle fit mode), C (captions), M (mute), P (PiP), B (add timestamp bookmark).',
+    '- Photo Editor: Ctrl/⌘+Z (undo), Ctrl/⌘+Shift+Z or Ctrl/⌘+Y (redo), Delete/Backspace (remove selected overlay).',
+    '- GIF89a Clip Trimmer: Space (play/pause), I/O (set In/Out point), [/] (jump to In/Out), ←/→ (step ±0.5s).',
+    '- AI Image Gen (AI Edit): Ctrl/⌘+V (paste reference image).',
     '- Working Tray stages selected images so you can pass them between Gallery, Photo Editor, GIF89a Motion, Face & ID Sort, AI Image Gen (AI Edit), and the AI Assistant.',
-    '- Gallery includes a full-featured video & audio player (fullscreen/cinema fallback, 0.25x-3x speed, A-B loop, .srt/.vtt captions, frame stepping, PNG snapshots), video poster & hover previews, and an in-player GIF button to export GIF89a clips straight from playback.',
-    '- Capture Studio supports lossless verified .ZIP and direct folder downloads with SHA-256 verification and automatic missing-file retries.',
     '- AI Engines in the top header lets users pick Online Gemini AI, Ollama, or OpenAI-compatible endpoints.',
     `- AI Image Gen supports mixing visual style presets (${IMAGE_GEN_STYLES.map((s) => s.name).join(', ')}). When the user asks you to write or improve an image generation prompt (or attaches an image to restyle), format your answer with crisp "Prompt:" and "Negative:" lines and optionally name 1-2 matching style presets so they can click "Use in AI Image Gen" right away.`,
     'Always give clear, step-by-step guidance referencing exact studio and button names. If the user attaches images, analyze them directly and suggest helpful next studios (e.g., Photo Editor, AI Edit, GIF89a).',
@@ -272,23 +287,57 @@ const APP_GUIDE_RULES: GuideRule[] = [
     reply: [
       '**Welcome to FrameVault** — here is how the 8 studios fit together:',
       '1. **Capture Studio**: Extract full-resolution images from webpages, nested multi-gallery hubs, or Instagram profiles, then save them cleanly with lossless SHA-256 verification.',
-      '2. **Gallery (Local Folder + Online SMB)**: Browse local folders or discover LAN SMB2/SMB3 shares (key **8** jumps straight to Online SMB), preview videos on hover, play footage in the fullscreen video & audio player, and export **GIF89a** clips straight from playback.',
+      '2. **Gallery (Local Folder + Online SMB)**: Static media browsing (no photo fade/zoom snap-backs), LAN SMB2/SMB3 shares (**8**), single & folder **.ZIP** downloads, **SQLite Virtual Albums**, **Smart Filters**, **Duplicates & Bulk Rename**, **Side-by-Side / Split Wipe Compare**, **Contact Sheets**, and a fullscreen video/audio player with **GIF89a** clip export.',
       '3. **Photo Editor**: One unified canvas for **Rotate & Flip**, **Paint & Erase**, **Text**, **Stickers & Images**, **Crop & Resize**, **Filters & AR Lenses**, and **Convert Format**.',
       '4. **GIF89a Motion**: Turn video clips or photo sequences into crisp looping animated GIFs.',
       '5. **Face & ID Sort**: Filter out landscapes to keep only human portraits and cluster recurring faces.',
       '6. **AI Image Gen**: Create images from text or restyle photos (**AI Edit**) with **Prompt Styles**, **Surprise Mix**, Online Gemini AI, ComfyUI, or SD WebUI.',
-      '7. **User Manual & Docs**: Interactive user guide, Tech Stack & Rationale, API sandbox, and shortcuts. Use **⌘K** (or **Ctrl+K**) anytime to jump studios!',
-      '9. **Settings**: Themes, AI engines, batch export presets, and capture defaults.',
+      '7. **User Manual & Docs**: Interactive user guide, full **Keyboard Shortcuts**, Tech Stack (with SQLite), and API sandbox. Press **⌘K** / **Ctrl+K** anytime for **Global Search** across studios, albums, tags, and saved files!',
+      '9. **Settings**: Themes (dark & light parity), AI engines, export presets, and **SQLite Database Backup & Restore**.',
+    ].join('\n'),
+  },
+  {
+    id: 'shortcuts',
+    keywords: /\b(shortcut|shortcuts|hotkey|hotkeys|keyboard|keybind|keybindings|keys)\b/i,
+    reply: [
+      '**FrameVault Keyboard Shortcuts** (also under **User Manual & Docs**, key **7**):',
+      '- **Global**: `⌘K / Ctrl+K` Command Palette + live SQLite search · `1–7, 9` switch studios · `8` Gallery · Online SMB · `Drag Box` marquee · `Shift+Click` range · `Ctrl/⌘+Click` toggle · `Ctrl/⌘+A` select visible · `Esc` clear/close.',
+      '- **Capture Triage** (selected): `K` keep · `X` reject · `U` clear flag · `1–5` / `0` rating · `C` compare 2–4.',
+      '- **Gallery Lightbox**: `← / →` prev/next · `+ / -` zoom · `0 / 1 / 2` 100%/150%/200% · `Space` slideshow · `R` rotate · `F` star · `S` select · `I` info/tags · `H` hide UI.',
+      '- **Video & Audio Player**: `Space / K` play/pause · `J / L` ±10s · `↑ / ↓` volume · `< / >` speed · `0–9` seek % · `F` fullscreen · `, / .` frame step · `A` fit · `C` captions · `M` mute · `P` PiP · `B` bookmark.',
+      '- **Photo Editor / GIF Trimmer / AI Edit**: Editor `Ctrl/⌘+Z` undo, `Ctrl/⌘+Shift+Z` / `Ctrl/⌘+Y` redo, `Delete` remove overlay · Trimmer `Space`, `I / O` In/Out, `[ / ]` jump, `← / →` ±0.5s · AI Edit `Ctrl/⌘+V` paste photo.',
+    ].join('\n'),
+  },
+  {
+    id: 'sqlite-backup',
+    keywords: /\b(sqlite|backup|export backup|restore|database|global search|command palette|cmd\+k|ctrl\+k)\b/i,
+    reply: [
+      'FrameVault stores your workspace settings, stars, ratings, tags, and cross-folder **Virtual Albums** in a local **SQLite database** (`data/framevault.sqlite`):',
+      '- **Global Search** (`⌘K / Ctrl+K`): Type any album name, tag, or saved filename to search SQLite live from anywhere and jump straight to Gallery with that view active.',
+      '- **Backup & Restore**: Open **Settings** (**9**) → **Storage & Maintenance** → **SQLite Database Backup & Restore** to view live DB size and row counts, click **Export Backup** for a non-secret JSON snapshot, or click **Restore JSON** and confirm **Merge** or **Replace** (5 MB limit, atomic transaction).',
+      '- Secrets such as SMB passwords, cookies, and API tokens are automatically stripped and never stored in backups.',
+    ].join('\n'),
+  },
+  {
+    id: 'gallery-tools',
+    keywords: /\b(virtual album|albums|smart filter|duplicate|duplicates|bulk rename|contact sheet|split wipe|compare|side-by-side)\b/i,
+    reply: [
+      'Both **Local Folder** and **Online SMB** galleries include the full organizing and review toolkit:',
+      '- **Virtual Albums**: Group photos and videos across different folders into persistent SQLite collections directly from the **Virtual Albums** bar.',
+      '- **Smart Filters**: Filter by date presets/ranges, file size buckets, and multi-tag AND matching (with deferred search for fast typing on large libraries).',
+      '- **Duplicates & Bulk Rename**: Open **Tools** in the gallery toolbar to detect exact, size, or filename duplicates and generate collision-safe bulk rename plans.',
+      '- **Compare & Contact Sheet**: Select 2+ photos to open **Side-by-Side / Split Wipe Compare**, or export a **Contact Sheet** PNG (`Dark`, `Paper`, or `White` canvas theme).',
     ].join('\n'),
   },
   {
     id: 'smb-gallery',
     keywords: /\b(smb|smb2|smb3|nas|samba|cifs|network share|unc|discover device|online gallery|port 445)\b/i,
     reply: [
-      'Switch to **Online SMB** inside the unified **Gallery** (press **8** or open **Gallery** → **Online SMB**) to discover and stream network shares:',
+      'Switch to **Online SMB** inside the unified **Gallery** (press **8** or open **Gallery** → **Online SMB**) to discover, stream, and download from network shares:',
       '- Click **Scan LAN** to probe your subnet on TCP **port 445** (SMB2/SMB3 Negotiate) and mDNS (`_smb._tcp.local`).',
       '- Select a discovered device or paste an address like `smb://192.168.1.50/Photos` or `\\\\Studio-NAS.local\\Pictures`, enter credentials if required, and click **Connect & Open Online Gallery**.',
-      '- Host and folder preferences stay remembered between reloads, while passwords remain only in volatile server session memory and are never saved in URLs or browser storage.',
+      '- Click the download icon on any file or folder to save single items or `.ZIP` folder archives directly to your device (with a **Ready to Save** banner fallback if your browser pauses auto-downloads).',
+      '- Host and folder preferences persist in SQLite, while passwords remain only in volatile server session memory and are never saved in URLs or backups.',
     ].join('\n'),
   },
   {
@@ -299,6 +348,7 @@ const APP_GUIDE_RULES: GuideRule[] = [
       '- In **Capture Studio**, keep **Follow Linked Detail Webpages** checked so thumbnail links automatically upgrade to full-res master files.',
       '- For multi-gallery pages, Instagram profiles, or blocked tabs, switch the source tabs (**Nested Galleries**, **Instagram Profile**, or **Open-Tab Harvester**).',
       '- Every **.ZIP** or **Direct Folder Save** validates downloaded image bytes, retries failed transfers automatically, and lets you inspect exact counts and **SHA-256 Checksums** before finishing.',
+      '- Inside **Gallery** (**Local Folder** & **Online SMB**), you can also download individual files or entire folders as `.ZIP` with the **Ready to Save** fallback banner.',
     ].join('\n'),
   },
   {
@@ -307,6 +357,7 @@ const APP_GUIDE_RULES: GuideRule[] = [
     reply: [
       'All editing and format conversion tools live inside one unified **Photo Editor**:',
       '- Use the top tool selector to switch cleanly between **Rotate & Flip**, **Paint & Erase**, **Text**, **Stickers & Images**, **Crop & Resize**, **Filters & Lenses**, and **Convert Format**.',
+      '- Use `Ctrl/⌘+Z` to undo, `Ctrl/⌘+Shift+Z` / `Ctrl/⌘+Y` to redo, and `Delete` / `Backspace` to remove a selected overlay element.',
       '- Inside **Convert Format**, drop any image (or send one from **Capture**, **Folder Gallery**, **Working Tray**, or **AI Image Gen**) to convert it to **PNG, JPEG, WebP, AVIF, ICO, BMP, TIFF, or GIF** with quality, matte background, scaling, and batch ZIP export.',
     ].join('\n'),
   },
@@ -317,17 +368,17 @@ const APP_GUIDE_RULES: GuideRule[] = [
       'In **AI Image Gen**, you can synthesize or restyle images online or locally:',
       '- **Prompt Styles**: Click up to **3 styles** across **Cinema**, **Illustration**, **3D Craft**, and **Print** to fuse aesthetics together, choose **Subtle / Balanced / Bold** strength, or preview the compiled prompt before generating.',
       '- **Surprise Mix**: Click **Surprise Mix** above the Prompt box to load an inventive scene paired with complementary styles.',
-      '- **AI Edit**: Switch Mode to **AI Edit** (or click **AI Edit** on any photo) and drop or paste (`Ctrl+V`) a reference photo.',
+      '- **AI Edit**: Switch Mode to **AI Edit** (or click **AI Edit** on any photo) and drop or paste (`Ctrl/⌘+V`) a reference photo.',
     ].join('\n'),
   },
   {
     id: 'gif-motion',
-    keywords: /\b(gif|gif89a|video|clip|frame|frames|boomerang|dither|animation|loop|subtitle|caption|fullscreen|preview)\b/i,
+    keywords: /\b(gif|gif89a|video|clip|frame|frames|boomerang|dither|animation|loop|subtitle|caption|fullscreen|preview|bookmark|marker)\b/i,
     reply: [
       'FrameVault supports both an **in-player video GIF extractor** and the dedicated **GIF89a Motion** studio:',
       '- **Quick in-player GIF**: Open any video in **Gallery**, optionally set an **A-B Loop**, and click the **GIF** button in the player bar to trim, choose **Loop** or **Ping-Pong**, preview live, and download a **GIF89a**.',
-      '- **Video player controls**: Press **F** for fullscreen (with cinema fallback), **,** / **.** to step frame-by-frame, **C** to toggle `.srt`/`.vtt` captions, **A** to cycle fit modes, and hover desktop video cards or the seek bar for instant frame previews.',
-      '- **GIF89a Motion studio**: Upload video clips or photo bursts to reorder frames, tune FPS and Bayer dithering, add text overlays, and export 256-color **GIF89a** animations.',
+      '- **Video player controls**: Press **F** for fullscreen (with cinema fallback), **,** / **.** to step frame-by-frame, **C** to toggle `.srt`/`.vtt` captions, **A** to cycle fit modes, **B** to add a timestamp bookmark, and hover desktop video cards or the seek bar for instant frame previews.',
+      '- **GIF89a Motion studio**: Upload video clips or photo bursts to reorder frames, tune FPS and Bayer dithering, add text overlays, and export 256-color **GIF89a** animations (trimmer keys: `Space`, `I/O`, `[/]`, `←/→`).',
     ].join('\n'),
   },
   {
@@ -341,20 +392,22 @@ const APP_GUIDE_RULES: GuideRule[] = [
   },
   {
     id: 'folder-gallery',
-    keywords: /\b(folder|local files|pick folder|working tray|tray|stage|zoom|masonry|swipe)\b/i,
+    keywords: /\b(folder|local files|pick folder|working tray|tray|stage|zoom|masonry|swipe|static|animation)\b/i,
     reply: [
-      'Use the unified **Gallery** (**Local Folder** & **Online SMB**) and the **Working Tray** to browse media effortlessly:',
-      '- In **Gallery → Local Folder**, click **Pick Folder** to inspect photos, videos, and audio with lazy video posters, muted hover previews, zoom, sorting, and fullscreen playback (tap once to hide/show UI chrome; swipe left/right/down on mobile).',
+      'Use the unified **Gallery** (**Local Folder** & **Online SMB**) and the **Working Tray** to browse media smoothly:',
+      '- Photos stay **static with no distracting fade or zoom snap-back animations** — only subtle loading bars appear when loading folders or files.',
+      '- In **Gallery → Local Folder**, click **Pick Folder** to inspect photos, videos, and audio with lazy video posters, muted hover previews, zoom (`+/-`, `0/1/2`), sorting, list table view, and fullscreen playback (tap once to hide/show UI chrome; swipe left/right/down on mobile).',
       '- Add images to the **Working Tray** (`+ Tray`) to carry a working set across **Photo Editor**, **GIF89a Motion**, **Face Sort**, **AI Image Gen**, or right here into **AI Assistant**.',
     ].join('\n'),
   },
   {
     id: 'engines-setup',
-    keywords: /\b(setting|settings|config|configure|engine|engines|gemini|ollama|openai|api|cors|setup|shortcut|keyboard|theme|dark|light|preset|presets)\b/i,
+    keywords: /\b(setting|settings|config|configure|engine|engines|gemini|ollama|openai|api|cors|setup|theme|dark|light|preset|presets)\b/i,
     reply: [
       'All preferences live in one place under **Settings** (bottom of the sidebar, gear button in the header, or press **9**):',
-      '- **Appearance & Themes**: Switch presets, accent color, typography, corner radius, and workspace spacing.',
+      '- **Appearance & Themes**: Switch presets, accent color, typography, corner radius, and workspace spacing with full dark & light mode parity.',
       '- **AI Engines**: Connect **Built-in Gemma**, **Online Gemini**, **Ollama**, **OpenAI API**, **ComfyUI**, or **A1111 / Forge**.',
+      '- **SQLite Backup & Restore**: Under **Storage & Maintenance**, check live DB size and counts, export non-secret JSON backups, or restore backups in Merge/Replace mode.',
       '- **Export Presets & Capture**: Create WebP/JPEG/PNG batch presets, toggle Capture **Data Saver** previews, set proxy/Instagram defaults, or reset stored preferences.',
     ].join('\n'),
   },
@@ -387,7 +440,7 @@ export function answerAppGuideOffline(
       reply: [
         `You are currently in **${current.name}** — ${current.summary}`,
         ...current.keyActions.map((step) => `- ${step}`),
-        'Ask me about **capturing full-res images**, **verifying lossless downloads**, **Photo Editor tools**, **GIF89a**, **Face Sort**, or **AI Image Gen styles** anytime.',
+        'Ask me about **SQLite backup & restore**, **global search (⌘K)**, **virtual albums & smart filters**, **keyboard shortcuts**, **Photo Editor tools**, **GIF89a**, or **AI Image Gen styles** anytime.',
       ].join('\n'),
     };
   }
@@ -413,7 +466,7 @@ export function suggestAssistantActions(
     actions.push(action);
   };
 
-  if (/\b(capture studio|extract|scrape|crawl|instagram|checksum|harvester|zip|lossless)\b/.test(hay) && activeTab !== 'scraper') {
+  if (/\b(capture studio|extract|scrape|crawl|instagram|checksum|harvester|lossless)\b/.test(hay) && activeTab !== 'scraper') {
     add({
       id: 'go-scraper',
       label: 'Open Capture Studio',
@@ -421,12 +474,12 @@ export function suggestAssistantActions(
       description: 'Extract images & verify checksums',
     });
   }
-  if (/\b(folder gallery|pick folder|local folder)\b/.test(hay) && activeTab !== 'gallery') {
+  if (/\b(folder gallery|pick folder|local folder|virtual album|smart filter|contact sheet|duplicate|bulk rename|split wipe)\b/.test(hay) && activeTab !== 'gallery') {
     add({
       id: 'go-gallery',
-      label: 'Open Folder Gallery',
+      label: 'Open Gallery',
       tab: 'gallery',
-      description: 'Browse local image folders',
+      description: 'Virtual albums, smart filters, compare & media player',
     });
   }
   if (/\b(online smb|smb gallery|smb|nas|network share)\b/.test(hay) && activeTab !== 'gallery') {
@@ -453,7 +506,7 @@ export function suggestAssistantActions(
       editorTool: 'crop',
       description: 'Aspect-ratio frame & batch resize',
     });
-  } else if (/\b(filter|filters|lenses|color grade)\b/.test(hay)) {
+  } else if (/\b(color filter|color filters|lenses|color grade|filters & lenses|filters & ar)\b/.test(hay)) {
     add({
       id: 'go-editor-filters',
       label: activeTab === 'editor' ? 'Jump to Filters' : 'Open Editor · Filters',
@@ -493,20 +546,20 @@ export function suggestAssistantActions(
       description: 'Generate & style AI images',
     });
   }
-  if (/\b(setup & runtime|openapi|rest api|cors|user manual)\b/.test(hay) && activeTab !== 'docs') {
+  if (/\b(setup & runtime|openapi|rest api|cors|user manual|shortcuts|keyboard)\b/.test(hay) && activeTab !== 'docs') {
     add({
       id: 'go-docs',
       label: 'Open User Manual & Docs',
       tab: 'docs',
-      description: 'View user manual, API & runtime docs',
+      description: 'View user manual, shortcuts, API & runtime docs',
     });
   }
-  if (/\b(settings|theme|themes|export preset|ai engine|data saver|ollama|comfyui)\b/.test(hay) && activeTab !== 'settings') {
+  if (/\b(settings|theme|themes|export preset|ai engine|data saver|ollama|comfyui|sqlite|backup|restore)\b/.test(hay) && activeTab !== 'settings') {
     add({
       id: 'go-settings',
       label: 'Open Settings',
       tab: 'settings',
-      description: 'Configure themes, AI engines & presets',
+      description: 'SQLite backup/restore, themes, AI engines & presets',
     });
   }
 

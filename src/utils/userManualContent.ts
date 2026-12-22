@@ -49,8 +49,13 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
     summary:
       'FrameVault organizes every stage of visual production into one cohesive workspace — including a unified Gallery for local folders and LAN SMB shares — without forcing uploads to external clouds.',
     whenToUse:
-      'Use number keys 1–9 to switch studios instantly (2 opens Gallery, 8 jumps straight to Online SMB inside Gallery), or press Cmd/Ctrl+K to open the Command Palette from anywhere.',
+      'Use number keys 1–7 and 9 to switch studios instantly (2 opens Gallery, 8 jumps straight to Online SMB inside Gallery), or press Cmd/Ctrl+K to open the Command Palette and live-search SQLite Virtual Albums, tags, and saved files from anywhere.',
     bestResultsTips: [
+      {
+        title: 'Live Global Search & SQLite Backup / Restore',
+        detail:
+          'Press Cmd/Ctrl+K to search studios, Virtual Albums, tags, and saved files across folders directly from SQLite. Under Settings (key 9) → Storage & Maintenance, inspect live DB size/counts, export non-secret JSON backups, or restore in Merge / Replace mode.',
+      },
       {
         title: 'Move selections effortlessly with + Tray',
         detail:
@@ -59,17 +64,12 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
       {
         title: 'Select groups like a desktop file manager',
         detail:
-          'Click and drag anywhere around a grid to Marquee-select multiple thumbnails, hold Shift to select a range, or Ctrl/Cmd+Click to toggle individual picks.',
+          'Click and drag anywhere around a grid to Marquee-select multiple thumbnails, hold Shift to select a range, or Ctrl/Cmd+Click to toggle individual picks. Capture Studio also supports K/X/U triage, 1–5 star ratings, and C to compare 2–4 shots.',
       },
       {
-        title: 'Use touch-native mobile gallery gestures',
+        title: 'Static media feel & touch-native mobile gestures',
         detail:
-          'On phones and tablets, tap once on any photo to toggle the UI controls for distraction-free slideshow viewing, swipe left/right to browse, and swipe down to return cleanly to the grid.',
-      },
-      {
-        title: 'Choose Light or Dark theme with parity contrast',
-        detail:
-          'Switch themes anytime from the top header bar — color previews and neutral darkrooms adapt cleanly so you can judge exposure and skin tones accurately.',
+          'Photos stay static with zero distracting fade or zoom snap-back animations (subtle loading bars appear only while loading folders or files). On phones and tablets, tap once to toggle viewer chrome, swipe left/right to browse, and swipe down to return cleanly to the grid.',
       },
     ],
   },
@@ -124,17 +124,23 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
           'Use Grid when comparing crops at uniform height, Masonry for mixed wide landscapes and vertical portraits, or List view to scan filenames, resolutions, durations, and subfolder paths.',
       },
       {
-        title: 'Inspect at 100% or tap to hide viewer chrome',
+        title: 'Virtual Albums, Smart Filters, Duplicates & Bulk Rename',
         detail:
-          'Click or double-click any item to open the fullscreen viewer. Click or tap the image once to toggle controls on or off during slideshows, and swipe left, right, or down on mobile.',
+          'Group items across folders into SQLite-backed Virtual Albums, filter by date, file size, or multiple tags at once, detect duplicate files, and preview collision-safe Bulk Rename plans from the gallery toolbar.',
       },
       {
-        title: 'Filter Portraits quickly',
+        title: 'Side-by-Side Compare & Contact Sheet Export',
         detail:
-          'Run the Human Face filter to isolate people shots from scenery, UI captures, or stray textures before running Face & ID Sort.',
+          'Compare photos Side-by-Side or with an interactive Split Wipe divider, and export printable Contact Sheet PNGs using Dark, Paper, or White canvas themes.',
+      },
+      {
+        title: 'Inspect at 100% with fast lightbox shortcuts',
+        detail:
+          'Open any item in the viewer and use ←/→ to step, +/- or 0/1/2 to zoom (100%/150%/200%), R to rotate, F to star, S to select, I for info/tags, H to hide UI chrome, and Space for photo slideshows.',
       },
     ],
-    recommendedSettings: 'Large folders: Grid view + lazy video posters · Tap image to toggle UI chrome',
+    recommendedSettings:
+      'Lightbox: ←/→ step · +/- or 0/1/2 zoom · R rotate · F star · S select · I info · H hide UI',
   },
   {
     id: 'smb-online-gallery',
@@ -158,12 +164,12 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
           'FrameVault remembers your last SMB host, share, folder path, and preferences across reloads — passwords are never written to browser storage or URLs.',
       },
       {
-        title: 'Smooth seeking for remote videos & audio',
+        title: 'Download single files or entire folders as .ZIP',
         detail:
-          'Media streams over HTTP byte ranges so you can jump straight to any timestamp in large LAN videos while grid cards stay light with server-resized thumbnails and lazy poster previews.',
+          'Click the download button on any card, list row, lightbox view, or folder to save files straight to your device. If your browser blocks an automatic download, use the Ready-to-Save banner to save manually.',
       },
     ],
-    recommendedSettings: 'Port 445 (SMB2/SMB3) · Nested subfolders supported · Passwords kept volatile',
+    recommendedSettings: 'Port 445 (SMB2/SMB3) · Nested subfolders & .ZIP downloads · Passwords kept volatile',
   },
   {
     id: 'video-player-and-gif',
@@ -203,7 +209,7 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
       },
     ],
     recommendedSettings:
-      'Shortcuts: Space/K play · J/L ±10s · F fullscreen · ,/. frame step · C captions · A fit · M mute · P PiP',
+      'Shortcuts: Space/K play · J/L ±10s · F fullscreen · ,/. frame step · C captions · A fit · M mute · P PiP · B bookmark',
   },
   {
     id: 'photo-editor',

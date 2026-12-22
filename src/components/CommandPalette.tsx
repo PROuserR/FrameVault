@@ -234,6 +234,36 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
+      {
+        id: 'action-sqlite-backup',
+        label: 'SQLite Backup & Restore',
+        detail: 'View live DB stats, export non-secret JSON backup, or restore Merge / Replace',
+        category: 'Quick Actions' as const,
+        icon: FolderOpen,
+        run: () => {
+          onSelectTab('settings');
+          onClose();
+          const scrollToCard = () => {
+            document
+              .querySelector('[data-testid="sqlite-backup-section"]')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          };
+          window.setTimeout(scrollToCard, 120);
+          window.setTimeout(scrollToCard, 420);
+        },
+      },
+      {
+        id: 'action-shortcuts-docs',
+        label: 'Keyboard Shortcuts & User Manual',
+        detail: 'View global, triage, Gallery lightbox, video player, Photo Editor & trimmer shortcuts',
+        category: 'Quick Actions' as const,
+        shortcut: '7',
+        icon: Sparkles,
+        run: () => {
+          onSelectTab('docs');
+          onClose();
+        },
+      },
       ...(onCycleTheme
         ? [
             {

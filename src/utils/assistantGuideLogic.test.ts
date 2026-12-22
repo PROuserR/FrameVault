@@ -30,7 +30,7 @@ test('getAssistantQuickPrompts returns tailored starter questions for every stud
   }
 });
 
-test('buildAssistantSystemPrompt includes current studio name, tray counts, and shortcuts', () => {
+test('buildAssistantSystemPrompt includes current studio name, tray counts, SQLite, and shortcuts', () => {
   const prompt = buildAssistantSystemPrompt({
     activeTab: 'generate',
     extractedCount: 14,
@@ -40,6 +40,11 @@ test('buildAssistantSystemPrompt includes current studio name, tray counts, and 
   assert.match(prompt, /Extracted images in session: 14/);
   assert.match(prompt, /Items staged in Working Tray: 3/);
   assert.match(prompt, /Cmd\/Ctrl\+K/);
+  assert.match(prompt, /SQLite Database Backup & Restore/);
+  assert.match(prompt, /Virtual Albums/);
+  assert.match(prompt, /Contact Sheet/);
+  assert.match(prompt, /Ctrl\/⌘\+Z/);
+  assert.match(prompt, /B \(add timestamp bookmark\)/);
 });
 
 test('answerAppGuideOffline resolves common FrameVault workflows cleanly', () => {
@@ -49,6 +54,7 @@ test('answerAppGuideOffline resolves common FrameVault workflows cleanly', () =>
   assert.ok(editorAns);
   assert.equal(editorAns.matchedTopic, 'photo-editor');
   assert.match(editorAns.reply, /Photo Editor/);
+  assert.match(editorAns.reply, /Ctrl\/⌘\+Z/);
 
   const downloadAns = answerAppGuideOffline('Why did my ZIP miss images and how do I verify checksums?', ctx);
   assert.ok(downloadAns);
@@ -64,18 +70,42 @@ test('answerAppGuideOffline resolves common FrameVault workflows cleanly', () =>
   assert.ok(tourAns);
   assert.equal(tourAns.matchedTopic, 'tour');
   assert.match(tourAns.reply, /8 studios/);
+  assert.match(tourAns.reply, /SQLite/);
 
   const smbAns = answerAppGuideOffline('How do I discover an SMB NAS device on my LAN?', ctx);
   assert.ok(smbAns);
   assert.equal(smbAns.matchedTopic, 'smb-gallery');
   assert.match(smbAns.reply, /Online SMB/);
-  assert.match(smbAns.reply, /Gallery/);
+  assert.match(smbAns.reply, /Ready to Save/);
 
   const videoGifAns = answerAppGuideOffline('How do I make a GIF from a video clip with subtitles?', ctx);
   assert.ok(videoGifAns);
   assert.equal(videoGifAns.matchedTopic, 'gif-motion');
   assert.match(videoGifAns.reply, /GIF89a/);
   assert.match(videoGifAns.reply, /A-B Loop/);
+  assert.match(videoGifAns.reply, /bookmark/i);
+
+  const backupAns = answerAppGuideOffline('How do I export a SQLite backup or use global search?', ctx);
+  assert.ok(backupAns);
+  assert.equal(backupAns.matchedTopic, 'sqlite-backup');
+  assert.match(backupAns.reply, /Merge/);
+  assert.match(backupAns.reply, /Replace/);
+
+  const shortcutsAns = answerAppGuideOffline(
+    'What keyboard shortcuts exist across FrameVault and how does ⌘K global search work?',
+    ctx
+  );
+  assert.ok(shortcutsAns);
+  assert.equal(shortcutsAns.matchedTopic, 'shortcuts');
+  assert.match(shortcutsAns.reply, /K.*keep/i);
+  assert.match(shortcutsAns.reply, /H.*hide UI/i);
+  assert.match(shortcutsAns.reply, /B.*bookmark/i);
+
+  const toolsAns = answerAppGuideOffline('How do virtual albums, duplicate detection, and contact sheets work?', ctx);
+  assert.ok(toolsAns);
+  assert.equal(toolsAns.matchedTopic, 'gallery-tools');
+  assert.match(toolsAns.reply, /Split Wipe/);
+  assert.match(toolsAns.reply, /Bulk Rename/);
 });
 
 test('suggestAssistantActions proposes actionable studio jumps without redundant current-tab clutter', () => {
@@ -93,4 +123,17 @@ test('suggestAssistantActions proposes actionable studio jumps without redundant
   );
   assert.equal(cropSpecific[0]?.editorTool, 'crop');
   assert.equal(cropSpecific[0]?.label, 'Jump to Crop');
+
+  const sqliteActions = suggestAssistantActions(
+    'Export your SQLite backup in Settings or check keyboard shortcuts in docs.',
+    'gallery'
+  );
+  assert.ok(sqliteActions.some((a) => a.tab === 'settings'));
+  assert.ok(sqliteActions.some((a) => a.tab === 'docs'));
+
+  const noFalseFilterAction = suggestAssistantActions(
+    'Search SQLite live and jump straight to Gallery with that filter active.',
+    'docs'
+  );
+  assert.ok(!noFalseFilterAction.some((a) => a.id === 'go-editor-filters'));
 });

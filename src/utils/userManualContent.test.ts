@@ -26,6 +26,10 @@ describe('userManualContent', () => {
     assert.match(combinedText, /Face & ID Sort/);
     assert.match(combinedText, /AI Edit/);
     assert.match(combinedText, /Qwen Image 2\.1 Turbo/i);
+    assert.match(combinedText, /SQLite/);
+    assert.match(combinedText, /Virtual Albums/);
+    assert.match(combinedText, /Contact Sheet/);
+    assert.match(combinedText, /Split Wipe/);
     assert.doesNotMatch(combinedText, /\bimg2img\b/i);
   });
 
