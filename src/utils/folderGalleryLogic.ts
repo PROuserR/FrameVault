@@ -22,6 +22,12 @@ import {
   type OutputConfig,
   type ResizeConfig,
 } from './imageTransformLogic';
+import {
+  matchesGalleryDateFilter,
+  matchesGallerySizeFilter,
+  type GalleryDatePreset,
+  type GallerySizePreset,
+} from './galleryToolsLogic';
 
 export type GallerySortField =
   | 'name'
@@ -72,6 +78,11 @@ export interface FolderGalleryFilterOptions {
   favoritesOnly: boolean;
   minRating?: number; // 0 = any rating, 1..5 = rating >= minRating
   tagFilter?: string; // 'all' or specific tag (case-insensitive)
+  tagFilters?: string[]; // Optional multi-tag filter (matches items having ALL selected tags)
+  datePreset?: GalleryDatePreset;
+  dateFrom?: string; // YYYY-MM-DD
+  dateTo?: string; // YYYY-MM-DD
+  sizePreset?: GallerySizePreset;
   formatFilter?: string; // 'all' or uppercase format like 'JPG', 'PNG', 'WEBP', 'MP4'
   mediaKindFilter?: GalleryMediaKindFilter;
   onlyHumanFaces?: boolean;
@@ -300,6 +311,11 @@ export function filterFolderGalleryItems(
   const mediaKindFilter = options.mediaKindFilter || 'all';
   const minRating = Math.max(0, Math.min(5, Math.round(options.minRating || 0)));
   const tagFilter = (options.tagFilter || 'all').trim().replace(/^#+/, '').toLowerCase();
+  const multiTags = Array.isArray(options.tagFilters)
+    ? options.tagFilters
+        .map((t) => String(t || '').trim().replace(/^#+/, '').toLowerCase())
+        .filter(Boolean)
+    : [];
   return items.filter((item) => {
     const kind = getGalleryMediaKind(item);
     if (mediaKindFilter !== 'all' && kind !== mediaKindFilter) return false;
@@ -308,6 +324,24 @@ export function filterFolderGalleryItems(
     if (tagFilter && tagFilter !== 'all') {
       const hasTag = Array.isArray(item.tags) && item.tags.some((t) => t.toLowerCase() === tagFilter);
       if (!hasTag) return false;
+    }
+    if (multiTags.length > 0) {
+      const itemTagSet = new Set(
+        Array.isArray(item.tags) ? item.tags.map((t) => t.toLowerCase()) : []
+      );
+      if (!multiTags.every((t) => itemTagSet.has(t))) return false;
+    }
+    if (
+      !matchesGalleryDateFilter(item.lastModified, {
+        datePreset: options.datePreset,
+        dateFrom: options.dateFrom,
+        dateTo: options.dateTo,
+      })
+    ) {
+      return false;
+    }
+    if (!matchesGallerySizeFilter(item.sizeBytes, options.sizePreset)) {
+      return false;
     }
     if (options.onlyHumanFaces) {
       if (kind !== 'image') return false;
@@ -682,6 +716,11 @@ export function hasActiveGalleryFilters(options: {
   favoritesOnly: boolean;
   minRating?: number;
   tagFilter?: string;
+  tagFilters?: string[];
+  datePreset?: GalleryDatePreset;
+  dateFrom?: string;
+  dateTo?: string;
+  sizePreset?: GallerySizePreset;
   onlyHumanFaces?: boolean;
 }): boolean {
   if ((options.query || '').trim().length > 0) return true;
@@ -692,6 +731,11 @@ export function hasActiveGalleryFilters(options: {
   if (Boolean(options.favoritesOnly)) return true;
   if ((options.minRating || 0) > 0) return true;
   if (options.tagFilter && options.tagFilter.toLowerCase() !== 'all') return true;
+  if (Array.isArray(options.tagFilters) && options.tagFilters.length > 0) return true;
+  if (options.datePreset && options.datePreset !== 'all') {
+    if (options.datePreset !== 'custom' || options.dateFrom || options.dateTo) return true;
+  }
+  if (options.sizePreset && options.sizePreset !== 'all') return true;
   if (Boolean(options.onlyHumanFaces)) return true;
   return false;
 }

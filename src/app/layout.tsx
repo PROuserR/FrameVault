@@ -64,30 +64,8 @@ export const metadata: Metadata = {
 
 const THEME_INIT_SCRIPT = `
 (function() {
-  try {
-    var raw = localStorage.getItem('fv_studio_theme_v1');
-    var lightThemes = { 'archival-paper': true, 'gallery-monograph': true };
-    if (raw) {
-      var parsed = JSON.parse(raw);
-      if (parsed && parsed.themeId) {
-        document.documentElement.setAttribute('data-fv-theme', parsed.themeId);
-        if (lightThemes[parsed.themeId]) {
-          document.documentElement.classList.remove('dark');
-        } else {
-          document.documentElement.classList.add('dark');
-        }
-        return;
-      }
-    }
-    var legacy = localStorage.getItem('theme');
-    if (legacy === 'light') {
-      document.documentElement.setAttribute('data-fv-theme', 'archival-paper');
-      document.documentElement.classList.remove('dark');
-    } else {
-      document.documentElement.setAttribute('data-fv-theme', 'obsidian-atelier');
-      document.documentElement.classList.add('dark');
-    }
-  } catch (e) {}
+  document.documentElement.setAttribute('data-fv-theme', 'obsidian-atelier');
+  document.documentElement.classList.add('dark');
 })();
 `;
 

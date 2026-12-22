@@ -12,11 +12,15 @@ import {
   DEFAULT_STUDIO_THEME_CONFIG,
   STUDIO_THEME_PRESETS,
   StudioThemeConfig,
-  readStudioThemeConfig,
   resolveEffectiveStudioTheme,
+  sanitizeStudioThemeConfig,
   toggleLightDarkThemeConfig,
-  writeStudioThemeConfig,
 } from './utils/studioThemes';
+import {
+  fetchWorkspaceStateFromSqlite,
+  saveWorkspaceSettingToSqlite,
+} from './utils/workspaceSqliteClient';
+import { replaceGalleryMetadataCache } from './utils/galleryMetadataStore';
 import { Header, WorkspaceTabId } from './components/Header';
 import { StudioSidebar } from './components/StudioSidebar';
 import { BentoShowcase } from './components/BentoShowcase';
@@ -121,21 +125,11 @@ import {
   clearPausedArchiveStorage,
   clearPausedDirectSaveStorage,
   mergeWorkingTrayItems,
-  readCaptureShowPreviewsPreference,
   readPausedArchiveFromStorage,
   readPausedDirectSaveFromStorage,
-  writeCaptureShowPreviewsPreference,
   writePausedArchiveToStorage,
   writePausedDirectSaveToStorage,
 } from './utils/workspaceTransferHelpers';
-import {
-  readSidebarCollapsedPreference,
-  writeSidebarCollapsedPreference,
-} from './utils/imageGenUxLogic';
-import {
-  readCaptureRelayUrlPreference,
-  writeCaptureRelayUrlPreference,
-} from './utils/settingsConfigLogic';
 import type { RatingMap, TriageFlag, TriageMap } from './utils/galleryTriageLogic';
 
 const StudioChunkLoadingFallback = () => (
@@ -556,11 +550,29 @@ export default function App() {
     };
     window.addEventListener('popstate', onPopState);
 
-    setThemeConfig(readStudioThemeConfig(window.localStorage));
-
-    setShowCapturePreviews(readCaptureShowPreviewsPreference(window.localStorage));
-    setIsSidebarCollapsed(readSidebarCollapsedPreference(window.localStorage));
-    setRelayUrl(readCaptureRelayUrlPreference(window.localStorage));
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite().then((state) => {
+      if (cancelled) return;
+      if (state) {
+        const s = state.settings;
+        if (s.themeConfig && typeof s.themeConfig === 'object') {
+          setThemeConfig(sanitizeStudioThemeConfig(s.themeConfig as StudioThemeConfig));
+        }
+        if (typeof s.showCapturePreviews === 'boolean') {
+          setShowCapturePreviews(s.showCapturePreviews);
+        }
+        if (typeof s.sidebarCollapsed === 'boolean') {
+          setIsSidebarCollapsed(s.sidebarCollapsed);
+        }
+        if (typeof s.relayUrl === 'string') {
+          setRelayUrl(s.relayUrl);
+        }
+        replaceGalleryMetadataCache(state.galleryMeta);
+      }
+      setThemeHydrated(true);
+    }).catch(() => {
+      if (!cancelled) setThemeHydrated(true);
+    });
 
     const initialPreset = getActiveExportPreset();
     if (initialPreset) {
@@ -602,15 +614,14 @@ export default function App() {
       });
     }
 
-    setThemeHydrated(true);
-
     return () => {
+      cancelled = true;
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener(BATCH_EXPORT_PRESETS_EVENT, onExportPresetsChanged);
     };
   }, []);
 
-  // Sync full theme tokens, typography, radius, density & dark class after initial hydration
+  // Sync full theme tokens, typography, radius, density & dark class after SQLite hydration
   useEffect(() => {
     if (!themeHydrated) return;
     const root = document.documentElement;
@@ -625,7 +636,7 @@ export default function App() {
     for (const [prop, val] of Object.entries(effectiveTheme.cssVars)) {
       root.style.setProperty(prop, val);
     }
-    writeStudioThemeConfig(window.localStorage, themeConfig);
+    saveWorkspaceSettingToSqlite('themeConfig', themeConfig);
   }, [themeConfig, effectiveTheme, themeHydrated]);
 
   // Global Cmd/Ctrl+K command palette + 1-7 studio switcher shortcuts
@@ -2121,10 +2132,7 @@ export default function App() {
   const handleToggleCapturePreviews = useCallback((nextValue?: boolean) => {
     setShowCapturePreviews((prev) => {
       const resolved = typeof nextValue === 'boolean' ? nextValue : !prev;
-      writeCaptureShowPreviewsPreference(
-        typeof window !== 'undefined' ? window.localStorage : null,
-        resolved
-      );
+      saveWorkspaceSettingToSqlite('showCapturePreviews', resolved);
       return resolved;
     });
   }, []);
@@ -2132,20 +2140,14 @@ export default function App() {
   const handleToggleSidebarCollapse = useCallback(() => {
     setIsSidebarCollapsed((prev) => {
       const next = !prev;
-      writeSidebarCollapsedPreference(
-        typeof window !== 'undefined' ? window.localStorage : null,
-        next
-      );
+      saveWorkspaceSettingToSqlite('sidebarCollapsed', next);
       return next;
     });
   }, []);
 
   const handleRelayUrlChange = useCallback((nextRelay: string) => {
     setRelayUrl(nextRelay);
-    writeCaptureRelayUrlPreference(
-      typeof window !== 'undefined' ? window.localStorage : null,
-      nextRelay
-    );
+    saveWorkspaceSettingToSqlite('relayUrl', nextRelay);
   }, []);
 
   const handleSetTriage = useCallback((ids: string[], flag: TriageFlag) => {

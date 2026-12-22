@@ -23,15 +23,23 @@ import {
   Settings,
   Link2,
   X,
+  FolderHeart,
+  Hash,
+  FileImage,
+  Loader2,
 } from 'lucide-react';
 import { WorkspaceTabId } from './Header';
 import { STUDIO_NAV_ITEMS } from './StudioSidebar';
+import {
+  searchWorkspaceSqlite,
+  type WorkspaceSearchResult,
+} from '../utils/workspaceSqliteClient';
 
 interface CommandAction {
   id: string;
   label: string;
   detail: string;
-  category: 'Studios' | 'Quick Actions';
+  category: 'Studios' | 'Quick Actions' | 'Albums' | 'Tags' | 'Saved Files';
   shortcut?: string;
   icon: React.FC<{ className?: string }>;
   run: () => void;
@@ -78,6 +86,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [globalResults, setGlobalResults] = useState<WorkspaceSearchResult[]>([]);
+  const [isSearchingGlobal, setIsSearchingGlobal] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const actions: CommandAction[] = useMemo(() => {
@@ -281,21 +291,92 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onClose,
   ]);
 
+  const globalActions: CommandAction[] = useMemo(() => {
+    return globalResults.map((res) => {
+      const icon =
+        res.kind === 'album' ? FolderHeart : res.kind === 'tag' ? Hash : FileImage;
+      const category: CommandAction['category'] =
+        res.kind === 'album' ? 'Albums' : res.kind === 'tag' ? 'Tags' : 'Saved Files';
+      return {
+        id: `global-${res.id}`,
+        label: res.title,
+        detail: res.subtitle,
+        category,
+        icon,
+        run: () => {
+          const targetSource: 'local' | 'smb' = res.scope.startsWith('smb:') ? 'smb' : 'local';
+          if (onOpenGallerySource) {
+            onOpenGallerySource(targetSource);
+          } else {
+            onSelectTab('gallery');
+          }
+          if (typeof window !== 'undefined') {
+            const detail = {
+              source: targetSource,
+              albumId: res.kind === 'album' ? res.albumId || null : null,
+              tag: res.kind === 'tag' ? res.tag || null : null,
+              query: res.kind === 'file' ? res.queryText : '',
+            };
+            // Dispatch immediately and once more after lazy studio mounts
+            window.dispatchEvent(new CustomEvent('fv:gallery-focus-filter', { detail }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('fv:gallery-focus-filter', { detail }));
+            }, 220);
+          }
+          onClose();
+        },
+      };
+    });
+  }, [globalResults, onOpenGallerySource, onSelectTab, onClose]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return actions;
-    return actions.filter(
+    const localMatches = actions.filter(
       (a) =>
         a.label.toLowerCase().includes(q) ||
         a.detail.toLowerCase().includes(q) ||
         a.category.toLowerCase().includes(q)
     );
-  }, [actions, query]);
+    return [...globalActions, ...localMatches];
+  }, [actions, globalActions, query]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const q = query.trim();
+    if (q.length < 1) {
+      setGlobalResults([]);
+      setIsSearchingGlobal(false);
+      return;
+    }
+    const controller = new AbortController();
+    setIsSearchingGlobal(true);
+    const timer = window.setTimeout(() => {
+      void searchWorkspaceSqlite(q, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setGlobalResults(res);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setGlobalResults([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setIsSearchingGlobal(false);
+        });
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, query]);
 
   useEffect(() => {
     if (isOpen) {
       setQuery('');
       setSelectedIdx(0);
+      setGlobalResults([]);
+      setIsSearchingGlobal(false);
       const t = setTimeout(() => inputRef.current?.focus(), 20);
       return () => clearTimeout(t);
     }
@@ -358,9 +439,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   setQuery(e.target.value);
                   setSelectedIdx(0);
                 }}
-                placeholder="Jump to a processing studio, run a sample, or switch theme..."
+                placeholder="Search studios, virtual albums, tags, or saved files..."
                 className="flex-1 bg-transparent text-sm text-[#111113] dark:text-white placeholder-[#8E909C] focus:outline-none"
               />
+              {isSearchingGlobal && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
+              )}
               <button
                 type="button"
                 onClick={onClose}
@@ -450,8 +534,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             </div>
 
             <div className="px-4 py-2 border-t border-[#E2E2DF] dark:border-white/[0.08] bg-[#F6F6F4]/70 dark:bg-[#0D0D10]/70 flex items-center justify-between text-[11px] font-mono text-[#64646D] dark:text-[#8E909C]">
-              <span>↑↓ Navigate · ↵ Launch · Esc Close</span>
-              <span className="tabular-nums">{filtered.length} commands</span>
+              <span>↑↓ Navigate · ↵ Open · Esc Close</span>
+              <span className="tabular-nums">
+                {filtered.length} result{filtered.length === 1 ? '' : 's'}
+                {globalActions.length > 0 ? ` (${globalActions.length} from SQLite)` : ''}
+              </span>
             </div>
           </motion.div>
         </motion.div>

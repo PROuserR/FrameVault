@@ -142,19 +142,14 @@ const ToastCard: React.FC<ToastCardProps> = ({ item, onDismiss }) => {
   const Icon = meta.icon;
 
   return (
-    <motion.div
-      layout
+    <div
       role={item.variant === 'error' || item.variant === 'warning' ? 'alert' : 'status'}
-      initial={{ opacity: 0, y: 12, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: 8, scale: 0.97 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       onMouseEnter={handlePause}
       onMouseLeave={handleResume}
       onFocusCapture={handlePause}
       onBlurCapture={handleResume}
       data-testid={`toast-${item.variant}`}
-      className="pointer-events-auto relative overflow-hidden fv-glass rounded-xl px-3.5 py-3 text-xs sm:text-[13px] text-[#111113] dark:text-[#F4F4F6]"
+      className="pointer-events-auto relative overflow-hidden bg-white/95 dark:bg-[#141418]/95 backdrop-blur-md border border-[#E2E2DF] dark:border-white/[0.14] rounded-xl px-3 py-2.5 text-xs text-[#111113] dark:text-[#F4F4F6] shadow-xl"
     >
       <div className="flex items-start gap-2.5">
         <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${meta.iconClass}`} />
@@ -227,7 +222,7 @@ const ToastCard: React.FC<ToastCardProps> = ({ item, onDismiss }) => {
           />
         </div>
       )}
-    </motion.div>
+    </div>
   );
 };
 
@@ -265,22 +260,35 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
 
   if (!hasContent) return null;
 
+  const prioritized = [...notifications].sort((a, b) => {
+    const aHigh = a.variant === 'error' || a.sticky ? 1 : 0;
+    const bHigh = b.variant === 'error' || b.sticky ? 1 : 0;
+    if (bHigh !== aHigh) return bHigh - aHigh;
+    return b.createdAt - a.createdAt;
+  });
+  const hasPriorityError = prioritized.some((n) => n.variant === 'error' || n.sticky);
+  const maxVisible = hasPriorityError ? 2 : 1;
+  const visibleNotifications = prioritized.slice(0, maxVisible);
+  const hiddenCount = Math.max(0, prioritized.length - visibleNotifications.length);
+
   return (
     <aside
       aria-label="Workspace notifications and transfers"
       aria-live="polite"
       data-testid="notification-dock"
-      className="fixed bottom-[4.75rem] right-2.5 left-2.5 sm:left-auto sm:bottom-20 sm:right-5 sm:w-[456px] z-[45] pointer-events-none flex flex-col gap-2.5 max-h-[72vh] overflow-y-auto p-1.5"
+      className="fixed bottom-3 left-3 right-[74px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-3 sm:w-[420px] z-[45] pointer-events-none flex flex-col gap-1.5 max-h-[38vh] overflow-y-auto"
     >
-      {/* Stack Clear Utility when 2+ toasts accumulate */}
+      {/* Compact Clear Utility tucked cleanly when multiple notices exist */}
       {notifications.length >= 2 && onClearAllNotifications && (
-        <div className="flex justify-end pointer-events-none">
+        <div className="flex justify-end pointer-events-none px-0.5">
           <button
             type="button"
             onClick={onClearAllNotifications}
-            className="pointer-events-auto px-2.5 py-1 rounded-lg fv-glass text-[11px] font-medium text-[#64646D] dark:text-slate-300 hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
+            className="pointer-events-auto px-2 py-0.5 rounded-md bg-[#111113]/85 dark:bg-[#18181D]/95 border border-white/[0.12] text-[10px] font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer"
           >
-            Clear all ({notifications.length})
+            {hiddenCount > 0
+              ? `+${hiddenCount} more · Clear all`
+              : `Clear all (${notifications.length})`}
           </button>
         </div>
       )}
@@ -342,7 +350,7 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
           </motion.div>
         )}
 
-        {notifications.map((item) => (
+        {visibleNotifications.map((item) => (
           <ToastCard
             key={item.id}
             item={item}

@@ -364,10 +364,10 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
             }}
             aria-label={`Select ${item.filename}`}
             aria-pressed={isSelected}
-            className={`absolute top-2.5 left-2.5 w-6 h-6 rounded-md border flex items-center justify-center transition-opacity cursor-pointer focus-visible:opacity-100 ${
+            className={`absolute top-2.5 left-2.5 w-8 h-8 sm:w-6 sm:h-6 rounded-md border flex items-center justify-center transition-opacity cursor-pointer focus-visible:opacity-100 ${
               isSelected
                 ? 'bg-blue-600 border-blue-600 text-white opacity-100 shadow-sm'
-                : 'bg-black/50 border-white/45 text-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:border-white'
+                : 'bg-black/50 border-white/45 text-transparent opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 hover:border-white'
             }`}
           >
             <Check className="w-3.5 h-3.5" />
@@ -385,10 +385,10 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
                 }}
                 aria-label={`Download ${item.filename}`}
                 title={`Download ${item.filename}`}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center bg-black/55 text-white/90 backdrop-blur-xs hover:bg-black/80 disabled:opacity-90 focus-visible:opacity-100 transition-opacity cursor-pointer ${
+                className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center bg-black/55 text-white/90 backdrop-blur-xs hover:bg-black/80 disabled:opacity-90 focus-visible:opacity-100 transition-opacity cursor-pointer ${
                   isDownloading
                     ? 'opacity-100'
-                    : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                    : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
                 }`}
               >
                 {isDownloading ? (
@@ -408,7 +408,7 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
                 }}
                 aria-label={`Rotate ${item.filename} 90 degrees`}
                 title="Rotate 90°"
-                className="w-7 h-7 rounded-lg flex items-center justify-center bg-black/50 text-white/85 backdrop-blur-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-black/75 focus-visible:opacity-100 transition-opacity cursor-pointer"
+                className="hidden sm:flex w-7 h-7 rounded-lg items-center justify-center bg-black/50 text-white/85 backdrop-blur-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-black/75 focus-visible:opacity-100 transition-opacity cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
               </button>
@@ -422,10 +422,10 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
               }}
               aria-label={item.starred ? `Unstar ${item.filename}` : `Star ${item.filename}`}
               aria-pressed={item.starred}
-              className={`w-7 h-7 rounded-lg flex items-center justify-center backdrop-blur-xs transition-opacity cursor-pointer focus-visible:opacity-100 ${
+              className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center backdrop-blur-xs transition-opacity cursor-pointer focus-visible:opacity-100 ${
                 item.starred
                   ? 'bg-amber-500/90 text-white opacity-100 shadow-sm'
-                  : 'bg-black/50 text-white/85 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-black/75'
+                  : 'bg-black/50 text-white/85 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 hover:bg-black/75'
               }`}
             >
               <span className="inline-flex items-center justify-center">

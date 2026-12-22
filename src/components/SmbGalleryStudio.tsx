@@ -5,21 +5,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
-  ArrowDown,
   ArrowDownWideNarrow,
-  ArrowUp,
   ArrowUpNarrowWide,
   CheckCircle2,
+  Columns2,
   Columns3,
+  Copy,
   Download,
   Eye,
   EyeOff,
   Film,
   FolderOpen,
   FolderSearch,
+  Grid3X3,
   HardDrive,
   Layers,
   LayoutGrid,
@@ -27,9 +28,8 @@ import {
   Loader2,
   Maximize,
   Minimize,
-  Music,
   Network,
-  Play,
+  PenLine,
   RefreshCw,
   RotateCcw,
   RotateCw,
@@ -57,9 +57,6 @@ import {
   computeProgressiveRenderCount,
   extractAvailableFormats,
   filterFolderGalleryItems,
-  formatGalleryDate,
-  formatMediaDuration,
-  formatMegapixels,
   getGalleryMediaKind,
   getGridColumnClasses,
   getMasonryColumnClasses,
@@ -71,7 +68,6 @@ import {
   summarizeSubfolders,
   toggleListSortColumn,
 } from '../utils/folderGalleryLogic';
-import { VideoPosterThumb } from './VideoPosterThumb';
 import {
   COMMON_WIFI_SUBNET_PRESETS,
   DEFAULT_COMMON_SMB_SHARES,
@@ -97,14 +93,20 @@ import {
 import { getVirtualSmbDemoExhibition } from '../utils/smbDemoFixture';
 import { resolveFolderItemBlob } from '../utils/folderThumbnailCache';
 import {
+  buildGalleryMetaKey,
   buildSmbMetaScope,
   extractAvailableTags,
+  hydrateGalleryMetadataFromSqlite,
   hydrateItemsWithMetadata,
   setGalleryItemRating,
   setGalleryItemStarred,
   setGalleryItemTags,
   setGalleryItemsStarredBatch,
 } from '../utils/galleryMetadataStore';
+import {
+  fetchWorkspaceStateFromSqlite,
+  saveWorkspaceSettingToSqlite,
+} from '../utils/workspaceSqliteClient';
 import { formatBytesCompact } from '../utils/imageTransformLogic';
 import {
   classifyResolution,
@@ -142,7 +144,32 @@ import {
   triggerBrowserFileDownload,
 } from '../utils/smbDownloadLogic';
 import { useExplorerSelection } from '../hooks/useExplorerSelection';
+import { useVirtualAlbums } from '../hooks/useVirtualAlbums';
 import { MarqueeSelectionBox } from './MarqueeSelectionBox';
+import { GalleryReadyDownloadBanner, type ReadyGalleryDownload } from './GalleryReadyDownloadBanner';
+import { GallerySmartFilterBar } from './GallerySmartFilterBar';
+import { GalleryListTable } from './GalleryListTable';
+import { VirtualAlbumsBar } from './VirtualAlbumsPanel';
+import type { GalleryToolsTab } from './GalleryToolsModal';
+
+const GalleryToolsModal = dynamic(
+  () => import('./GalleryToolsModal').then((m) => m.GalleryToolsModal),
+  { ssr: false }
+);
+const GalleryCompareModal = dynamic(
+  () => import('./GalleryCompareModal').then((m) => m.GalleryCompareModal),
+  { ssr: false }
+);
+const ContactSheetModal = dynamic(
+  () => import('./ContactSheetModal').then((m) => m.ContactSheetModal),
+  { ssr: false }
+);
+import {
+  DEFAULT_SMART_FILTER_STATE,
+  countActiveSmartFilters,
+  type BulkRenamePlan,
+  type SmartGalleryFilterState,
+} from '../utils/galleryToolsLogic';
 
 interface LanInterfaceInfo {
   name: string;
@@ -259,6 +286,14 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
   const [ratingFilter, setRatingFilter] = useState<number>(0);
   const [tagFilter, setTagFilter] = useState<string>('all');
+  const [smartFilters, setSmartFilters] = useState<SmartGalleryFilterState>(
+    DEFAULT_SMART_FILTER_STATE
+  );
+  const [showSmartFilters, setShowSmartFilters] = useState<boolean>(false);
+  const [toolsModalTab, setToolsModalTab] = useState<GalleryToolsTab | null>(null);
+  const [isCompareOpen, setIsCompareOpen] = useState<boolean>(false);
+  const [isContactSheetOpen, setIsContactSheetOpen] = useState<boolean>(false);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [browseMode, setBrowseMode] = useState<FolderBrowseMode>('folders');
   const [currentFolderPath, setCurrentFolderPath] = useState<string>('');
   const [includeNestedInFolder, setIncludeNestedInFolder] = useState<boolean>(false);
@@ -272,13 +307,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
   const [downloadingItemId, setDownloadingItemId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [readyDownload, setReadyDownload] = useState<{
-    url: string;
-    filename: string;
-    isBlobUrl: boolean;
-    itemId?: string;
-    detail?: string;
-  } | null>(null);
+  const [readyDownload, setReadyDownload] = useState<ReadyGalleryDownload | null>(null);
   const readyDownloadBlobUrlRef = useRef<string | null>(null);
   const [folderDownloadProgress, setFolderDownloadProgress] = useState<{
     folderPath: string;
@@ -290,6 +319,33 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const itemsRef = useRef<FolderGalleryItem[]>([]);
   itemsRef.current = items;
   const metaScopeRef = useRef<string>('smb:default');
+  const actionTargetsRef = useRef<FolderGalleryItem[]>([]);
+  const getMetaScope = useCallback(() => metaScopeRef.current, []);
+  const handleApplyFocusFilter = useCallback(
+    ({ tag, query }: { albumId: string | null; tag: string | null; query: string }) => {
+      if (tag) setTagFilter(tag);
+      if (query) setSearchQuery(query);
+    },
+    []
+  );
+  const {
+    albums,
+    setAlbums,
+    activeAlbumId,
+    setActiveAlbumId,
+    activeAlbum,
+    activeAlbumKeySet,
+    handleCreateAlbum,
+    handleDeleteAlbum,
+    handleAddSelectionToAlbum,
+  } = useVirtualAlbums({
+    source: 'smb',
+    getScope: getMetaScope,
+    actionTargetsRef,
+    onNotify,
+    onApplyFocusFilter: handleApplyFocusFilter,
+    skipInitialFetch: true,
+  });
 
   // Collapse folder sidebar by default on narrow mobile screens to preserve viewport space
   useEffect(() => {
@@ -363,87 +419,93 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     };
   }, []);
 
-  // Restore saved non-secret SMB hostname & connection settings from localStorage
+  // Restore saved non-secret SMB hostname & connection settings from SQLite (no browser storage)
   useEffect(() => {
-    try {
-      const saved = parseSavedSmbPreferences(
-        window.localStorage.getItem(SMB_SAVED_SETTINGS_STORAGE_KEY)
-      );
-      if (saved) {
-        if (saved.host) setHost(saved.host);
-        setPort(saved.port || 445);
-        if (saved.share) setShare(saved.share);
-        if (saved.subPath) setSubPath(saved.subPath);
-        if (saved.username) setUsername(saved.username);
-        if (saved.domain) setDomain(saved.domain);
-        setRecursive(saved.recursive);
-        if (saved.subnetCidr) {
-          hasSavedSubnetRef.current = true;
-          setSubnetCidr(saved.subnetCidr);
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite()
+      .then((state) => {
+        if (cancelled) return;
+        const raw = state?.settings?.[SMB_SAVED_SETTINGS_STORAGE_KEY];
+        const saved =
+          raw !== undefined && raw !== null
+            ? parseSavedSmbPreferences(typeof raw === 'string' ? raw : JSON.stringify(raw))
+            : null;
+        if (saved) {
+          if (saved.host) setHost(saved.host);
+          setPort(saved.port || 445);
+          if (saved.share) setShare(saved.share);
+          if (saved.subPath) setSubPath(saved.subPath);
+          if (saved.username) setUsername(saved.username);
+          if (saved.domain) setDomain(saved.domain);
+          setRecursive(saved.recursive);
+          if (saved.subnetCidr) {
+            hasSavedSubnetRef.current = true;
+            setSubnetCidr(saved.subnetCidr);
+          }
+          if (saved.directProbeHost) setDirectProbeHost(saved.directProbeHost);
+          setIncludePort139(saved.includePort139);
+          if (saved.host) {
+            setUncInput(formatSmbUncPath(saved.host, saved.share, saved.subPath));
+          }
+          if (saved.recentProfiles.length > 0) {
+            setRecentProfiles(saved.recentProfiles);
+          }
+          setHasSavedSettings(
+            Boolean(
+              saved.host ||
+                saved.share ||
+                saved.username ||
+                saved.domain ||
+                saved.directProbeHost ||
+                saved.recentProfiles.length > 0
+            )
+          );
         }
-        if (saved.directProbeHost) setDirectProbeHost(saved.directProbeHost);
-        setIncludePort139(saved.includePort139);
-        if (saved.host) {
-          setUncInput(formatSmbUncPath(saved.host, saved.share, saved.subPath));
+        if (Array.isArray(state?.albums)) {
+          setAlbums(state.albums);
         }
-        if (saved.recentProfiles.length > 0) {
-          setRecentProfiles(saved.recentProfiles);
-        }
-        setHasSavedSettings(
-          Boolean(
-            saved.host ||
-              saved.share ||
-              saved.username ||
-              saved.domain ||
-              saved.directProbeHost ||
-              saved.recentProfiles.length > 0
-          )
-        );
-      }
-    } catch {
-      // Ignore storage access errors (private mode / quota)
-    } finally {
-      hasHydratedSettingsRef.current = true;
-    }
+      })
+      .finally(() => {
+        hasHydratedSettingsRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Auto-save non-secret SMB hostname & settings whenever they change (never stores password or virtual demo)
+  // Auto-save non-secret SMB hostname & settings to SQLite whenever they change
   useEffect(() => {
     if (!hasHydratedSettingsRef.current || isVirtualDemoRef.current) return;
     const timer = window.setTimeout(() => {
-      try {
-        const hasAny = Boolean(
-          host.trim() ||
-            share.trim() ||
-            subPath.trim() ||
-            username.trim() ||
-            domain.trim() ||
-            directProbeHost.trim() ||
-            recentProfiles.length > 0
-        );
-        if (!hasAny && !subnetCidr.trim() && !includePort139 && recursive) {
-          window.localStorage.removeItem(SMB_SAVED_SETTINGS_STORAGE_KEY);
-          setHasSavedSettings(false);
-          return;
-        }
-        const serialized = serializeSavedSmbPreferences({
-          host,
-          port,
-          share,
-          subPath,
-          username,
-          domain,
-          recursive,
-          subnetCidr,
-          directProbeHost,
-          includePort139,
-          recentProfiles,
-        });
-        window.localStorage.setItem(SMB_SAVED_SETTINGS_STORAGE_KEY, serialized);
-        setHasSavedSettings(hasAny);
-      } catch {
-        // Ignore storage write errors
+      const hasAny = Boolean(
+        host.trim() ||
+          share.trim() ||
+          subPath.trim() ||
+          username.trim() ||
+          domain.trim() ||
+          directProbeHost.trim() ||
+          recentProfiles.length > 0
+      );
+      if (!hasAny && !subnetCidr.trim() && !includePort139 && recursive) {
+        saveWorkspaceSettingToSqlite(SMB_SAVED_SETTINGS_STORAGE_KEY, null, 0);
+        setHasSavedSettings(false);
+        return;
       }
+      const serialized = serializeSavedSmbPreferences({
+        host,
+        port,
+        share,
+        subPath,
+        username,
+        domain,
+        recursive,
+        subnetCidr,
+        directProbeHost,
+        includePort139,
+        recentProfiles,
+      });
+      saveWorkspaceSettingToSqlite(SMB_SAVED_SETTINGS_STORAGE_KEY, serialized, 0);
+      setHasSavedSettings(hasAny);
     }, 180);
     return () => window.clearTimeout(timer);
   }, [
@@ -510,6 +572,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     setFavoritesOnly(false);
     setRatingFilter(0);
     setTagFilter('all');
+    setSmartFilters(DEFAULT_SMART_FILTER_STATE);
+    setActiveAlbumId(null);
   }, []);
 
   const handleUncInputChange = (val: string) => {
@@ -543,11 +607,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   };
 
   const handleClearSavedSettings = () => {
-    try {
-      window.localStorage.removeItem(SMB_SAVED_SETTINGS_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+    saveWorkspaceSettingToSqlite(SMB_SAVED_SETTINGS_STORAGE_KEY, null, 0);
     setIsVirtualDemo(false);
     setUncInput('');
     setHost('');
@@ -830,6 +890,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         resetGalleryFilters();
         setVisibleLimit(60);
         setShowConnectionWorkbench(false);
+        void hydrateGalleryMetadataFromSqlite(demoScope).then((map) => {
+          setItems((prev) => hydrateItemsWithMetadata(prev, demoScope, map));
+        });
         onNotify?.(`Mounted ${activeShare} from ${demo.device.hostname} (${demoItems.length} works).`);
         return;
       }
@@ -905,6 +968,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       resetGalleryFilters();
       setVisibleLimit(60);
       setShowConnectionWorkbench(false);
+      void hydrateGalleryMetadataFromSqlite(smbScope).then((map) => {
+        setItems((prev) => hydrateItemsWithMetadata(prev, smbScope, map));
+      });
 
       // Save successfully connected real SMB host & settings to recents (never password)
       setRecentProfiles((prev) =>
@@ -1173,27 +1239,44 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
 
   const availableTags = useMemo(() => extractAvailableTags(items), [items]);
 
+  const activeSmartFilterCount = useMemo(
+    () => countActiveSmartFilters(smartFilters),
+    [smartFilters]
+  );
+
   const hasAttributeOrSearchFilter = useMemo(
     () =>
-      Boolean(searchQuery.trim()) ||
+      Boolean(deferredSearchQuery.trim()) ||
       formatFilter !== 'all' ||
       mediaKindFilter !== 'all' ||
       orientationFilter !== 'all' ||
       favoritesOnly ||
       ratingFilter > 0 ||
-      tagFilter !== 'all',
-    [searchQuery, formatFilter, mediaKindFilter, orientationFilter, favoritesOnly, ratingFilter, tagFilter]
+      tagFilter !== 'all' ||
+      activeSmartFilterCount > 0 ||
+      activeAlbumId !== null,
+    [
+      deferredSearchQuery,
+      formatFilter,
+      mediaKindFilter,
+      orientationFilter,
+      favoritesOnly,
+      ratingFilter,
+      tagFilter,
+      activeSmartFilterCount,
+      activeAlbumId,
+    ]
   );
 
   const visibleChildFolders = useMemo(() => {
     if (browseMode !== 'folders') return [];
-    return filterChildFoldersByQuery(currentFolderNode, searchQuery);
-  }, [browseMode, currentFolderNode, searchQuery]);
+    return filterChildFoldersByQuery(currentFolderNode, deferredSearchQuery);
+  }, [browseMode, currentFolderNode, deferredSearchQuery]);
 
   const visibleItems = useMemo(() => {
     const scopeNested = includeNestedInFolder || hasAttributeOrSearchFilter;
     // O(1) lookup for direct folder browsing on large 10k+ image shares
-    const folderScoped =
+    const baseScoped =
       browseMode === 'folders' && !scopeNested
         ? itemsByFolderMap.get(normalizeFolderNodePath(currentFolderPath)) || []
         : filterItemsForFolderView(items, {
@@ -1201,8 +1284,13 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             mode: browseMode,
             includeNestedInFolder: scopeNested,
           });
+    const folderScoped = activeAlbumKeySet
+      ? baseScoped.filter((it) =>
+          activeAlbumKeySet.has(buildGalleryMetaKey(metaScopeRef.current, it))
+        )
+      : baseScoped;
     const filtered = filterFolderGalleryItems(folderScoped, {
-      query: searchQuery,
+      query: deferredSearchQuery,
       subfolder: subfolderFilter,
       formatFilter,
       mediaKindFilter,
@@ -1210,6 +1298,11 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       favoritesOnly,
       minRating: ratingFilter,
       tagFilter,
+      tagFilters: smartFilters.tagFilters,
+      datePreset: smartFilters.datePreset,
+      dateFrom: smartFilters.dateFrom,
+      dateTo: smartFilters.dateTo,
+      sizePreset: smartFilters.sizePreset,
     });
     return sortFolderGalleryItems(filtered, sortField, sortDirection);
   }, [
@@ -1219,7 +1312,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     browseMode,
     includeNestedInFolder,
     hasAttributeOrSearchFilter,
-    searchQuery,
+    activeAlbumKeySet,
+    deferredSearchQuery,
     subfolderFilter,
     formatFilter,
     mediaKindFilter,
@@ -1227,12 +1321,13 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     favoritesOnly,
     ratingFilter,
     tagFilter,
+    smartFilters,
     sortField,
     sortDirection,
   ]);
 
   const visibleOtherFiles = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const base =
       browseMode === 'flat'
         ? otherFiles
@@ -1241,7 +1336,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     return base.filter(
       (f) => f.filename.toLowerCase().includes(q) || f.ext.toLowerCase().includes(q)
     );
-  }, [otherFiles, otherFilesByFolderMap, browseMode, currentFolderPath, searchQuery]);
+  }, [otherFiles, otherFilesByFolderMap, browseMode, currentFolderPath, deferredSearchQuery]);
 
   const orderedVisibleIds = useMemo(() => visibleItems.map((it) => it.id), [visibleItems]);
 
@@ -1308,8 +1403,23 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         favoritesOnly,
         minRating: ratingFilter,
         tagFilter,
+        tagFilters: smartFilters.tagFilters,
+        datePreset: smartFilters.datePreset,
+        dateFrom: smartFilters.dateFrom,
+        dateTo: smartFilters.dateTo,
+        sizePreset: smartFilters.sizePreset,
       }),
-    [searchQuery, subfolderFilter, formatFilter, mediaKindFilter, orientationFilter, favoritesOnly, ratingFilter, tagFilter]
+    [
+      searchQuery,
+      subfolderFilter,
+      formatFilter,
+      mediaKindFilter,
+      orientationFilter,
+      favoritesOnly,
+      ratingFilter,
+      tagFilter,
+      smartFilters,
+    ]
   );
 
   const selectionStats = useMemo(
@@ -1332,6 +1442,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     }
     return visibleItems;
   }, [selectedIds, visibleItems]);
+  actionTargetsRef.current = actionTargets;
 
   const photoActionTargets = useMemo(
     () => actionTargets.filter((it) => getGalleryMediaKind(it) === 'image'),
@@ -1360,14 +1471,28 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     );
   };
 
-  const handleExportSelectionZip = async () => {
+  const compareTargets = useMemo(
+    () => (photoActionTargets.length >= 2 ? photoActionTargets : items.filter((it) => getGalleryMediaKind(it) === 'image')),
+    [photoActionTargets, items]
+  );
+
+  const handleExportSelectionZip = async (renamePlan?: BulkRenamePlan) => {
     if (actionTargets.length === 0 || isExportingZip) return;
     setIsExportingZip(true);
     setDownloadError(null);
+    const renameMap = renamePlan
+      ? new Map(renamePlan.entries.map((entry) => [entry.id, entry.nextFilename]))
+      : null;
     try {
       const JSZip = (await import('jszip')).default;
       const zip = new JSZip();
-      const archivePaths = buildUniqueFolderArchivePaths(actionTargets);
+      const archiveTargets = renameMap
+        ? actionTargets.map((t) => ({
+            ...t,
+            filename: renameMap.get(t.id) || t.filename,
+          }))
+        : actionTargets;
+      const archivePaths = buildUniqueFolderArchivePaths(archiveTargets);
       let added = 0;
       let failedCount = 0;
       let lastError = '';
@@ -1402,7 +1527,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         }
 
         if (!blob || blob.size === 0) continue;
-        const entryPath = archivePaths[i] || target.filename;
+        const entryPath = archivePaths[i] || archiveTargets[i].filename;
         zip.file(entryPath, blob, {
           compression: shouldStoreArchiveEntry(entryPath) ? 'STORE' : 'DEFLATE',
         });
@@ -1419,7 +1544,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       const zipBlob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(zipBlob);
       const safeName = (share || 'smb_gallery').replace(/[^a-zA-Z0-9._-]+/g, '_');
-      const zipFilename = sanitizeDownloadFilename(`${safeName}_${added}_smb_images.zip`, 'smb_export.zip');
+      const suffix = renameMap ? 'renamed' : 'smb_images';
+      const zipFilename = sanitizeDownloadFilename(`${safeName}_${added}_${suffix}.zip`, 'smb_export.zip');
       publishReadyDownload({
         url,
         filename: zipFilename,
@@ -1439,6 +1565,32 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       setIsExportingZip(false);
     }
   };
+
+  const handleApplyBulkRename = useCallback(
+    (plan: BulkRenamePlan) => {
+      const changes = new Map(
+        plan.entries
+          .filter((entry) => entry.changed)
+          .map((entry) => [entry.id, entry.nextFilename])
+      );
+      if (changes.size === 0) return;
+      setItems((prev) =>
+        prev.map((item) => {
+          const nextName = changes.get(item.id);
+          if (!nextName) return item;
+          const parts = item.relativePath.split('/');
+          parts[parts.length - 1] = nextName;
+          return {
+            ...item,
+            filename: nextName,
+            relativePath: parts.join('/'),
+          };
+        })
+      );
+      onNotify?.(`Renamed ${changes.size} file(s) in the gallery view.`);
+    },
+    [onNotify]
+  );
 
   const handleDownloadSingleItem = useCallback(
     async (target: FolderGalleryItem) => {
@@ -1558,6 +1710,12 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     },
     [downloadingItemId, isVirtualDemo, sessionId, share, publishReadyDownload, onNotify]
   );
+
+  const downloadSingleItemRef = useRef(handleDownloadSingleItem);
+  downloadSingleItemRef.current = handleDownloadSingleItem;
+  const handleCardDownload = useCallback((it: FolderGalleryItem) => {
+    void downloadSingleItemRef.current(it);
+  }, []);
 
   const handleDownloadDemoOtherFile = useCallback(
     (file: SmbRemoteFileRecord) => {
@@ -2581,6 +2739,26 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                   </select>
                 )}
 
+                <button
+                  type="button"
+                  aria-expanded={showSmartFilters}
+                  data-testid="smb-smart-filters-toggle"
+                  onClick={() => setShowSmartFilters((prev) => !prev)}
+                  className={`h-8.5 inline-flex items-center gap-1.5 px-2.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    showSmartFilters || activeSmartFilterCount > 0
+                      ? 'bg-blue-600 border-blue-600 text-white'
+                      : 'bg-[#F6F6F4] dark:bg-[#09090B] border-[#E2E2DF] dark:border-white/[0.08] text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Filters</span>
+                  {activeSmartFilterCount > 0 && (
+                    <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-white/20">
+                      {activeSmartFilterCount}
+                    </span>
+                  )}
+                </button>
+
                 {activeFiltersApplied && (
                   <button
                     type="button"
@@ -2711,6 +2889,25 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
               </div>
             </div>
 
+            {showSmartFilters && (
+              <GallerySmartFilterBar
+                state={smartFilters}
+                availableTags={availableTags}
+                onChange={setSmartFilters}
+                onReset={() => setSmartFilters(DEFAULT_SMART_FILTER_STATE)}
+              />
+            )}
+
+            <VirtualAlbumsBar
+              albums={albums}
+              activeAlbumId={activeAlbumId}
+              selectedItemCount={selectedIds.size > 0 ? actionTargets.length : 0}
+              onSelectAlbum={setActiveAlbumId}
+              onCreateAlbum={handleCreateAlbum}
+              onDeleteAlbum={handleDeleteAlbum}
+              onAddSelectionToAlbum={handleAddSelectionToAlbum}
+            />
+
             {/* Row 2: Curation, Studio Handoffs & ZIP Export */}
             <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#F6F6F4]/60 dark:bg-white/[0.015]">
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -2778,6 +2975,49 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   <span>Rotate 90°</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setToolsModalTab('duplicates')}
+                  data-testid="smb-open-duplicates-btn"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Duplicates</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setToolsModalTab('rename')}
+                  disabled={items.length === 0}
+                  data-testid="smb-open-rename-btn"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  <span>Rename</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsCompareOpen(true)}
+                  disabled={compareTargets.length < 2}
+                  data-testid="smb-open-compare-btn"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Columns2 className="w-3.5 h-3.5" />
+                  <span>Compare</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsContactSheetOpen(true)}
+                  disabled={compareTargets.length === 0}
+                  data-testid="smb-open-contact-sheet-btn"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Grid3X3 className="w-3.5 h-3.5" />
+                  <span>Contact Sheet</span>
                 </button>
               </div>
 
@@ -2864,7 +3104,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 <button
                   type="button"
                   disabled={actionTargets.length === 0 || isExportingZip}
-                  onClick={handleExportSelectionZip}
+                  onClick={() => void handleExportSelectionZip()}
                   className="inline-flex items-center gap-1.5 sm:ml-1.5 sm:pl-2 sm:border-l sm:border-[#E2E2DF] sm:dark:border-white/[0.08] px-2.5 py-1 rounded-lg bg-[#111113] dark:bg-white text-white dark:text-[#111113] hover:opacity-90 disabled:opacity-40 text-xs font-semibold transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {isExportingZip ? (
@@ -2885,12 +3125,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             }`}
           >
             {showFolderSidebar && (
-              <motion.div
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className="min-w-0"
-              >
+              <div className="min-w-0">
                 <FolderTreeSidebar
                   root={folderTree}
                   currentFolderPath={currentFolderPath}
@@ -2900,7 +3135,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                   onSelectAllFlat={() => handleChangeBrowseMode('flat')}
                   onToggleExpand={handleToggleExpandFolder}
                 />
-              </motion.div>
+              </div>
             )}
 
             <div className="min-w-0 space-y-5">
@@ -2930,93 +3165,15 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                 </div>
               )}
 
-              {folderDownloadProgress && (
-                <div
-                  className="fv-surface border border-blue-500/30 rounded-xl px-4 py-3 space-y-2"
-                  role="status"
-                  aria-live="polite"
-                  data-testid="smb-folder-download-progress"
-                >
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2 font-medium text-blue-600 dark:text-blue-400 min-w-0">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      <span className="truncate">
-                        Downloading &ldquo;{folderDownloadProgress.folderName}&rdquo; ({folderDownloadProgress.completed}/{folderDownloadProgress.total})…
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleCancelFolderDownload}
-                      className="text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-400 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  <div className="h-1 w-full rounded-full bg-blue-500/15 fv-loading-bar" />
-                </div>
-              )}
-
-              {downloadError && !folderDownloadProgress && (
-                <div
-                  className="fv-surface border border-rose-500/35 bg-rose-50/70 dark:bg-rose-950/25 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
-                  role="alert"
-                  data-testid="smb-download-error"
-                >
-                  <span className="text-rose-700 dark:text-rose-300 font-medium break-words">
-                    {downloadError}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setDownloadError(null)}
-                    aria-label="Dismiss download error"
-                    className="p-1 rounded-md text-rose-500 hover:text-rose-700 dark:hover:text-rose-200 cursor-pointer shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              {readyDownload && !folderDownloadProgress && (
-                <div
-                  className="fv-surface border border-blue-500/35 bg-blue-50/60 dark:bg-blue-950/25 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
-                  role="status"
-                  aria-live="polite"
-                  data-testid="smb-ready-download"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <div className="min-w-0">
-                      <span className="font-semibold text-[#111113] dark:text-[#F4F4F6] truncate block">
-                        Ready to save: {readyDownload.filename}
-                      </span>
-                      {readyDownload.detail && (
-                        <span className="text-[11px] text-zinc-600 dark:text-zinc-400 block truncate">
-                          {readyDownload.detail}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <a
-                      href={readyDownload.url}
-                      download={readyDownload.filename}
-                      data-testid="smb-ready-download-link"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors whitespace-nowrap"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>Save File</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={dismissReadyDownload}
-                      aria-label="Dismiss saved download link"
-                      className="p-1.5 rounded-lg text-zinc-500 hover:text-[#111113] dark:hover:text-white cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
+              <GalleryReadyDownloadBanner
+                progress={folderDownloadProgress}
+                error={downloadError}
+                readyDownload={readyDownload}
+                testIdPrefix="smb"
+                onCancelProgress={handleCancelFolderDownload}
+                onDismissError={() => setDownloadError(null)}
+                onDismissReady={dismissReadyDownload}
+              />
 
               {browseMode === 'folders' && visibleChildFolders.length > 0 && (
                 <FolderCardGrid
@@ -3121,7 +3278,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                       onToggleSelect={handleToggleSelect}
                       onToggleStar={handleToggleStar}
                       onRotateItem={handleRotateItem}
-                      onDownloadItem={(it) => void handleDownloadSingleItem(it)}
+                      onDownloadItem={handleCardDownload}
                       isDownloading={downloadingItemId === item.id}
                     />
                   ))}
@@ -3145,7 +3302,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
                       onToggleSelect={handleToggleSelect}
                       onToggleStar={handleToggleStar}
                       onRotateItem={handleRotateItem}
-                      onDownloadItem={(it) => void handleDownloadSingleItem(it)}
+                      onDownloadItem={handleCardDownload}
                       isDownloading={downloadingItemId === item.id}
                     />
                   ))}
@@ -3153,229 +3310,26 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
               )}
 
               {layoutMode === 'list' && (
-                <div
-                  data-testid="smb-gallery-list"
-                  className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl overflow-hidden"
-                >
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                          <th className="py-2.5 pl-4 pr-2 w-10">Sel</th>
-                          {(
-                            [
-                              { id: 'name', label: 'File', extraClass: 'py-2.5 px-3' },
-                              { id: 'folder', label: 'Subfolder', extraClass: 'py-2.5 px-3 hidden md:table-cell' },
-                              { id: 'resolution', label: 'Format / Dimensions', extraClass: 'py-2.5 px-3 hidden sm:table-cell' },
-                              { id: 'size', label: 'Size', extraClass: 'py-2.5 px-3 hidden lg:table-cell' },
-                              { id: 'date', label: 'Modified', extraClass: 'py-2.5 px-3 hidden xl:table-cell' },
-                            ] as const
-                          ).map((col) => {
-                            const active = sortField === col.id;
-                            return (
-                              <th key={col.id} className={col.extraClass}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleListColumnSort(col.id)}
-                                  className={`inline-flex items-center gap-1 uppercase tracking-wider font-semibold hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer ${
-                                    active ? 'text-blue-600 dark:text-blue-400' : ''
-                                  }`}
-                                >
-                                  <span>{col.label}</span>
-                                  {active &&
-                                    (sortDirection === 'asc' ? (
-                                      <ArrowUp className="w-3 h-3" />
-                                    ) : (
-                                      <ArrowDown className="w-3 h-3" />
-                                    ))}
-                                </button>
-                              </th>
-                            );
-                          })}
-                          <th className="py-2.5 pl-3 pr-4 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] text-xs">
-                        {renderedItems.map((item) => {
-                          const selected = selectedIds.has(item.id);
-                          return (
-                            <tr
-                              key={item.id}
-                              data-selectable-id={item.id}
-                              data-selected={selected ? 'true' : 'false'}
-                              onClick={(e) => handleExplorerItemClick(item.id, e)}
-                              className={`transition-colors cursor-pointer ${
-                                selected
-                                  ? 'bg-blue-50/70 dark:bg-blue-950/30'
-                                  : 'hover:bg-[#F6F6F4] dark:hover:bg-white/[0.03]'
-                              }`}
-                            >
-                              <td className="py-2 pl-4 pr-2">
-                                <input
-                                  type="checkbox"
-                                  checked={selected}
-                                  onChange={() => handleToggleSelect(item.id)}
-                                  onClick={(e) => e.stopPropagation()}
-                                  aria-label={`Select ${item.filename}`}
-                                  className="rounded border-zinc-300 dark:border-zinc-700 accent-blue-600 cursor-pointer"
-                                />
-                              </td>
-                              <td className="py-2 px-3">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setLightboxItemId(item.id);
-                                    }}
-                                    className="w-11 h-8 rounded-md overflow-hidden bg-[#EEEEEC] dark:bg-[#09090B] shrink-0 cursor-pointer flex items-center justify-center"
-                                  >
-                                    {getGalleryMediaKind(item) === 'video' ? (
-                                      <VideoPosterThumb
-                                        previewUrl={item.previewUrl}
-                                        thumbnailUrl={item.thumbnailUrl}
-                                        filename={item.filename}
-                                        rotationDeg={item.rotationDeg}
-                                      />
-                                    ) : getGalleryMediaKind(item) === 'audio' ? (
-                                      <span className="w-full h-full bg-[#142029] text-emerald-400 flex items-center justify-center">
-                                        <Music className="w-4 h-4" />
-                                      </span>
-                                    ) : (
-                                      /* eslint-disable-next-line @next/next/no-img-element */
-                                      <img
-                                        src={item.thumbnailUrl || item.previewUrl}
-                                        alt={item.filename}
-                                        referrerPolicy="no-referrer"
-                                        className="w-full h-full object-cover"
-                                        style={
-                                          item.rotationDeg
-                                            ? { transform: `rotate(${item.rotationDeg}deg)` }
-                                            : undefined
-                                        }
-                                        loading="lazy"
-                                        decoding="async"
-                                      />
-                                    )}
-                                  </button>
-                                  <span
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setLightboxItemId(item.id);
-                                    }}
-                                    className="font-semibold text-[#111113] dark:text-[#F4F4F6] truncate max-w-[220px] hover:underline cursor-pointer"
-                                  >
-                                    {item.filename}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="py-2 px-3 hidden md:table-cell font-mono text-zinc-500 dark:text-zinc-400">
-                                {item.subfolder}
-                              </td>
-                              <td className="py-2 px-3 hidden sm:table-cell font-mono tabular-nums text-zinc-600 dark:text-zinc-300">
-                                {item.format}
-                                {getGalleryMediaKind(item) !== 'image' && item.durationSec ? (
-                                  <span> · {formatMediaDuration(item.durationSec)}</span>
-                                ) : null}
-                                {item.width > 0 && item.height > 0 && (
-                                  <span>
-                                    {' '}· {item.width}×{item.height}
-                                    {getGalleryMediaKind(item) === 'image'
-                                      ? ` (${formatMegapixels(item.width, item.height)})`
-                                      : ''}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-2 px-3 hidden lg:table-cell font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                                {formatBytesCompact(item.sizeBytes)}
-                              </td>
-                              <td className="py-2 px-3 hidden xl:table-cell font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                                {formatGalleryDate(item.lastModified)}
-                              </td>
-                              <td className="py-2 pl-3 pr-4 text-right">
-                                <div className="inline-flex items-center justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    disabled={downloadingItemId === item.id}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void handleDownloadSingleItem(item);
-                                    }}
-                                    aria-label={`Download ${item.filename}`}
-                                    title={`Download ${item.filename}`}
-                                    className="p-1.5 rounded-lg text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 disabled:opacity-60 transition-colors cursor-pointer"
-                                  >
-                                    {downloadingItemId === item.id ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
-                                    ) : (
-                                      <Download className="w-3.5 h-3.5" />
-                                    )}
-                                  </button>
-                                  {getGalleryMediaKind(item) !== 'audio' && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleRotateItem(item.id);
-                                      }}
-                                      aria-label={`Rotate ${item.filename} 90 degrees`}
-                                      className="p-1.5 rounded-lg text-zinc-400 hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
-                                    >
-                                      <RotateCw className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleToggleStar(item.id);
-                                    }}
-                                    aria-label={`Star ${item.filename}`}
-                                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                      item.starred
-                                        ? 'text-amber-500'
-                                        : 'text-zinc-400 hover:text-amber-500'
-                                    }`}
-                                  >
-                                    <Star
-                                      className={`w-3.5 h-3.5 ${item.starred ? 'fill-amber-500' : ''}`}
-                                    />
-                                  </button>
-                                  {onSendToImageEditor && getGalleryMediaKind(item) === 'image' && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onSendToImageEditor(toScrapedImages([item], share));
-                                      }}
-                                      aria-label={`Edit ${item.filename} in Photo Editor`}
-                                      className="p-1.5 rounded-lg text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
-                                    >
-                                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setLightboxItemId(item.id);
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F6F6F4] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500 cursor-pointer"
-                                  >
-                                    {getGalleryMediaKind(item) !== 'image' && (
-                                      <Play className="w-3 h-3 fill-current" />
-                                    )}
-                                    <span>{getGalleryMediaKind(item) === 'image' ? 'Open' : 'Play'}</span>
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                <GalleryListTable
+                  testId="smb-gallery-list"
+                  items={renderedItems}
+                  selectedIds={selectedIds}
+                  sortField={sortField}
+                  sortDirection={sortDirection}
+                  downloadingItemId={downloadingItemId}
+                  onSortColumn={handleListColumnSort}
+                  onRowClick={handleExplorerItemClick}
+                  onToggleSelect={handleToggleSelect}
+                  onOpenLightbox={setLightboxItemId}
+                  onDownloadItem={handleCardDownload}
+                  onRotateItem={handleRotateItem}
+                  onToggleStar={handleToggleStar}
+                  onSendToImageEditor={
+                    onSendToImageEditor
+                      ? (it) => onSendToImageEditor(toScrapedImages([it], share))
+                      : undefined
+                  }
+                />
               )}
 
               {hasMoreToRender && (
@@ -3436,7 +3390,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           onSetTags={handleSetTags}
           availableTags={availableTags}
           onRotateItem={handleRotateItem}
-          onDownloadItem={(it) => void handleDownloadSingleItem(it)}
+          onDownloadItem={handleCardDownload}
           isDownloadingItem={downloadingItemId === activeLightboxItem.id}
           readyDownload={readyDownload}
           onMediaMetadata={handleMediaMetadata}
@@ -3468,6 +3422,42 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           onStageInTray={
             onStageInTray ? (it) => onStageInTray(toScrapedImages([it], share)) : undefined
           }
+        />
+      )}
+
+      {toolsModalTab !== null && (
+        <GalleryToolsModal
+          isOpen={true}
+          initialTab={toolsModalTab}
+          allItems={items}
+          targetItems={actionTargets.length > 0 ? actionTargets : items}
+          selectedCount={selectedIds.size}
+          onClose={() => setToolsModalTab(null)}
+          onSelectIds={(ids, summary) => {
+            setSelectedIds(ids);
+            onNotify?.(summary);
+          }}
+          onApplyRename={handleApplyBulkRename}
+          onExportRenamedZip={(plan) => void handleExportSelectionZip(plan)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {isCompareOpen && (
+        <GalleryCompareModal
+          isOpen={true}
+          items={compareTargets}
+          onClose={() => setIsCompareOpen(false)}
+        />
+      )}
+
+      {isContactSheetOpen && (
+        <ContactSheetModal
+          isOpen={true}
+          items={compareTargets}
+          defaultTitle={share || 'SMB Contact Sheet'}
+          onClose={() => setIsContactSheetOpen(false)}
+          onNotify={onNotify}
         />
       )}
     </section>

@@ -4,16 +4,26 @@
  */
 
 /**
- * Persistent local browser metadata store (`localStorage`) for Gallery items
+ * Persistent SQLite-backed metadata store for Gallery items
  * (starred favorites, 5-star ratings, and custom tags) shared across Local Folder
- * and Online SMB galleries. Zero backend calls, zero passwords, zero blob URLs.
+ * and Online SMB galleries. Zero browser localStorage dependency at runtime,
+ * zero passwords, zero blob URLs.
  */
+
+import {
+  fetchGalleryMetaFromSqlite,
+  saveGalleryMetaEntriesToSqlite,
+} from './workspaceSqliteClient';
 
 export const GALLERY_META_STORAGE_KEY = 'fv_gallery_meta_v1';
 
 const MAX_META_ENTRIES = 5000;
 const MAX_TAGS_PER_ITEM = 20;
 const MAX_TAG_LENGTH = 28;
+
+// In-memory runtime cache synchronized strictly with SQLite `/api/storage/gallery-meta`.
+let inMemoryGalleryMetaMap: GalleryMetadataMap = {};
+let isSqliteMetaHydrated = false;
 
 export interface StorageLike {
   getItem: (key: string) => string | null;
@@ -43,14 +53,32 @@ export interface GalleryTagCount {
 }
 
 function getDefaultStorage(): StorageLike | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
-    }
-  } catch {
-    return null;
-  }
+  // Runtime defaults strictly to SQLite-backed in-memory cache (no browser localStorage).
   return null;
+}
+
+export function replaceGalleryMetadataCache(next: GalleryMetadataMap): GalleryMetadataMap {
+  inMemoryGalleryMetaMap = { ...next };
+  isSqliteMetaHydrated = true;
+  return inMemoryGalleryMetaMap;
+}
+
+export function isGalleryMetadataHydrated(): boolean {
+  return isSqliteMetaHydrated;
+}
+
+export async function hydrateGalleryMetadataFromSqlite(
+  scope?: string
+): Promise<GalleryMetadataMap> {
+  const remote = await fetchGalleryMetaFromSqlite(scope);
+  if (!remote) return inMemoryGalleryMetaMap;
+  if (scope) {
+    inMemoryGalleryMetaMap = { ...inMemoryGalleryMetaMap, ...remote };
+  } else {
+    inMemoryGalleryMetaMap = { ...remote };
+  }
+  isSqliteMetaHydrated = true;
+  return inMemoryGalleryMetaMap;
 }
 
 export function normalizeGalleryScope(scope: string): string {
@@ -135,8 +163,12 @@ function isMetaEntryEmpty(entry: SavedGalleryItemMeta): boolean {
   return !hasStarChoice && !hasRating && !hasTags;
 }
 
-export function loadGalleryMetadataMap(storage: StorageLike | null = getDefaultStorage()): GalleryMetadataMap {
-  if (!storage) return {};
+export function loadGalleryMetadataMap(
+  storage: StorageLike | null = getDefaultStorage()
+): GalleryMetadataMap {
+  if (!storage) {
+    return { ...inMemoryGalleryMetaMap };
+  }
   try {
     const raw = storage.getItem(GALLERY_META_STORAGE_KEY);
     if (!raw) return {};
@@ -184,6 +216,8 @@ function persistGalleryMetadataMap(
     } catch {
       // Ignore quota errors cleanly
     }
+  } else {
+    inMemoryGalleryMetaMap = next;
   }
   return next;
 }
@@ -225,7 +259,26 @@ function updateGalleryItemMeta(
   } else {
     currentMap[key] = nextEntry;
   }
-  return persistGalleryMetadataMap(currentMap, storage);
+  const saved = persistGalleryMetadataMap(currentMap, storage);
+  if (!storage) {
+    saveGalleryMetaEntriesToSqlite([
+      {
+        metaKey: key,
+        scope: normalizeGalleryScope(scope),
+        ...(Object.prototype.hasOwnProperty.call(patch, 'starred')
+          ? { starred: Boolean(patch.starred) }
+          : {}),
+        ...(Object.prototype.hasOwnProperty.call(patch, 'rating')
+          ? { rating: normalizeGalleryRating(patch.rating) }
+          : {}),
+        ...(Object.prototype.hasOwnProperty.call(patch, 'tags')
+          ? { tags: normalizeGalleryTags(patch.tags) }
+          : {}),
+        updatedAt: nowMs,
+      },
+    ]);
+  }
+  return saved;
 }
 
 export function getGalleryItemMeta(
@@ -261,7 +314,19 @@ export function setGalleryItemsStarredBatch(
     const prev = currentMap[key] || { updatedAt: nowMs };
     currentMap[key] = { ...prev, starred: Boolean(starred), updatedAt: nowMs };
   }
-  return persistGalleryMetadataMap(currentMap, storage);
+  const saved = persistGalleryMetadataMap(currentMap, storage);
+  if (!storage && items.length > 0) {
+    const safeScope = normalizeGalleryScope(scope);
+    saveGalleryMetaEntriesToSqlite(
+      items.map((item) => ({
+        metaKey: buildGalleryMetaKey(scope, item),
+        scope: safeScope,
+        starred: Boolean(starred),
+        updatedAt: nowMs,
+      }))
+    );
+  }
+  return saved;
 }
 
 export function setGalleryItemRating(

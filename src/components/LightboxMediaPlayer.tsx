@@ -1797,7 +1797,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                     onClick={() => stepFrame(-1)}
                     aria-label="Previous frame"
                     title="Previous frame (,)"
-                    className="hidden md:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
+                    className="hidden sm:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
                   >
                     <SkipBack className="w-3.5 h-3.5" />
                   </button>
@@ -1808,7 +1808,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                   onClick={() => seekBy(-10)}
                   aria-label="Rewind 10 seconds"
                   title="Rewind 10s (J)"
-                  className="relative w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+                  className="relative w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span className="absolute text-[7px] font-bold font-mono leading-none mt-0.5">
@@ -1821,7 +1821,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                   onClick={() => seekBy(10)}
                   aria-label="Forward 10 seconds"
                   title="Forward 10s (L)"
-                  className="relative w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+                  className="relative w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
                 >
                   <RotateCw className="w-4 h-4" />
                   <span className="absolute text-[7px] font-bold font-mono leading-none mt-0.5">
@@ -1835,7 +1835,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                     onClick={() => stepFrame(1)}
                     aria-label="Next frame"
                     title="Next frame (.)"
-                    className="hidden md:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
+                    className="hidden sm:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
                   >
                     <SkipForward className="w-3.5 h-3.5" />
                   </button>
@@ -1972,6 +1972,43 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
 
                     <button
                       type="button"
+                      data-testid="quick-ab-loop-btn"
+                      onClick={() => {
+                        if (loopA === null) {
+                          handleSetLoopA();
+                        } else if (loopB === null) {
+                          handleSetLoopB();
+                        } else {
+                          handleClearLoopAB();
+                        }
+                      }}
+                      aria-label={
+                        loopA === null
+                          ? 'Set A-B loop start point'
+                          : loopB === null
+                            ? 'Set A-B loop end point'
+                            : 'Clear A-B loop'
+                      }
+                      title={
+                        loopA === null
+                          ? 'Mark loop start (A)'
+                          : loopB === null
+                            ? 'Mark loop end (B)'
+                            : `Looping ${formatMediaDuration(loopA)}–${formatMediaDuration(loopB)} (click to clear)`
+                      }
+                      className={`px-1.5 h-8 rounded-lg text-[10px] font-mono font-bold tracking-wide flex items-center justify-center border transition-colors cursor-pointer whitespace-nowrap ${
+                        loopA !== null && loopB !== null
+                          ? 'bg-emerald-600/30 text-emerald-200 border-emerald-500/50'
+                          : loopA !== null
+                            ? 'bg-amber-500/25 text-amber-200 border-amber-400/50'
+                            : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-zinc-200'
+                      }`}
+                    >
+                      {loopA === null ? 'A–B' : loopB === null ? 'Set B' : 'A×B'}
+                    </button>
+
+                    <button
+                      type="button"
                       data-testid="open-gif-extractor-btn"
                       onClick={() => {
                         setSettingsOpen(false);
@@ -2042,7 +2079,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                   download={item.filename}
                   aria-label={`Download ${item.filename}`}
                   title="Download media"
-                  className="hidden sm:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center"
+                  className="flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center"
                 >
                   <Download className="w-4 h-4" />
                 </a>

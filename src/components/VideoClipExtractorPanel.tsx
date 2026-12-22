@@ -89,6 +89,8 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
   // Extraction configuration
   const [extractFps, setExtractFps] = useState<number>(10);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
+  const [maxWorkingEdge, setMaxWorkingEdge] = useState<number>(800);
+  const [draggingHandle, setDraggingHandle] = useState<'start' | 'end' | 'playhead' | null>(null);
   const [isExtracting, setIsExtracting] = useState<boolean>(false);
   const [extractProgress, setExtractProgress] = useState<{
     done: number;
@@ -292,13 +294,77 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
     );
   }, [videoSource, startSec, endSec, extractFps, speedMultiplier]);
 
-  const handleTimelineTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!timelineBarRef.current || !videoSource) return;
-    const rect = timelineBarRef.current.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    seekPreviewTo(ratio * videoSource.durationSec);
+  const getTimeFromClientX = useCallback(
+    (clientX: number): number => {
+      if (!timelineBarRef.current || !videoSource) return 0;
+      const rect = timelineBarRef.current.getBoundingClientRect();
+      if (rect.width <= 0) return 0;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      return ratio * videoSource.durationSec;
+    },
+    [videoSource]
+  );
+
+  const handleTimelinePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!videoSource) return;
+    if ((e.target as HTMLElement).dataset.trimHandle) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDraggingHandle('playhead');
+    seekPreviewTo(getTimeFromClientX(e.clientX));
   };
+
+  const handleTimelinePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingHandle || !videoSource) return;
+    const t = getTimeFromClientX(e.clientX);
+    if (draggingHandle === 'playhead') {
+      seekPreviewTo(t);
+    } else if (draggingHandle === 'start') {
+      const next = applyRange(t, endSec, 'start');
+      if (next) seekPreviewTo(next.startSec);
+    } else if (draggingHandle === 'end') {
+      const next = applyRange(startSec, t, 'end');
+      if (next) seekPreviewTo(next.endSec);
+    }
+  };
+
+  const handleTimelinePointerUp = () => {
+    setDraggingHandle(null);
+  };
+
+  // Keyboard shortcuts for fast precision trimming when a clip is loaded
+  useEffect(() => {
+    if (!videoSource || isExtracting) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        setIsPlayingClip((p) => !p);
+      } else if (e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        applyRange(currentTimeSec, endSec, 'start');
+      } else if (e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        applyRange(startSec, currentTimeSec, 'end');
+      } else if (e.key === '[') {
+        e.preventDefault();
+        seekPreviewTo(startSec);
+      } else if (e.key === ']') {
+        e.preventDefault();
+        seekPreviewTo(endSec);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        seekPreviewTo(currentTimeSec - 0.5);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        seekPreviewTo(currentTimeSec + 0.5);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const commitStartDraft = () => {
     const parsed = parseVideoTimestamp(startDraft);
@@ -344,7 +410,7 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
         endSec,
         extractFps,
         speedMultiplier,
-        maxWorkingEdge: 800,
+        maxWorkingEdge,
         signal: controller.signal,
         onProgress: (done, total, currentSec) => {
           setExtractProgress({ done, total, currentSec });
@@ -632,10 +698,13 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
 
               <div
                 ref={timelineBarRef}
-                onClick={handleTimelineTrackClick}
+                onPointerDown={handleTimelinePointerDown}
+                onPointerMove={handleTimelinePointerMove}
+                onPointerUp={handleTimelinePointerUp}
+                onPointerCancel={handleTimelinePointerUp}
                 role="presentation"
-                title="Click anywhere on timeline to scrub playhead"
-                className="relative h-8 rounded-lg bg-[#EEEEEC] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] overflow-hidden cursor-pointer select-none"
+                title="Drag handles to trim or click anywhere to scrub playhead"
+                className="relative h-10 rounded-lg bg-[#EEEEEC] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] overflow-visible cursor-pointer select-none touch-none"
               >
                 {/* Active Selected Clip Region */}
                 <div
@@ -643,17 +712,56 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
                     left: `${startPct}%`,
                     width: `${Math.max(1, endPct - startPct)}%`,
                   }}
-                  className="absolute inset-y-0 bg-blue-600/20 dark:bg-blue-500/25 border-x-2 border-blue-600 dark:border-blue-400"
+                  className="absolute inset-y-0 bg-blue-600/20 dark:bg-blue-500/25 border-y border-blue-600/60 dark:border-blue-400/60 pointer-events-none"
                 />
+
+                {/* Draggable Start Trim Handle */}
+                <button
+                  type="button"
+                  data-trim-handle="start"
+                  aria-label="Drag clip start handle"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    timelineBarRef.current?.setPointerCapture?.(e.pointerId);
+                    setDraggingHandle('start');
+                  }}
+                  style={{ left: `${startPct}%` }}
+                  className="absolute -top-1 -bottom-1 -translate-x-1/2 w-3.5 rounded-sm bg-blue-600 hover:bg-blue-500 border border-white/80 shadow cursor-ew-resize flex items-center justify-center z-10 touch-none"
+                >
+                  <span className="w-0.5 h-3.5 rounded-full bg-white/90" />
+                </button>
+
+                {/* Draggable End Trim Handle */}
+                <button
+                  type="button"
+                  data-trim-handle="end"
+                  aria-label="Drag clip end handle"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    timelineBarRef.current?.setPointerCapture?.(e.pointerId);
+                    setDraggingHandle('end');
+                  }}
+                  style={{ left: `${endPct}%` }}
+                  className="absolute -top-1 -bottom-1 -translate-x-1/2 w-3.5 rounded-sm bg-blue-600 hover:bg-blue-500 border border-white/80 shadow cursor-ew-resize flex items-center justify-center z-10 touch-none"
+                >
+                  <span className="w-0.5 h-3.5 rounded-full bg-white/90" />
+                </button>
 
                 {/* Playhead Needle */}
                 <div
                   style={{ left: `${playheadPct}%` }}
-                  className="absolute inset-y-0 w-0.5 bg-[#111113] dark:bg-white shadow-xs pointer-events-none"
+                  className="absolute inset-y-0 w-0.5 bg-[#111113] dark:bg-white shadow-xs pointer-events-none z-20"
                 />
               </div>
 
-              {/* Dedicated Start & End Range Sliders + Timestamp Inputs */}
+              <div className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500 flex flex-wrap gap-x-3 gap-y-0.5">
+                <span>Drag blue handles to trim</span>
+                <span>I / O set start &amp; end</span>
+                <span>[ / ] jump</span>
+                <span>Space play/pause</span>
+              </div>
+
+              {/* Dedicated Start & End Range Sliders + Timestamp Inputs + 0.1s Nudge */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -663,17 +771,41 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
                     >
                       Start Time
                     </label>
-                    <input
-                      id="clip-start-time-input"
-                      type="text"
-                      value={startDraft}
-                      onChange={(e) => setStartDraft(e.target.value)}
-                      onBlur={commitStartDraft}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitStartDraft();
-                      }}
-                      className="w-20 px-2 py-1 text-right bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] rounded-md text-xs font-mono tabular-nums text-[#111113] dark:text-[#F4F4F6]"
-                    />
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = applyRange(startSec - 0.1, endSec, 'start');
+                          if (next) seekPreviewTo(next.startSec);
+                        }}
+                        aria-label="Nudge start earlier 0.1 seconds"
+                        className="px-1.5 py-1 rounded bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-[10px] font-mono cursor-pointer hover:border-blue-500"
+                      >
+                        −0.1
+                      </button>
+                      <input
+                        id="clip-start-time-input"
+                        type="text"
+                        value={startDraft}
+                        onChange={(e) => setStartDraft(e.target.value)}
+                        onBlur={commitStartDraft}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitStartDraft();
+                        }}
+                        className="w-20 px-2 py-1 text-right bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] rounded-md text-xs font-mono tabular-nums text-[#111113] dark:text-[#F4F4F6]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = applyRange(startSec + 0.1, endSec, 'start');
+                          if (next) seekPreviewTo(next.startSec);
+                        }}
+                        aria-label="Nudge start later 0.1 seconds"
+                        className="px-1.5 py-1 rounded bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-[10px] font-mono cursor-pointer hover:border-blue-500"
+                      >
+                        +0.1
+                      </button>
+                    </div>
                   </div>
                   <input
                     type="range"
@@ -699,17 +831,41 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
                     >
                       End Time
                     </label>
-                    <input
-                      id="clip-end-time-input"
-                      type="text"
-                      value={endDraft}
-                      onChange={(e) => setEndDraft(e.target.value)}
-                      onBlur={commitEndDraft}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitEndDraft();
-                      }}
-                      className="w-20 px-2 py-1 text-right bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] rounded-md text-xs font-mono tabular-nums text-[#111113] dark:text-[#F4F4F6]"
-                    />
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = applyRange(startSec, endSec - 0.1, 'end');
+                          if (next) seekPreviewTo(next.endSec);
+                        }}
+                        aria-label="Nudge end earlier 0.1 seconds"
+                        className="px-1.5 py-1 rounded bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-[10px] font-mono cursor-pointer hover:border-blue-500"
+                      >
+                        −0.1
+                      </button>
+                      <input
+                        id="clip-end-time-input"
+                        type="text"
+                        value={endDraft}
+                        onChange={(e) => setEndDraft(e.target.value)}
+                        onBlur={commitEndDraft}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitEndDraft();
+                        }}
+                        className="w-20 px-2 py-1 text-right bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] rounded-md text-xs font-mono tabular-nums text-[#111113] dark:text-[#F4F4F6]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = applyRange(startSec, endSec + 0.1, 'end');
+                          if (next) seekPreviewTo(next.endSec);
+                        }}
+                        aria-label="Nudge end later 0.1 seconds"
+                        className="px-1.5 py-1 rounded bg-[#EEEEEC] dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-[10px] font-mono cursor-pointer hover:border-blue-500"
+                      >
+                        +0.1
+                      </button>
+                    </div>
                   </div>
                   <input
                     type="range"
@@ -827,6 +983,35 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
                     }`}
                   >
                     {spd}×
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Output Resolution Cap */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#111113] dark:text-zinc-200">
+                  Max Frame Width
+                </span>
+                <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+                  {maxWorkingEdge}px
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[360, 480, 640, 800].map((edge) => (
+                  <button
+                    key={edge}
+                    type="button"
+                    disabled={isExtracting}
+                    onClick={() => setMaxWorkingEdge(edge)}
+                    className={`py-1.5 px-1.5 rounded-lg text-xs font-mono tabular-nums font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                      maxWorkingEdge === edge
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-[#EEEEEC] dark:bg-[#18181D] border-[#E2E2DF] dark:border-white/[0.08] text-zinc-700 dark:text-zinc-300 hover:border-zinc-300'
+                    }`}
+                  >
+                    {edge}px
                   </button>
                 ))}
               </div>

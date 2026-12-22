@@ -1,0 +1,419 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Pure validation & sanitization helpers for FrameVault's local SQLite workspace
+ * storage tables (`app_kv`, `gallery_metadata`, `virtual_albums`, `album_items`).
+ */
+
+import { stripSensitiveFields } from './authLogic';
+
+export const MAX_STORAGE_PAYLOAD_BYTES = 1024 * 1024; // 1 MB per request
+export const MAX_KV_KEY_LENGTH = 96;
+export const MAX_META_KEY_LENGTH = 360;
+export const MAX_SCOPE_LENGTH = 160;
+export const MAX_ALBUM_NAME_LENGTH = 64;
+export const MAX_ALBUM_DESC_LENGTH = 240;
+export const MAX_TAGS_PER_ITEM = 20;
+export const MAX_TAG_LENGTH = 28;
+export const MAX_META_BATCH_SIZE = 500;
+export const MAX_ALBUM_ITEMS_BATCH = 500;
+
+export const ALLOWED_KV_KEY_RE = /^[a-zA-Z0-9._:-]{1,96}$/;
+export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export interface GalleryMetaEntryInput {
+  metaKey: string;
+  scope: string;
+  starred?: boolean;
+  rating?: number;
+  tags?: string[];
+  updatedAt?: number;
+}
+
+export interface AlbumItemInput {
+  metaKey: string;
+  scope: string;
+  filename: string;
+  relativePath: string;
+  sizeBytes?: number;
+  mediaKind?: 'image' | 'video' | 'audio';
+}
+
+export interface AlbumItemRecord {
+  albumId: string;
+  metaKey: string;
+  scope: string;
+  filename: string;
+  relativePath: string;
+  sizeBytes: number;
+  mediaKind: 'image' | 'video' | 'audio';
+  addedAt: number;
+}
+
+export interface VirtualAlbumRecord {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  itemCount: number;
+  metaKeys: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function isValidKvKey(raw: string): boolean {
+  const key = String(raw || '').trim();
+  return ALLOWED_KV_KEY_RE.test(key) && !FORBIDDEN_KEYS.has(key);
+}
+
+export function sanitizeKvValue(value: unknown): unknown {
+  return stripSensitiveFields(value);
+}
+
+export function sanitizeScope(raw: unknown): string {
+  const clean = String(raw || 'local')
+    .trim()
+    .toLowerCase()
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .slice(0, MAX_SCOPE_LENGTH);
+  return clean || 'local';
+}
+
+export function sanitizeMetaKey(raw: unknown): string | null {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.length > MAX_META_KEY_LENGTH || FORBIDDEN_KEYS.has(clean)) {
+    return null;
+  }
+  return clean;
+}
+
+export function sanitizeTagsArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = String(item ?? '')
+      .trim()
+      .replace(/^#+/, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase()
+      .slice(0, MAX_TAG_LENGTH);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_TAGS_PER_ITEM) break;
+  }
+  return out;
+}
+
+export function sanitizeRatingValue(raw: unknown): number {
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(0, Math.min(5, Math.round(num)));
+}
+
+export function sanitizeGalleryMetaEntry(raw: unknown): GalleryMetaEntryInput | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const metaKey = sanitizeMetaKey(obj.metaKey);
+  if (!metaKey) return null;
+
+  const scope = sanitizeScope(obj.scope || metaKey.split('::')[0] || 'local');
+  const entry: GalleryMetaEntryInput = {
+    metaKey,
+    scope,
+    updatedAt:
+      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0
+        ? Math.round(obj.updatedAt)
+        : Date.now(),
+  };
+
+  if (typeof obj.starred === 'boolean') entry.starred = obj.starred;
+  if (Object.prototype.hasOwnProperty.call(obj, 'rating')) {
+    entry.rating = sanitizeRatingValue(obj.rating);
+  }
+  if (Array.isArray(obj.tags)) {
+    entry.tags = sanitizeTagsArray(obj.tags);
+  }
+
+  return entry;
+}
+
+export function sanitizeAlbumName(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, MAX_ALBUM_NAME_LENGTH);
+}
+
+export function sanitizeAlbumDescription(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, MAX_ALBUM_DESC_LENGTH);
+}
+
+export function sanitizeAlbumColor(raw: unknown): string {
+  const clean = String(raw || '').trim();
+  return HEX_COLOR_RE.test(clean) ? clean.toUpperCase() : '#2563EB';
+}
+
+export function sanitizeMediaKind(raw: unknown): 'image' | 'video' | 'audio' {
+  if (raw === 'video' || raw === 'audio') return raw;
+  return 'image';
+}
+
+export function sanitizeAlbumItemInput(raw: unknown): AlbumItemInput | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const metaKey = sanitizeMetaKey(obj.metaKey);
+  if (!metaKey) return null;
+
+  const filename = String(obj.filename || '').trim().slice(0, 220);
+  if (!filename) return null;
+
+  const relativePath = String(obj.relativePath || filename)
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .slice(0, 340);
+
+  const sizeRaw = typeof obj.sizeBytes === 'number' ? obj.sizeBytes : Number(obj.sizeBytes || 0);
+  const sizeBytes = Number.isFinite(sizeRaw) && sizeRaw > 0 ? Math.round(sizeRaw) : 0;
+
+  return {
+    metaKey,
+    scope: sanitizeScope(obj.scope || metaKey.split('::')[0] || 'local'),
+    filename,
+    relativePath,
+    sizeBytes,
+    mediaKind: sanitizeMediaKind(obj.mediaKind),
+  };
+}
+
+export const MAX_BACKUP_PAYLOAD_BYTES = 5 * 1024 * 1024; // 5 MB max backup restore
+export const MAX_BACKUP_KV_ENTRIES = 200;
+export const MAX_BACKUP_META_ENTRIES = 5000;
+export const MAX_BACKUP_ALBUMS = 200;
+export const MAX_BACKUP_ALBUM_ITEMS = 5000;
+export const MAX_SEARCH_LIMIT = 40;
+
+export type BackupRestoreMode = 'merge' | 'replace';
+
+export interface WorkspaceStorageStats {
+  dbPath: string;
+  dbSizeBytes: number;
+  settingsCount: number;
+  galleryMetaCount: number;
+  albumsCount: number;
+  albumItemsCount: number;
+  taggedCount: number;
+  starredCount: number;
+}
+
+export interface WorkspaceBackupAlbumItem {
+  albumId: string;
+  metaKey: string;
+  scope: string;
+  filename: string;
+  relativePath: string;
+  sizeBytes: number;
+  mediaKind: 'image' | 'video' | 'audio';
+  addedAt: number;
+}
+
+export interface WorkspaceBackupAlbum {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkspaceBackupPayload {
+  version: 1;
+  app: 'FrameVault';
+  exportedAt: number;
+  settings: Record<string, unknown>;
+  galleryMeta: Record<
+    string,
+    { scope: string; starred?: boolean; rating?: number; tags?: string[]; updatedAt: number }
+  >;
+  albums: WorkspaceBackupAlbum[];
+  albumItems: WorkspaceBackupAlbumItem[];
+}
+
+export interface WorkspaceBackupRestoreResult {
+  mode: BackupRestoreMode;
+  restoredSettings: number;
+  restoredMeta: number;
+  restoredAlbums: number;
+  restoredAlbumItems: number;
+  skippedEntries: number;
+}
+
+export interface WorkspaceSearchResult {
+  id: string;
+  kind: 'album' | 'file' | 'tag';
+  title: string;
+  subtitle: string;
+  scope: string;
+  albumId?: string;
+  tag?: string;
+  metaKey?: string;
+  queryText: string;
+  itemCount?: number;
+  color?: string;
+}
+
+/** Escapes SQL LIKE wildcards so user queries match literal characters safely. */
+export function escapeLikePattern(raw: string): string {
+  return String(raw || '').replace(/[\\%_]/g, '\\$&');
+}
+
+export function sanitizeSearchQuery(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 100);
+}
+
+export function sanitizeBackupPayload(raw: unknown): {
+  settings: Array<{ key: string; value: unknown }>;
+  galleryMeta: GalleryMetaEntryInput[];
+  albums: WorkspaceBackupAlbum[];
+  albumItems: WorkspaceBackupAlbumItem[];
+  skippedEntries: number;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  let skippedEntries = 0;
+
+  // Settings
+  const settings: Array<{ key: string; value: unknown }> = [];
+  if (obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)) {
+    const entries = Object.entries(obj.settings as Record<string, unknown>);
+    for (const [key, val] of entries.slice(0, MAX_BACKUP_KV_ENTRIES)) {
+      if (!isValidKvKey(key)) {
+        skippedEntries += 1;
+        continue;
+      }
+      settings.push({ key: key.trim(), value: sanitizeKvValue(val) });
+    }
+    if (entries.length > MAX_BACKUP_KV_ENTRIES) {
+      skippedEntries += entries.length - MAX_BACKUP_KV_ENTRIES;
+    }
+  }
+
+  // Gallery Metadata (supports either object map or array)
+  const galleryMeta: GalleryMetaEntryInput[] = [];
+  if (obj.galleryMeta && typeof obj.galleryMeta === 'object' && !Array.isArray(obj.galleryMeta)) {
+    const entries = Object.entries(obj.galleryMeta as Record<string, unknown>);
+    for (const [k, v] of entries.slice(0, MAX_BACKUP_META_ENTRIES)) {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) {
+        skippedEntries += 1;
+        continue;
+      }
+      const entry = sanitizeGalleryMetaEntry({ ...(v as Record<string, unknown>), metaKey: k });
+      if (!entry) {
+        skippedEntries += 1;
+        continue;
+      }
+      galleryMeta.push(entry);
+    }
+    if (entries.length > MAX_BACKUP_META_ENTRIES) {
+      skippedEntries += entries.length - MAX_BACKUP_META_ENTRIES;
+    }
+  } else if (Array.isArray(obj.galleryMeta)) {
+    for (const v of obj.galleryMeta.slice(0, MAX_BACKUP_META_ENTRIES)) {
+      const entry = sanitizeGalleryMetaEntry(v);
+      if (!entry) {
+        skippedEntries += 1;
+        continue;
+      }
+      galleryMeta.push(entry);
+    }
+  }
+
+  // Albums
+  const albums: WorkspaceBackupAlbum[] = [];
+  const validAlbumIds = new Set<string>();
+  if (Array.isArray(obj.albums)) {
+    for (const a of obj.albums.slice(0, MAX_BACKUP_ALBUMS)) {
+      if (!a || typeof a !== 'object' || Array.isArray(a)) {
+        skippedEntries += 1;
+        continue;
+      }
+      const rec = a as Record<string, unknown>;
+      const id = String(rec.id || '').trim().slice(0, 80);
+      const name = sanitizeAlbumName(rec.name);
+      if (!id || !name || FORBIDDEN_KEYS.has(id)) {
+        skippedEntries += 1;
+        continue;
+      }
+      if (validAlbumIds.has(id)) continue;
+      validAlbumIds.add(id);
+      const createdAt =
+        typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt > 0
+          ? Math.round(rec.createdAt)
+          : Date.now();
+      const updatedAt =
+        typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0
+          ? Math.round(rec.updatedAt)
+          : createdAt;
+      albums.push({
+        id,
+        name,
+        description: sanitizeAlbumDescription(rec.description),
+        color: sanitizeAlbumColor(rec.color),
+        createdAt,
+        updatedAt,
+      });
+    }
+  }
+
+  // Album Items (only keep items belonging to a validated album ID)
+  const albumItems: WorkspaceBackupAlbumItem[] = [];
+  if (Array.isArray(obj.albumItems)) {
+    for (const itemRaw of obj.albumItems.slice(0, MAX_BACKUP_ALBUM_ITEMS)) {
+      if (!itemRaw || typeof itemRaw !== 'object' || Array.isArray(itemRaw)) {
+        skippedEntries += 1;
+        continue;
+      }
+      const rec = itemRaw as Record<string, unknown>;
+      const albumId = String(rec.albumId || '').trim().slice(0, 80);
+      if (!albumId || !validAlbumIds.has(albumId)) {
+        skippedEntries += 1;
+        continue;
+      }
+      const sanitizedItem = sanitizeAlbumItemInput(rec);
+      if (!sanitizedItem) {
+        skippedEntries += 1;
+        continue;
+      }
+      albumItems.push({
+        albumId,
+        metaKey: sanitizedItem.metaKey,
+        scope: sanitizedItem.scope,
+        filename: sanitizedItem.filename,
+        relativePath: sanitizedItem.relativePath,
+        sizeBytes: sanitizedItem.sizeBytes || 0,
+        mediaKind: sanitizedItem.mediaKind || 'image',
+        addedAt:
+          typeof rec.addedAt === 'number' && Number.isFinite(rec.addedAt) && rec.addedAt > 0
+            ? Math.round(rec.addedAt)
+            : Date.now(),
+      });
+    }
+  }
+
+  return { settings, galleryMeta, albums, albumItems, skippedEntries };
+}
+

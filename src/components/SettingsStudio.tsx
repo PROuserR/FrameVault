@@ -6,6 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { SqliteBackupSection } from './SqliteBackupSection';
 import {
   AlertCircle,
   BookmarkCheck,
@@ -1935,6 +1936,8 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
               <span>{isExportingZip ? 'Packaging .ZIP...' : 'Export Full Project (.ZIP)'}</span>
             </button>
           </div>
+
+          <SqliteBackupSection onNotify={onNotify} />
 
           <div className="divide-y divide-[var(--fv-border)] border border-[var(--fv-border)] rounded-xl overflow-hidden">
             {storageSummary.map((item) => {
