@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { COLOR_PRESETS } from '@/utils/imageFilterLogic';
+import { COLOR_PRESETS } from '@/utils/editor/imageFilterLogic';
 import { MAX_PROCESS_DIMENSION, MAX_PROCESS_IMAGE_BYTES } from '@/server/imageProcessService';
 import { MAX_GIF_EDGE_PX, MAX_GIF_INPUT_FRAMES } from '@/server/gifService';
 import { MAX_GALLERY_TASKS_PER_REQUEST } from '@/server/galleryTasksService';

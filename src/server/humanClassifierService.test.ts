@@ -28,7 +28,7 @@ import { resolvePythonExecutable } from './pythonClassifierWorker.ts';
 import {
   HumanImageBiometricProfile,
   normalizeClusterAssignments,
-} from '../utils/humanClassifierLogic.ts';
+} from '@/utils/face-sort/humanClassifierLogic.ts';
 
 function sampleProfile(id: string, filename: string, shape: string): HumanImageBiometricProfile {
   return {

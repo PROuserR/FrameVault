@@ -15,7 +15,7 @@ import {
   denormalizeCropRect,
   computeTargetDimensions,
   buildOutputFilename,
-} from '../utils/imageTransformLogic.ts';
+} from '@/utils/editor/imageTransformLogic.ts';
 
 const SUPPORTED_IMAGE_EXTENSIONS = new Set([
   '.jpg',

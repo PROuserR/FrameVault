@@ -5,7 +5,7 @@ import {
   mapGemmaError,
 } from '@/server/gemmaChatService';
 import { getGemmaServerManager } from '@/server/gemmaServerManager';
-import { CaptionedImageResult, CaptionStyle } from '@/utils/gemmaCaptionLogic';
+import { CaptionedImageResult, CaptionStyle } from '@/utils/assistant/gemmaCaptionLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

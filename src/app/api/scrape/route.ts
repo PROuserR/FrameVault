@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { parseInstagramProfileUrl } from '@/utils/instagramExtractor';
+import { parseInstagramProfileUrl } from '@/utils/scraper/instagramExtractor';
 import { scrapeInstagramProfile } from '@/server/instagramService';
 import { scrapeSingleGallery } from '@/server/galleryScraperService';
 

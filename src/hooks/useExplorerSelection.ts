@@ -14,8 +14,8 @@ import {
   rectsIntersect,
   resolveMarqueeModifier,
   shouldAllowMarqueeStart,
-} from '../utils/marqueeSelectionLogic';
-import { areStringSetsEqual } from '../utils/workspaceTransferHelpers';
+} from '@/utils/gallery/marqueeSelectionLogic';
+import { areStringSetsEqual } from '@/utils/core/workspaceTransferHelpers';
 
 interface UseExplorerSelectionOptions {
   orderedVisibleIds: readonly string[];

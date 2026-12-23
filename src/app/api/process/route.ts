@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { COLOR_PRESETS, DEFAULT_ADJUSTMENTS } from '@/utils/imageFilterLogic';
-import { FAMOUS_ASPECT_PRESETS } from '@/utils/famousAspectPresets';
+import { COLOR_PRESETS, DEFAULT_ADJUSTMENTS } from '@/utils/editor/imageFilterLogic';
+import { FAMOUS_ASPECT_PRESETS } from '@/utils/image-gen/famousAspectPresets';
 import { HumanFaceFilterError } from '@/server/humanFaceFilterService';
 import {
   decodeInputBase64Image,

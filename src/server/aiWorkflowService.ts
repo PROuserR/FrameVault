@@ -13,7 +13,7 @@ import {
   type AiGalleryWorkflowPlan,
   type AiWorkflowConsistencyMode,
   type AiWorkflowStepItem,
-} from '../utils/aiWorkflowPlanner.ts';
+} from '@/utils/image-gen/aiWorkflowPlanner.ts';
 import {
   generateImagesWithGeminiOnline,
   isGeminiApiKeyConfigured,
@@ -22,7 +22,7 @@ import {
 import {
   ONLINE_GEMINI_IMAGE_MODELS,
   type GeminiImageSize,
-} from '../utils/localImageGenConfig.ts';
+} from '@/utils/image-gen/localImageGenConfig.ts';
 import { buildCompressedArchive, type ArchiveEntry } from './archiveBuilder.ts';
 import { decodeInputBase64Image } from './imageProcessService.ts';
 

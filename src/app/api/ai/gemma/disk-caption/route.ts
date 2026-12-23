@@ -13,7 +13,7 @@ import {
   buildSidecarTextContent,
   CaptionedImageResult,
   CaptionStyle,
-} from '@/utils/gemmaCaptionLogic';
+} from '@/utils/assistant/gemmaCaptionLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

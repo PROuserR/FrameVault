@@ -3,7 +3,7 @@ import path from 'path';
 import JSZip from 'jszip';
 import { NextRequest, NextResponse } from 'next/server';
 import { isWithinRoot, processSingleServerImage } from '@/server/directoryImageService';
-import { buildOutputFilename } from '@/utils/imageTransformLogic';
+import { buildOutputFilename } from '@/utils/editor/imageTransformLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

@@ -7,7 +7,7 @@
  */
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import sharp from 'sharp';
-import { extractBestImageFromDetailPage } from '@/utils/htmlExtractor';
+import { extractBestImageFromDetailPage } from '@/utils/scraper/htmlExtractor';
 import { fetchDetailPageHtmlSmart, resolveImageBufferWithFallbacks } from './fetchHelpers';
 
 /** Primary fast vision model for human-face detection. */

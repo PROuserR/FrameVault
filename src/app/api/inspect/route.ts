@@ -6,7 +6,7 @@ import {
   ImageProcessError,
   MAX_PROCESS_IMAGE_BYTES,
 } from '@/server/imageProcessService';
-import { FAMOUS_ASPECT_PRESETS } from '@/utils/famousAspectPresets';
+import { FAMOUS_ASPECT_PRESETS } from '@/utils/image-gen/famousAspectPresets';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

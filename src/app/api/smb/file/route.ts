@@ -5,7 +5,7 @@ import {
   openSmbFileStream,
   readSmbShareImage,
 } from '@/server/smbService';
-import { sanitizeContentDispositionFallback } from '@/utils/smbDownloadLogic';
+import { sanitizeContentDispositionFallback } from '@/utils/smb/smbDownloadLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

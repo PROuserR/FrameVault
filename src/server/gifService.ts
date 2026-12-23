@@ -18,8 +18,8 @@ import {
   type GifFitMode,
   type GifMakerConfig,
   type GifPlaybackOrder,
-} from '../utils/gifMakerLogic.ts';
-import { encodeAnimatedGif, type GifFrameRgbaInput } from '../utils/gifEncoder.ts';
+} from '@/utils/gif-maker/gifMakerLogic.ts';
+import { encodeAnimatedGif, type GifFrameRgbaInput } from '@/utils/gif-maker/gifEncoder.ts';
 import {
   decodeInputBase64Image,
   fetchPublicImageBuffer,

@@ -4,7 +4,7 @@ import {
   mapGemmaError,
   runGemmaChatTurn,
 } from '@/server/gemmaChatService';
-import { GemmaChatTurn, GemmaImageAttachment } from '@/utils/gemmaCaptionLogic';
+import { GemmaChatTurn, GemmaImageAttachment } from '@/utils/assistant/gemmaCaptionLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

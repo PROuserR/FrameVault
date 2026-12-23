@@ -4,12 +4,12 @@ import {
   extractImagesFromHtml,
   parsePreviewUrlsOrManifest,
   type ExtractionResult,
-} from '@/utils/htmlExtractor';
+} from '@/utils/scraper/htmlExtractor';
 import {
   SAMPLE_PRESETS,
   NESTED_HUB_PRESET,
   NESTED_VIRTUAL_SUBPAGES,
-} from '@/utils/samplePages';
+} from '@/utils/scraper/samplePages';
 import {
   DEFAULT_USER_AGENT,
   HTML_ACCEPT_HEADER,
@@ -27,7 +27,7 @@ import {
   extractLinkedAlbumUrlFromItemPage,
   isIntermediateItemPageUrl,
   isHubOrSearchPageUrl,
-} from '@/utils/nestedGalleryLogic';
+} from '@/utils/scraper/nestedGalleryLogic';
 import {
   resolveKnownIfapFallbackHtml,
   normalizeGalleryFetchUrl,
@@ -42,12 +42,12 @@ import {
   isGettyIncompleteShellHtml,
   buildGettyMirrorFallbackUrl,
   extractGettyPaginationUrls,
-} from '@/utils/gettyExtractor';
+} from '@/utils/scraper/gettyExtractor';
 import {
   isPicazorUrl,
   inferPicazorPageUrlFromHtml,
   extractPicazorPaginationUrls,
-} from '@/utils/picazorExtractor';
+} from '@/utils/scraper/picazorExtractor';
 
 /**
  * Resolves built-in sample/nested hub virtual URLs and presets cleanly without external network calls.

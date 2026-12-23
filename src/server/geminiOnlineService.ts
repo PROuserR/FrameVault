@@ -12,24 +12,24 @@ import {
   GemmaImageAttachment,
   parseCaptionModelOutput,
   stripModelThoughtBlocks,
-} from '../utils/gemmaCaptionLogic';
+} from '@/utils/assistant/gemmaCaptionLogic';
 import {
   DEFAULT_ONLINE_GEMINI_VISION_MODEL,
   ONLINE_GEMINI_VISION_MODELS,
-} from '../utils/customLlmConfig';
+} from '@/utils/assistant/customLlmConfig';
 import {
   DEFAULT_ONLINE_GEMINI_IMAGE_MODEL,
   GeminiAspectRatio,
   GeminiImageSize,
   MAX_EXTRA_REFERENCE_IMAGES,
   ONLINE_GEMINI_IMAGE_MODELS,
-} from '../utils/localImageGenConfig';
+} from '@/utils/image-gen/localImageGenConfig';
 import {
   buildInpaintPromptInstruction,
   buildOutpaintPromptInstruction,
   type Img2ImgEditSubMode,
   type OutpaintPadding,
-} from '../utils/inpaintOutpaintLogic';
+} from '@/utils/image-gen/inpaintOutpaintLogic';
 import { normalizeIncomingDataUrl } from './gemmaChatService';
 
 export class GeminiOnlineError extends Error {

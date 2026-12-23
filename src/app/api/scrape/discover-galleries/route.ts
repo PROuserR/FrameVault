@@ -5,7 +5,7 @@ import {
   extractParentHubPaginationUrls,
   normalizeGalleryHref,
   type DiscoveredGallery,
-} from '@/utils/nestedGalleryLogic';
+} from '@/utils/scraper/nestedGalleryLogic';
 import { isGeoBlockedHtml } from '@/server/fetchHelpers';
 import {
   normalizeGalleryFetchUrl,

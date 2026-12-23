@@ -7,38 +7,38 @@ import {
   buildPresetAdjustments,
   COLOR_PRESETS,
   DEFAULT_ADJUSTMENTS,
-} from '../utils/imageFilterLogic.ts';
+} from '@/utils/editor/imageFilterLogic.ts';
 import {
   FAMOUS_ASPECT_CATEGORIES,
   FAMOUS_ASPECT_PRESETS,
-} from '../utils/famousAspectPresets.ts';
+} from '@/utils/image-gen/famousAspectPresets.ts';
 import {
   STUDIO_ACCENT_OPTIONS,
   STUDIO_FONT_PAIRINGS,
   STUDIO_THEME_PRESETS,
-} from '../utils/studioThemes.ts';
+} from '@/utils/settings/studioThemes.ts';
 import {
   IMAGE_GEN_STYLES,
   IMAGE_GEN_STYLE_CATEGORIES,
   IMAGE_GEN_STYLE_INTENSITIES,
-} from '../utils/imageGenStyles.ts';
+} from '@/utils/image-gen/imageGenStyles.ts';
 import {
   DEFAULT_SAMPLERS_BY_BACKEND,
   DEFAULT_SCHEDULERS_BY_BACKEND,
   IMAGE_GEN_BACKEND_PRESETS,
   ONLINE_GEMINI_IMAGE_MODELS,
-} from '../utils/localImageGenConfig.ts';
-import { QUICK_LOCAL_MODEL_SUGGESTIONS } from '../utils/imageGenModelPresets.ts';
+} from '@/utils/image-gen/localImageGenConfig.ts';
+import { QUICK_LOCAL_MODEL_SUGGESTIONS } from '@/utils/image-gen/imageGenModelPresets.ts';
 import {
   AI_WORKFLOW_CONSISTENCY_OPTIONS,
   AI_WORKFLOW_TEMPLATES,
   MAX_WORKFLOW_TOTAL_IMAGES,
-} from '../utils/aiWorkflowPlanner.ts';
+} from '@/utils/image-gen/aiWorkflowPlanner.ts';
 import {
   DEFAULT_EXPORT_PRESETS,
   NAMING_TEMPLATE_TOKENS,
-} from '../utils/batchExportPresets.ts';
-import { IMAGE_CONVERTER_FORMATS } from '../utils/imageConverterLogic.ts';
+} from '@/utils/editor/batchExportPresets.ts';
+import { IMAGE_CONVERTER_FORMATS } from '@/utils/editor/imageConverterLogic.ts';
 
 export type PresetsCatalogCategory =
   | 'color'

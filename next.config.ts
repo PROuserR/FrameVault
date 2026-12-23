@@ -1,5 +1,5 @@
 import type { NextConfig } from 'next';
-import { buildAllowedDevOrigins } from './src/utils/devOriginConfig';
+import { buildAllowedDevOrigins } from './src/utils/core/devOriginConfig';
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: buildAllowedDevOrigins(),

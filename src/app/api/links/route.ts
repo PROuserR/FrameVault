@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { extractImagesFromHtml } from '@/utils/htmlExtractor';
-import { SAMPLE_PRESETS } from '@/utils/samplePages';
+import { extractImagesFromHtml } from '@/utils/scraper/htmlExtractor';
+import { SAMPLE_PRESETS } from '@/utils/scraper/samplePages';
 import {
   DEFAULT_USER_AGENT,
   explainUnsafeExternalUrl,

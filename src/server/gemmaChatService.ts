@@ -10,7 +10,7 @@ import {
   OpenAiChatMessage,
   parseCaptionModelOutput,
   stripModelThoughtBlocks,
-} from '../utils/gemmaCaptionLogic.ts';
+} from '@/utils/assistant/gemmaCaptionLogic.ts';
 import { GemmaRuntimeError, getGemmaServerManager } from './gemmaServerManager.ts';
 
 export const GEMMA_MODEL_LABEL = 'Gemma 4 E2B (Open-Source Local Q4_K_M)';

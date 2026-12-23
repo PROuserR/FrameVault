@@ -12,7 +12,7 @@ import {
   RawClusterAssignment,
   resolveUniqueFilenames,
   sanitizeFolderName,
-} from '../utils/humanClassifierLogic.ts';
+} from '@/utils/face-sort/humanClassifierLogic.ts';
 import { isWithinRoot } from './directoryImageService.ts';
 import {
   getPythonClassifierWorker,

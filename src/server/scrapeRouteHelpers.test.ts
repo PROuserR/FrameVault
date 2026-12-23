@@ -7,7 +7,7 @@ import {
   filterImagefapChromeImages,
   resolveLinkedFullResGallery,
 } from './scrapeRouteHelpers';
-import { extractImagesFromHtml } from '../utils/htmlExtractor';
+import { extractImagesFromHtml } from '@/utils/scraper/htmlExtractor';
 
 test('normalizeGalleryFetchUrl handles ImageFap URL shapes and adds view=2', () => {
   assert.equal(

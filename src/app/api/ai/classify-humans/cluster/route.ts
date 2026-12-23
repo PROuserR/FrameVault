@@ -3,7 +3,7 @@ import {
   clusterHumanProfilesOffline,
   mapClassifierError,
 } from '@/server/humanClassifierService';
-import { FolderNamingMode } from '@/utils/humanClassifierLogic';
+import { FolderNamingMode } from '@/utils/face-sort/humanClassifierLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

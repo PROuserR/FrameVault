@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import pLimit from 'p-limit';
-import { extractBestImageFromDetailPage } from '@/utils/htmlExtractor';
-import { unshrinkImageUrl, isLowResUrl } from '@/utils/scraperLogic';
+import { extractBestImageFromDetailPage } from '@/utils/scraper/htmlExtractor';
+import { unshrinkImageUrl, isLowResUrl } from '@/utils/scraper/scraperLogic';
 import {
   sanitizeDownloadFilename,
   ensureUniqueFilename,
@@ -17,14 +17,14 @@ import {
   deleteStagedArchive,
   ArchiveEntry,
 } from '@/server/archiveBuilder';
-import { sanitizeGalleryFolderName } from '@/utils/nestedGalleryLogic';
+import { sanitizeGalleryFolderName } from '@/utils/scraper/nestedGalleryLogic';
 import {
   buildArchiveFilename,
   buildContentDispositionHeader,
   normalizeArchiveFormat,
-} from '@/utils/downloader';
-import { formatSha256SumsText, type ChecksumEntry } from '@/utils/checksumUtils';
-import { verifyZipArchiveIntegrity } from '@/utils/downloadIntegrity';
+} from '@/utils/scraper/downloader';
+import { formatSha256SumsText, type ChecksumEntry } from '@/utils/core/checksumUtils';
+import { verifyZipArchiveIntegrity } from '@/utils/scraper/downloadIntegrity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

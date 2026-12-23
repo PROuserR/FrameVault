@@ -4,7 +4,7 @@ import {
   AI_WORKFLOW_TEMPLATES,
   MAX_WORKFLOW_TOTAL_IMAGES,
   type AiWorkflowConsistencyMode,
-} from '@/utils/aiWorkflowPlanner';
+} from '@/utils/image-gen/aiWorkflowPlanner';
 import {
   DEFAULT_SERVER_WORKFLOW_RUN_ITEMS,
   executeWorkflowOnServer,
@@ -12,7 +12,7 @@ import {
   planWorkflowOnServer,
 } from '@/server/aiWorkflowService';
 import { isGeminiApiKeyConfigured } from '@/server/geminiOnlineService';
-import type { GeminiImageSize } from '@/utils/localImageGenConfig';
+import type { GeminiImageSize } from '@/utils/image-gen/localImageGenConfig';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

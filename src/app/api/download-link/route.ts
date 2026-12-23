@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { gotScraping } from 'got-scraping';
-import { extractBestImageFromDetailPage } from '@/utils/htmlExtractor';
+import { extractBestImageFromDetailPage } from '@/utils/scraper/htmlExtractor';
 import {
   DEFAULT_USER_AGENT,
   buildRelayTarget,

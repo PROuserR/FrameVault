@@ -53,13 +53,13 @@ import {
   type SmbRemoteImageRecord,
   type SmbShareProbeResult,
   type WifiSubnetPreset,
-} from '../utils/smbGalleryLogic.ts';
+} from '@/utils/smb/smbGalleryLogic.ts';
 import {
   getGalleryMediaKind,
   getMediaMimeTypeByFilename,
   isSupportedGalleryImageFile,
   isSupportedGalleryMediaFile,
-} from '../utils/folderGalleryLogic.ts';
+} from '@/utils/gallery/folderGalleryLogic.ts';
 
 export interface LanInterfaceSummary {
   name: string;

@@ -14,14 +14,14 @@ import {
   GeminiImageSize,
   mapDimensionsToGeminiAspectRatio,
   ONLINE_GEMINI_IMAGE_MODELS,
-} from '@/utils/localImageGenConfig';
-import { FAMOUS_ASPECT_PRESETS } from '@/utils/famousAspectPresets';
+} from '@/utils/image-gen/localImageGenConfig';
+import { FAMOUS_ASPECT_PRESETS } from '@/utils/image-gen/famousAspectPresets';
 import {
   composeStyledNegativePrompt,
   composeStyledPrompt,
   IMAGE_GEN_STYLES,
-} from '@/utils/imageGenStyles';
-import { normalizeIntensity, normalizeStyleIdsList } from '@/utils/promptArchitectLogic';
+} from '@/utils/image-gen/imageGenStyles';
+import { normalizeIntensity, normalizeStyleIdsList } from '@/utils/image-gen/promptArchitectLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

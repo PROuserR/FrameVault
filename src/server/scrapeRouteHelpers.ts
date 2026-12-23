@@ -3,27 +3,27 @@ import path from 'path';
 import type JSZip from 'jszip';
 import * as cheerio from 'cheerio';
 import pLimit from 'p-limit';
-import { SAMPLE_PRESETS } from '../utils/samplePages.ts';
-import type { ScrapedImage } from '../utils/scraperLogic.ts';
-import { classifyResolution } from '../utils/scraperLogic.ts';
-import type { ExtractionResult } from '../utils/htmlExtractor.ts';
+import { SAMPLE_PRESETS } from '@/utils/scraper/samplePages.ts';
+import type { ScrapedImage } from '@/utils/scraper/scraperLogic.ts';
+import { classifyResolution } from '@/utils/scraper/scraperLogic.ts';
+import type { ExtractionResult } from '@/utils/scraper/htmlExtractor.ts';
 import {
   extractGalleryMapFromDetailPage,
   extractBestImageFromDetailPage,
-} from '../utils/htmlExtractor.ts';
+} from '@/utils/scraper/htmlExtractor.ts';
 import {
   isIntermediateItemPageUrl,
   extractLinkedAlbumUrlFromItemPage,
   normalizeGalleryHref,
   type DiscoveredGallery,
-} from '../utils/nestedGalleryLogic.ts';
+} from '@/utils/scraper/nestedGalleryLogic.ts';
 import { isGeoBlockedHtml } from './fetchHelpers.ts';
-import { isGettyDetailUrl, extractGettyAssetId } from '../utils/gettyExtractor.ts';
+import { isGettyDetailUrl, extractGettyAssetId } from '@/utils/scraper/gettyExtractor.ts';
 import {
   isPicazorDetailUrl,
   isPicazorUrl,
   extractPicazorPhotoId,
-} from '../utils/picazorExtractor.ts';
+} from '@/utils/scraper/picazorExtractor.ts';
 
 export function buildIfapPhoto33802089Html(): string {
   return `<!DOCTYPE html>

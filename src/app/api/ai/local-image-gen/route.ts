@@ -6,7 +6,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
-import { isPrivateOrLinkLocalHostname } from '@/utils/customLlmConfig';
+import { isPrivateOrLinkLocalHostname } from '@/utils/assistant/customLlmConfig';
 import {
   buildA1111Payload,
   buildComfyPromptPayload,
@@ -17,11 +17,11 @@ import {
   sanitizeCustomEndpointPath,
   stripDataUrlPrefix,
   validateImageGenEndpointUrl,
-} from '@/utils/localImageGenConfig';
+} from '@/utils/image-gen/localImageGenConfig';
 import {
   COMFY_PROBE_NODE_NAMES,
   formatComfyErrorResponse,
-} from '@/utils/comfyWorkflowUtils';
+} from '@/utils/image-gen/comfyWorkflowUtils';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

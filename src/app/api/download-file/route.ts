@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { extractBestImageFromDetailPage } from '@/utils/htmlExtractor';
+import { extractBestImageFromDetailPage } from '@/utils/scraper/htmlExtractor';
 import {
   sanitizeDownloadFilename,
   resolveImageBufferWithFallbacks,

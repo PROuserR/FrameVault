@@ -7,9 +7,9 @@
 import {
   parseLinkListInput,
   type ParsedLinkEntry,
-} from '../utils/linkQueueLogic.ts';
-import { parseInstagramProfileUrl } from '../utils/instagramExtractor.ts';
-import { type ScrapedImage } from '../utils/scraperLogic.ts';
+} from '@/utils/scraper/linkQueueLogic.ts';
+import { parseInstagramProfileUrl } from '@/utils/scraper/instagramExtractor.ts';
+import { type ScrapedImage } from '@/utils/scraper/scraperLogic.ts';
 import { scrapeInstagramProfile } from './instagramService.ts';
 import { scrapeSingleGallery } from './galleryScraperService.ts';
 import { isSafePublicExternalUrl } from './fetchHelpers.ts';

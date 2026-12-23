@@ -12,13 +12,13 @@ import {
   runGeminiVisionChatTurn,
 } from '@/server/geminiOnlineService';
 import { fetchRemoteImageAsDataUrl } from '@/server/gemmaChatService';
-import { ONLINE_GEMINI_VISION_MODELS } from '@/utils/customLlmConfig';
+import { ONLINE_GEMINI_VISION_MODELS } from '@/utils/assistant/customLlmConfig';
 import {
   CaptionedImageResult,
   CaptionStyle,
   GemmaChatTurn,
   GemmaImageAttachment,
-} from '@/utils/gemmaCaptionLogic';
+} from '@/utils/assistant/gemmaCaptionLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

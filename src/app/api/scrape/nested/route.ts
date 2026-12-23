@@ -7,7 +7,7 @@ import {
   normalizeGalleryHref,
   type DiscoveredGallery,
   type NestedGalleryRunInput,
-} from '@/utils/nestedGalleryLogic';
+} from '@/utils/scraper/nestedGalleryLogic';
 import { isGeoBlockedHtml } from '@/server/fetchHelpers';
 import { normalizeGalleryFetchUrl } from '@/server/scrapeRouteHelpers';
 import {

@@ -4,8 +4,8 @@
  * describing every REST API route across all FrameVault studios for Swagger/OpenAPI
  * clients, SDKs, automation pipelines, and curl consumers.
  */
-import { COLOR_PRESETS, DEFAULT_ADJUSTMENTS } from '../utils/imageFilterLogic.ts';
-import { FAMOUS_ASPECT_PRESETS } from '../utils/famousAspectPresets.ts';
+import { COLOR_PRESETS, DEFAULT_ADJUSTMENTS } from '@/utils/editor/imageFilterLogic.ts';
+import { FAMOUS_ASPECT_PRESETS } from '@/utils/image-gen/famousAspectPresets.ts';
 
 const jsonBody = (schema: Record<string, any>) => ({
   required: true,

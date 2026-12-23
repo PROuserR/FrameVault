@@ -18,7 +18,7 @@ import {
   applyUnsharpSharpenToRgba,
   type ColorPresetId,
   type ImageAdjustmentState,
-} from '../utils/imageFilterLogic.ts';
+} from '@/utils/editor/imageFilterLogic.ts';
 import {
   clampCropRect,
   computeAspectLockedCrop,
@@ -31,8 +31,8 @@ import {
   type ResizeConfig,
   type ResizeFit,
   type ResizeMode,
-} from '../utils/imageTransformLogic.ts';
-import { FAMOUS_ASPECT_PRESETS } from '../utils/famousAspectPresets.ts';
+} from '@/utils/editor/imageTransformLogic.ts';
+import { FAMOUS_ASPECT_PRESETS } from '@/utils/image-gen/famousAspectPresets.ts';
 import {
   analyzeImagesForHumanFaces,
   decodeBase64DataImage,

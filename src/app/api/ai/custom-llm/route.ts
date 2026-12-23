@@ -7,8 +7,8 @@ import {
   isPrivateOrLinkLocalHostname,
   LlmProviderMode,
   validateLlmEndpointUrl,
-} from '@/utils/customLlmConfig';
-import type { OpenAiChatMessage } from '@/utils/gemmaCaptionLogic';
+} from '@/utils/assistant/customLlmConfig';
+import type { OpenAiChatMessage } from '@/utils/assistant/gemmaCaptionLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

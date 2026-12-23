@@ -13,7 +13,7 @@ import {
   normalizeTargetConvertFormat,
   type ConverterResolutionMode,
   type ConvertibleImageFormat,
-} from '../utils/imageConverterLogic.ts';
+} from '@/utils/editor/imageConverterLogic.ts';
 import {
   ImageProcessError,
   MAX_PROCESS_DIMENSION,

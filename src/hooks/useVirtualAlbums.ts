@@ -6,15 +6,15 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getGalleryMediaKind, type FolderGalleryItem } from '../utils/folderGalleryLogic';
-import { buildGalleryMetaKey } from '../utils/galleryMetadataStore';
+import { getGalleryMediaKind, type FolderGalleryItem } from '@/utils/gallery/folderGalleryLogic';
+import { buildGalleryMetaKey } from '@/utils/gallery/galleryMetadataStore';
 import {
   addItemsToVirtualAlbum,
   createVirtualAlbum,
   deleteVirtualAlbum,
   listVirtualAlbums,
   type VirtualAlbum,
-} from '../utils/workspaceSqliteClient';
+} from '@/utils/core/workspaceSqliteClient';
 
 interface UseVirtualAlbumsOptions {
   source: 'local' | 'smb';

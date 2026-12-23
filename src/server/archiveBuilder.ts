@@ -13,7 +13,7 @@ import {
   ArchiveFormat,
   getArchiveContentType,
   normalizeArchiveFormat,
-} from '../utils/downloader.ts';
+} from '@/utils/scraper/downloader.ts';
 
 export interface ArchiveEntry {
   /** Relative archive path, e.g. "photo_1.jpg" or "Gallery_A/photo_1.jpg" */

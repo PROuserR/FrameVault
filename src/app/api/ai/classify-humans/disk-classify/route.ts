@@ -10,7 +10,7 @@ import {
   chunkItemsForAnalysis,
   FolderNamingMode,
   HumanImageBiometricProfile,
-} from '@/utils/humanClassifierLogic';
+} from '@/utils/face-sort/humanClassifierLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

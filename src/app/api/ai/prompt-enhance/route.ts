@@ -8,11 +8,11 @@ import {
   normalizeStyleIdsList,
   parsePromptDirectorOutput,
   type PromptArchitectAction,
-} from '@/utils/promptArchitectLogic';
+} from '@/utils/image-gen/promptArchitectLogic';
 import {
   composeStyledNegativePrompt,
   composeStyledPrompt,
-} from '@/utils/imageGenStyles';
+} from '@/utils/image-gen/imageGenStyles';
 import {
   isGeminiApiKeyConfigured,
   mapGeminiOnlineError,

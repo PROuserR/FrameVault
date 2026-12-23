@@ -17,7 +17,7 @@ import {
 import {
   buildConvertedFilename,
   IMAGE_CONVERTER_FORMATS,
-} from '@/utils/imageConverterLogic';
+} from '@/utils/editor/imageConverterLogic';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

@@ -2,15 +2,15 @@ import fs from 'fs';
 import { gotScraping } from 'got-scraping';
 import { CookieJar } from 'tough-cookie';
 import pLimit from 'p-limit';
-import type { ExtractionResult } from '../utils/htmlExtractor.ts';
-import type { ScrapedImage } from '../utils/scraperLogic.ts';
+import type { ExtractionResult } from '@/utils/scraper/htmlExtractor.ts';
+import type { ScrapedImage } from '@/utils/scraper/scraperLogic.ts';
 import {
   parseInstagramSessionCookies,
   extractInstagramTokensFromHtml,
   extractInstagramMediaFromJson,
   extractInstagramMediaFromHtml,
   parseInstagramUpstreamJsonPayloads,
-} from '../utils/instagramExtractor.ts';
+} from '@/utils/scraper/instagramExtractor.ts';
 import {
   DEFAULT_USER_AGENT,
   HTML_ACCEPT_HEADER,

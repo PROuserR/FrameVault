@@ -5,19 +5,19 @@ import {
   isGettyImagesUrl,
   isGettyIncompleteShellHtml,
   buildGettyMirrorFallbackUrl,
-} from '../utils/gettyExtractor.ts';
+} from '@/utils/scraper/gettyExtractor.ts';
 import {
   hasTruncatedContentLength,
   isRetryableHttpStatus,
   parseRetryAfterMs,
   validateBinaryImageBytes,
-} from '../utils/downloadIntegrity.ts';
+} from '@/utils/scraper/downloadIntegrity.ts';
 import {
   isPicazorGeoBlockedHtml,
   isPicazorUrl,
   buildPicazorPhotonFallbackUrl,
-} from '../utils/picazorExtractor.ts';
-import { isPrivateOrLinkLocalHostname } from '../utils/customLlmConfig.ts';
+} from '@/utils/scraper/picazorExtractor.ts';
+import { isPrivateOrLinkLocalHostname } from '@/utils/assistant/customLlmConfig.ts';
 
 export const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
