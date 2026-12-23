@@ -601,6 +601,63 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
 
   useEffect(() => {
     if (!pendingPromptDraft) return;
+    const draft = pendingPromptDraft;
+    onClearPendingDraftRef.current?.();
+
+    // Multi-stage AI workflow automation requested by the AI Assistant
+    if (draft.workflowBrief && draft.workflowBrief.trim()) {
+      const briefText = draft.workflowBrief.trim();
+      setStudioWorkMode('workflow');
+      setWfBriefPrompt(briefText);
+      setWfError(null);
+      setWfIsPlanning(true);
+      setWfPlanningStatus('Compiling automated workflow stages...');
+      void (async () => {
+        try {
+          const nextPlan = await planGalleryWorkflowWithLlm(llmSettings, briefText, {
+            consistencyMode: draft.initImageDataUrl ? 'reference-edit' : wfConsistencyMode,
+            hasReferenceImage: Boolean(draft.initImageDataUrl || wfReferenceDataUrl),
+            onStatus: setWfPlanningStatus,
+          });
+          if (draft.initImageDataUrl) {
+            setWfReferenceDataUrl(draft.initImageDataUrl);
+          }
+          const expandedItems = expandWorkflowPlanToItems(nextPlan);
+          setWfConsistencyMode(nextPlan.consistencyMode);
+          setWfPlan(nextPlan);
+          setWfAnchorOutputDataUrl('');
+          setWfItems(expandedItems);
+          onNotify?.(
+            `Compiled ${nextPlan.totalTargetImages}-image workflow across ${nextPlan.stages.length} stages`
+          );
+          draft.onWorkflowComplete?.({
+            ok: true,
+            stageCount: nextPlan.stages.length,
+            totalImages: nextPlan.totalTargetImages,
+          });
+          const localNotReady =
+            !isOnlineImageGenBackend(settings.backend) && connectionState.status !== 'ok';
+          if (draft.workflowAutoStart && expandedItems.length > 0 && !localNotReady) {
+            setTimeout(() => {
+              void executeWorkflowQueue(expandedItems, nextPlan);
+            }, 60);
+          } else if (draft.workflowAutoStart && localNotReady) {
+            setWfError(
+              'Workflow compiled and staged. Connect your local backend (or switch to Online Gemini in Engine & Model) to start rendering.'
+            );
+          }
+        } catch (err: any) {
+          const errText = err?.message || 'Failed to compile workflow brief.';
+          setWfError(errText);
+          draft.onWorkflowComplete?.({ ok: false, error: errText });
+        } finally {
+          setWfIsPlanning(false);
+          setWfPlanningStatus('');
+        }
+      })();
+      return;
+    }
+
     promptUndoSnapshotRef.current = {
       prompt,
       negativePrompt,
@@ -609,36 +666,142 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
       width,
       height,
     };
-    setPrompt(pendingPromptDraft.prompt);
-    if (pendingPromptDraft.negativePrompt !== undefined) {
-      setNegativePrompt(pendingPromptDraft.negativePrompt);
+    setStudioWorkMode('single');
+    setPrompt(draft.prompt);
+    const nextNeg = draft.negativePrompt !== undefined ? draft.negativePrompt : negativePrompt;
+    if (draft.negativePrompt !== undefined) {
+      setNegativePrompt(draft.negativePrompt);
     }
-    if (pendingPromptDraft.styleIds) {
-      setSelectedStyleIds(pendingPromptDraft.styleIds);
+    const nextStyleIds = draft.styleIds ? [...draft.styleIds] : selectedStyleIds;
+    if (draft.styleIds) {
+      setSelectedStyleIds(draft.styleIds);
     }
-    if (pendingPromptDraft.intensity) {
-      setStyleIntensity(pendingPromptDraft.intensity);
+    const nextIntensity = draft.intensity || styleIntensity;
+    if (draft.intensity) {
+      setStyleIntensity(draft.intensity);
     }
-    if (pendingPromptDraft.aspectRatio) {
-      const dims = getDimensionsForAspectRatio(pendingPromptDraft.aspectRatio);
+    let nextW = width;
+    let nextH = height;
+    if (draft.aspectRatio) {
+      const dims = getDimensionsForAspectRatio(draft.aspectRatio);
+      nextW = dims.width;
+      nextH = dims.height;
       setWidth(dims.width);
       setHeight(dims.height);
     }
-    if (pendingPromptDraft.initImageDataUrl) {
-      setInitImageDataUrl(pendingPromptDraft.initImageDataUrl);
+    const nextMode: ImageGenGenerationMode = draft.initImageDataUrl
+      ? 'img2img'
+      : draft.mode || mode;
+    if (draft.initImageDataUrl) {
+      setInitImageDataUrl(draft.initImageDataUrl);
       setMode('img2img');
-    } else if (pendingPromptDraft.mode) {
-      setMode(pendingPromptDraft.mode);
+    } else if (draft.mode) {
+      setMode(draft.mode);
     }
     setPromptDirectorError(null);
     setPromptDirectorNotice({
-      sourceLabel: pendingPromptDraft.sourceLabel,
+      sourceLabel: draft.sourceLabel,
       rationale:
-        pendingPromptDraft.rationale ||
+        draft.rationale ||
         'Loaded crafted prompt and visual styles from Chat & Guide.',
     });
-    onNotify?.(`Applied prompt from ${pendingPromptDraft.sourceLabel}`);
-    onClearPendingDraftRef.current?.();
+    onNotify?.(`Applied prompt from ${draft.sourceLabel}`);
+
+    if (draft.autoRun) {
+      if (isGenerating) {
+        draft.onAutomationComplete?.({
+          ok: false,
+          error: 'AI Image Gen is already busy running another generation.',
+        });
+        return;
+      }
+      const effectivePrompt = composeStyledPrompt(draft.prompt, nextStyleIds, nextIntensity);
+      const effectiveNegative = composeStyledNegativePrompt(nextNeg, nextStyleIds);
+      const isOnlineBackend = isOnlineImageGenBackend(settings.backend);
+      const reqParams: ImageGenRequestParams = {
+        mode: nextMode,
+        img2imgSubMode: 'standard',
+        prompt: effectivePrompt,
+        negativePrompt: effectiveNegative,
+        width: nextW,
+        height: nextH,
+        steps,
+        cfgScale,
+        sampler,
+        scheduler,
+        seed: -1,
+        batchCount: 1,
+        denoisingStrength,
+        initImageDataUrl: nextMode === 'img2img' ? draft.initImageDataUrl || initImageDataUrl : undefined,
+        aspectRatio: isOnlineBackend ? mapDimensionsToGeminiAspectRatio(nextW, nextH) : undefined,
+        imageSize: isOnlineBackend
+          ? selectGeminiTierForDimensions(nextW, nextH, settings.geminiImageSize || '1K')
+          : undefined,
+      };
+
+      setGenError(null);
+      setIsGenerating(true);
+      setGenStatus('Running automated task from AI Assistant...');
+      setGenProgress(0.08);
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      void (async () => {
+        try {
+          const results = await generateImagesWithLocalBackend(settings, reqParams, {
+            signal: controller.signal,
+            onStatus: setGenStatus,
+            onProgress: setGenProgress,
+            comfyCapabilities,
+          });
+          const decoratedResults: GeneratedImageArtifact[] = results.map((artifact) => ({
+            ...artifact,
+            rawPrompt: draft.prompt,
+            appliedStyleIds: nextStyleIds.length > 0 ? [...nextStyleIds] : undefined,
+            appliedStyleIntensity: nextStyleIds.length > 0 ? nextIntensity : undefined,
+          }));
+          recordPromptHistory(
+            draft.prompt,
+            effectiveNegative,
+            nextStyleIds,
+            nextIntensity,
+            decoratedResults[0]?.seed ?? reqParams.seed,
+            reqParams.mode
+          );
+          setHistory((prev) => [...decoratedResults, ...prev]);
+          setSelectedArtifactId(decoratedResults[0].id);
+          setStageViewMode('output');
+          setGenStatus('');
+          setGenProgress(1);
+          onNotify?.(
+            `Assistant generated ${decoratedResults.length} image${decoratedResults.length === 1 ? '' : 's'}`
+          );
+          draft.onAutomationComplete?.({
+            ok: true,
+            artifacts: decoratedResults.map((a) => ({
+              id: a.id,
+              dataUrl: a.dataUrl,
+              width: a.width,
+              height: a.height,
+              seed: a.seed,
+              prompt: a.rawPrompt || a.prompt,
+              model: a.model,
+              durationMs: a.durationMs,
+            })),
+          });
+        } catch (err: any) {
+          const msg =
+            err?.name === 'AbortError'
+              ? 'Generation cancelled.'
+              : err?.message || 'Image generation failed.';
+          setGenError(msg);
+          draft.onAutomationComplete?.({ ok: false, error: msg });
+        } finally {
+          abortRef.current = null;
+          setIsGenerating(false);
+        }
+      })();
+    }
     // Only trigger when a new draft ID arrives
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingPromptDraft?.id]);
@@ -1983,9 +2146,14 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     }
   };
 
-  const executeWorkflowQueue = async (targetList?: AiWorkflowStepItem[]) => {
-    if (wfIsRunning || isGenerating || isRunningBatch || !wfPlan) return;
-    if (wfConsistencyMode === 'reference-edit' && !wfReferenceDataUrl) {
+  const executeWorkflowQueue = async (
+    targetList?: AiWorkflowStepItem[],
+    planOverride?: AiGalleryWorkflowPlan
+  ) => {
+    const activePlan = planOverride ?? wfPlan;
+    if (wfIsRunning || isGenerating || isRunningBatch || !activePlan) return;
+    const effectiveMode = planOverride ? planOverride.consistencyMode : wfConsistencyMode;
+    if (effectiveMode === 'reference-edit' && !wfReferenceDataUrl) {
       setWfError('Upload or paste a Reference Photo for AI Edit workflow mode.');
       return;
     }
@@ -2030,7 +2198,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         if (controller.signal.aborted) break;
         const slot = queue[qIdx];
         setWfProgressText(
-          `Rendering #${slot.globalNumber} of ${wfPlan.totalTargetImages}: ${slot.stageTitle}`
+          `Rendering #${slot.globalNumber} of ${activePlan.totalTargetImages}: ${slot.stageTitle}`
         );
 
         setWfItems((prev) =>
@@ -2044,7 +2212,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         try {
           const reqParams = buildWorkflowStepRequestParams({
             item: slot,
-            consistencyMode: wfConsistencyMode,
+            consistencyMode: effectiveMode,
             referenceImageDataUrl: wfReferenceDataUrl || undefined,
             anchorOutputDataUrl: liveAnchorUrl || undefined,
             extraReferences: extraReferences.length > 0 ? extraReferences : undefined,
@@ -2103,18 +2271,23 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             break;
           }
           errCount += 1;
+          const errMessage = err?.message || 'Generation failed';
           setWfItems((prev) =>
             prev.map((entry) =>
               entry.id === slot.id
                 ? {
                     ...entry,
                     status: 'error',
-                    error: err?.message || 'Generation failed',
+                    error: errMessage,
                     finishedAt: Date.now(),
                   }
                 : entry
             )
           );
+          if (/could not reach|connection refused|failed to fetch|networkerror/i.test(errMessage)) {
+            setWfError(`${errMessage} Paused remaining workflow shots so you can reconnect first.`);
+            break;
+          }
         }
       }
 

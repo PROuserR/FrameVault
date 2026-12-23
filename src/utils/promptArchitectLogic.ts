@@ -34,6 +34,21 @@ export interface PromptDirectorResult {
   variations?: PromptVariationItem[];
 }
 
+export interface ImageGenAutomationResult {
+  ok: boolean;
+  artifacts?: Array<{
+    id: string;
+    dataUrl: string;
+    width: number;
+    height: number;
+    seed: number;
+    prompt: string;
+    model: string;
+    durationMs: number;
+  }>;
+  error?: string;
+}
+
 export interface ImageGenPromptDraft {
   id: string;
   prompt: string;
@@ -45,6 +60,11 @@ export interface ImageGenPromptDraft {
   mode?: ImageGenGenerationMode;
   rationale?: string;
   sourceLabel: string;
+  autoRun?: boolean;
+  workflowBrief?: string;
+  workflowAutoStart?: boolean;
+  onAutomationComplete?: (result: ImageGenAutomationResult) => void;
+  onWorkflowComplete?: (result: { ok: boolean; stageCount?: number; totalImages?: number; error?: string }) => void;
 }
 
 const VALID_STYLE_IDS = new Set(IMAGE_GEN_STYLES.map((s) => s.id));

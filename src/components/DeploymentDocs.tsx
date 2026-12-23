@@ -84,7 +84,7 @@ const STUDIO_PARTITION_DOCS = [
   },
   {
     partition: 'Settings',
-    studio: '9 · Unified Settings & SQLite Backup',
+    studio: '8 · Unified Settings & SQLite Backup',
     highlights:
       'Single consolidated configuration hub for Appearance & Studio Themes (dark & light parity), AI Assistant/Image Gen engines, Batch Export Presets, Capture defaults, and SQLite Database Backup & Restore (live DB size/row stats, non-secret JSON export, atomic Merge/Replace restore).',
   },
@@ -92,8 +92,8 @@ const STUDIO_PARTITION_DOCS = [
 
 const WORKSPACE_SHORTCUTS = [
   { keys: '⌘K / Ctrl+K', action: 'Command Palette + live SQLite global search (albums, tags, files)' },
-  { keys: '1 – 7, 9', action: 'Switch Studios (Capture → Gallery → Settings)' },
-  { keys: '8', action: 'Jump straight to Gallery · Online SMB' },
+  { keys: '1 – 8', action: 'Switch Studios (Capture → Gallery → Settings)' },
+  { keys: '9', action: 'Jump straight to Gallery · Online SMB' },
   { keys: 'Drag Box', action: 'Marquee select anywhere around gallery grids' },
   { keys: 'Shift + Click', action: 'Select contiguous range in gallery' },
   { keys: 'Ctrl/⌘ + Click', action: 'Toggle individual image selection' },

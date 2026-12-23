@@ -17,9 +17,20 @@ import {
   toggleLightDarkThemeConfig,
 } from './utils/studioThemes';
 import {
+  createVirtualAlbum,
   fetchWorkspaceStateFromSqlite,
   saveWorkspaceSettingToSqlite,
+  searchWorkspaceSqlite,
 } from './utils/workspaceSqliteClient';
+import { classifyResolution } from './utils/scraperLogic';
+import type {
+  AssistantTaskAction,
+  AssistantTaskArtifactPreview,
+} from './utils/assistantTaskRunner';
+import type {
+  AssistantActionExecutionContext,
+  AssistantActionExecutionOutcome,
+} from './components/FloatingAssistant';
 import { replaceGalleryMetadataCache } from './utils/galleryMetadataStore';
 import { Header, WorkspaceTabId } from './components/Header';
 import { StudioSidebar } from './components/StudioSidebar';
@@ -639,7 +650,7 @@ export default function App() {
     saveWorkspaceSettingToSqlite('themeConfig', themeConfig);
   }, [themeConfig, effectiveTheme, themeHydrated]);
 
-  // Global Cmd/Ctrl+K command palette + 1-7 studio switcher shortcuts
+  // Global Cmd/Ctrl+K command palette + 1-8 studio switcher shortcuts, 9 Online SMB
   useEffect(() => {
     const tabByKey: Record<string, WorkspaceTabId> = {
       '1': 'scraper',
@@ -649,7 +660,7 @@ export default function App() {
       '5': 'classifier',
       '6': 'generate',
       '7': 'docs',
-      '9': 'settings',
+      '8': 'settings',
     };
     const onGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -666,7 +677,7 @@ export default function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (isEditable || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === '8') {
+      if (e.key === '9') {
         setGalleryRequestedSource('smb');
         handleSelectTab('gallery');
         return;
@@ -2284,6 +2295,303 @@ export default function App() {
     [handleSelectTab]
   );
 
+  const artifactPreviewToScrapedImage = useCallback(
+    (artifact: AssistantTaskArtifactPreview): ScrapedImage => {
+      const shortSlug = artifact.prompt
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 32);
+      return {
+        id: artifact.id,
+        thumbnailUrl: artifact.dataUrl,
+        fullUrl: artifact.dataUrl,
+        altText: artifact.prompt,
+        filename: `${shortSlug || 'ai-generated'}-${artifact.seed ?? Date.now()}.png`,
+        format: 'png',
+        isUnshrunk: true,
+        unshrinkMethod: artifact.model ? `AI (${artifact.model})` : 'AI Image Gen',
+        resolutionTier: classifyResolution(artifact.width, artifact.height),
+        width: artifact.width,
+        height: artifact.height,
+      };
+    },
+    []
+  );
+
+  const handleRouteAssistantArtifact = useCallback(
+    (artifact: AssistantTaskArtifactPreview, target: 'editor' | 'gif' | 'generate') => {
+      const scraped = artifactPreviewToScrapedImage(artifact);
+      if (target === 'editor') {
+        handleSendToEditor([scraped]);
+      } else if (target === 'gif') {
+        handleSendToGif([scraped]);
+      } else {
+        handleSendToImageGen(scraped);
+      }
+    },
+    [artifactPreviewToScrapedImage, handleSendToEditor, handleSendToGif, handleSendToImageGen]
+  );
+
+  const handleExecuteAssistantAction = useCallback(
+    async (
+      action: AssistantTaskAction,
+      context?: AssistantActionExecutionContext
+    ): Promise<AssistantActionExecutionOutcome> => {
+      switch (action.type) {
+        case 'navigate': {
+          if (action.editorTool) {
+            setEditorRequestedTool(action.editorTool);
+          }
+          if (action.gallerySource) {
+            setGalleryRequestedSource(action.gallerySource);
+          }
+          if (action.scraperMode) {
+            setRequestedMode(action.scraperMode === 'single' ? 'url' : action.scraperMode);
+          }
+          handleSelectTab(action.tab);
+          return {
+            ok: true,
+            detail: action.editorTool
+              ? `Opened ${action.tab} · ${action.editorTool}`
+              : action.gallerySource
+                ? `Opened Gallery · ${action.gallerySource === 'smb' ? 'Online SMB' : 'Local Folder'}`
+                : action.scraperMode
+                  ? `Opened Capture Studio · ${action.scraperMode}`
+                  : `Switched to ${action.tab}`,
+          };
+        }
+
+        case 'set_theme': {
+          if (action.presetId) {
+            const preset = STUDIO_THEME_PRESETS.find((p) => p.id === action.presetId);
+            if (preset) {
+              setThemeConfig((prev) => ({
+                ...prev,
+                themeId: preset.id,
+              }));
+              showToast(`Theme switched to ${preset.name}`);
+              return { ok: true, detail: `Applied ${preset.name} (${preset.mode})` };
+            }
+          }
+          if (action.cycle) {
+            handleCycleTheme();
+            return { ok: true, detail: 'Cycled to the next studio theme preset' };
+          }
+          if (action.mode === 'toggle') {
+            handleToggleTheme();
+            return { ok: true, detail: 'Toggled light / dark mode' };
+          }
+          if (action.mode === 'dark' || action.mode === 'light') {
+            const targetPreset = STUDIO_THEME_PRESETS.find((p) => p.mode === action.mode);
+            if (targetPreset) {
+              setThemeConfig((prev) => ({
+                ...prev,
+                themeId: targetPreset.id,
+              }));
+            }
+            return { ok: true, detail: `Switched to ${action.mode} mode` };
+          }
+          return { ok: false, error: 'Unsupported theme action.' };
+        }
+
+        case 'create_virtual_album': {
+          const album = await createVirtualAlbum({
+            name: action.name,
+            description: action.description,
+          });
+          showToast(`Created SQLite virtual album "${album.name}"`);
+          return {
+            ok: true,
+            detail: `Saved "${album.name}" in SQLite`,
+            searchHits: {
+              albums: [{ id: album.id, name: album.name, count: album.itemCount ?? 0 }],
+              tags: [],
+              files: [],
+            },
+          };
+        }
+
+        case 'sqlite_search': {
+          const hits = await searchWorkspaceSqlite(action.query, context?.signal);
+          const albums = hits
+            .filter((r) => r.kind === 'album')
+            .map((r) => ({ id: r.albumId || r.id, name: r.title, count: r.itemCount ?? 0 }));
+          const tags = hits
+            .filter((r) => r.kind === 'tag')
+            .map((r) => r.tag || r.title);
+          const files = hits
+            .filter((r) => r.kind === 'file')
+            .map((r) => ({ key: r.metaKey || r.id, filename: r.title, scope: r.scope }));
+          return {
+            ok: true,
+            detail:
+              hits.length === 0
+                ? `No SQLite matches for "${action.query}"`
+                : `Found ${hits.length} match${hits.length === 1 ? '' : 'es'} (${albums.length} albums, ${tags.length} tags, ${files.length} files)`,
+            searchHits: { albums, tags, files },
+          };
+        }
+
+        case 'run_sample_capture': {
+          handleSelectTab('scraper');
+          const sample = SAMPLE_PRESETS[0];
+          if (sample) {
+            void handleScrape(sample.url, sample.html, true, relayUrl);
+          }
+          return { ok: true, detail: 'Started Capture Studio sample gallery extraction' };
+        }
+
+        case 'scrape_url': {
+          handleSelectTab('scraper');
+          void handleScrape(action.url, undefined, true, relayUrl);
+          return { ok: true, detail: `Started extraction on ${action.url}` };
+        }
+
+        case 'export_zip': {
+          if (images.length === 0) {
+            return {
+              ok: false,
+              error: 'No extracted images in Capture Studio yet to export as .ZIP.',
+            };
+          }
+          void handleExportProjectZip();
+          return { ok: true, detail: `Exporting ${images.length} images as .ZIP` };
+        }
+
+        case 'generate_workflow': {
+          return await new Promise<AssistantActionExecutionOutcome>((resolve) => {
+            const timeout = window.setTimeout(() => {
+              resolve({
+                ok: false,
+                error: 'Timed out waiting for AI Image Gen Workflow to compile.',
+              });
+            }, 30000);
+            setPendingImageGenDraft({
+              id: `assistant-wf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              prompt: action.brief,
+              sourceLabel: 'AI Assistant Task',
+              workflowBrief: action.brief,
+              workflowAutoStart: action.autoStart !== false,
+              initImageDataUrl: context?.attachmentDataUrl,
+              onWorkflowComplete: (res) => {
+                window.clearTimeout(timeout);
+                if (!res.ok) {
+                  resolve({ ok: false, error: res.error || 'Workflow compilation failed.' });
+                  return;
+                }
+                resolve({
+                  ok: true,
+                  detail: `Compiled ${res.totalImages ?? 0} images across ${res.stageCount ?? 0} stages${action.autoStart !== false ? ' & started generating in AI Image Gen' : ''}`,
+                });
+              },
+            });
+            handleSelectTab('generate');
+          });
+        }
+
+        case 'generate_image': {
+          return await new Promise<AssistantActionExecutionOutcome>((resolve) => {
+            const timeout = window.setTimeout(() => {
+              resolve({
+                ok: false,
+                error:
+                  'AI Image Gen timed out. Check your configured backend in AI Image Gen or Settings.',
+              });
+            }, 120000);
+
+            const useImg2Img =
+              action.mode === 'img2img' && Boolean(context?.attachmentDataUrl || action.useAttachment);
+
+            setPendingImageGenDraft({
+              id: `assistant-gen-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              prompt: action.prompt,
+              negativePrompt: action.negativePrompt,
+              styleIds: action.styleIds,
+              intensity: action.intensity,
+              aspectRatio: action.aspectRatio,
+              mode: useImg2Img ? 'img2img' : 'txt2img',
+              initImageDataUrl: useImg2Img ? context?.attachmentDataUrl : undefined,
+              sourceLabel: 'AI Assistant Task',
+              rationale: 'Automated execution requested from Chat & Guide.',
+              autoRun: true,
+              onAutomationComplete: (res) => {
+                window.clearTimeout(timeout);
+                if (!res.ok || !res.artifacts?.[0]) {
+                  resolve({
+                    ok: false,
+                    error:
+                      res.error ||
+                      'Image generation failed. Verify Gemini API key or local ComfyUI/A1111 server in AI Image Gen.',
+                  });
+                  return;
+                }
+                const first = res.artifacts[0];
+                const preview: AssistantTaskArtifactPreview = {
+                  id: first.id,
+                  dataUrl: first.dataUrl,
+                  width: first.width,
+                  height: first.height,
+                  prompt: first.prompt,
+                  model: first.model,
+                  durationMs: first.durationMs,
+                  seed: first.seed,
+                };
+
+                let followUpDetail = `Generated ${first.width}×${first.height} via ${first.model}`;
+                const followUp = action.followUp || 'stay';
+                if (followUp !== 'stay') {
+                  const scraped = artifactPreviewToScrapedImage(preview);
+                  if (followUp === 'gif') {
+                    handleSendToGif([scraped]);
+                    followUpDetail += ' → Opened in GIF89a Motion';
+                  } else if (followUp === 'classifier') {
+                    handleSendToClassifier([scraped]);
+                    followUpDetail += ' → Opened in Face & ID Sort';
+                  } else if (followUp === 'tray') {
+                    handleStageInTray([scraped], 'Assistant staged generated image in Working Tray.');
+                    followUpDetail += ' → Added to Working Tray';
+                  } else {
+                    const tool = followUp.startsWith('editor-')
+                      ? (followUp.replace('editor-', '') as UnifiedEditorTool)
+                      : undefined;
+                    if (tool) setEditorRequestedTool(tool);
+                    handleSendToEditor([scraped]);
+                    followUpDetail += tool
+                      ? ` → Opened in Photo Editor · ${tool}`
+                      : ' → Opened in Photo Editor';
+                  }
+                }
+
+                resolve({
+                  ok: true,
+                  detail: followUpDetail,
+                  artifact: preview,
+                });
+              },
+            });
+            handleSelectTab('generate');
+          });
+        }
+      }
+    },
+    [
+      artifactPreviewToScrapedImage,
+      handleCycleTheme,
+      handleExportProjectZip,
+      handleScrape,
+      handleSelectTab,
+      handleSendToClassifier,
+      handleSendToEditor,
+      handleSendToGif,
+      handleStageInTray,
+      handleToggleTheme,
+      images.length,
+      relayUrl,
+      showToast,
+    ]
+  );
+
   const handleOpenGallerySource = useCallback(
     (source: 'local' | 'smb') => {
       setGalleryRequestedSource(source);
@@ -3330,6 +3638,8 @@ export default function App() {
             onClearSeededChatPrompt={handleClearSeededChatPrompt}
             onSendPromptToImageGen={handleSendPromptDraftToGen}
             onNavigateToStudio={handleNavigateFromAssistant}
+            onExecuteAppAction={handleExecuteAssistantAction}
+            onRouteArtifact={handleRouteAssistantArtifact}
             onNotify={showToast}
           />
 

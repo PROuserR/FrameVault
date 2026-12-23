@@ -49,12 +49,12 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
     summary:
       'FrameVault organizes every stage of visual production into one cohesive workspace — including a unified Gallery for local folders and LAN SMB shares — without forcing uploads to external clouds.',
     whenToUse:
-      'Use number keys 1–7 and 9 to switch studios instantly (2 opens Gallery, 8 jumps straight to Online SMB inside Gallery), or press Cmd/Ctrl+K to open the Command Palette and live-search SQLite Virtual Albums, tags, and saved files from anywhere.',
+      'Use number keys 1–8 to switch studios instantly (2 opens Gallery, 8 opens Settings, 9 jumps straight to Online SMB inside Gallery), or press Cmd/Ctrl+K to open the Command Palette and live-search SQLite Virtual Albums, tags, and saved files from anywhere.',
     bestResultsTips: [
       {
         title: 'Live Global Search & SQLite Backup / Restore',
         detail:
-          'Press Cmd/Ctrl+K to search studios, Virtual Albums, tags, and saved files across folders directly from SQLite. Under Settings (key 9) → Storage & Maintenance, inspect live DB size/counts, export non-secret JSON backups, or restore in Merge / Replace mode.',
+          'Press Cmd/Ctrl+K to search studios, Virtual Albums, tags, and saved files across folders directly from SQLite. Under Settings (key 8) → Storage & Maintenance, inspect live DB size/counts, export non-secret JSON backups, or restore in Merge / Replace mode.',
       },
       {
         title: 'Move selections effortlessly with + Tray',
@@ -149,7 +149,7 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
     title: 'Online SMB Inside Gallery: LAN, NAS & Video Streaming',
     subtitle: 'SMB2/SMB3 discovery · Saved settings · HTTP byte-range streaming',
     summary:
-      'Switch to Online SMB inside the unified Gallery section (or press key 8) to discover Synology NAS, Windows, Samba, and macOS shares over your LAN, browse nested folders, and stream photos, videos, and audio live.',
+      'Switch to Online SMB inside the unified Gallery section (or press key 9) to discover Synology NAS, Windows, Samba, and macOS shares over your LAN, browse nested folders, and stream photos, videos, and audio live.',
     whenToUse:
       'Use Online SMB whenever high-resolution photo archives or video libraries live on another computer or studio NAS on your local network.',
     bestResultsTips: [
@@ -378,7 +378,7 @@ export const USER_MANUAL_PLAYBOOKS: ReadonlyArray<UserManualPlaybook> = [
     title: 'Turn a Video Highlight into a Looping GIF',
     goal: 'Clip any moment from a local or LAN SMB video and export a clean client-side GIF89a.',
     steps: [
-      'Open Gallery (key 2 for Local Folder, or key 8 for Online SMB) and hover a video card to spot the moment you want.',
+      'Open Gallery (key 2 for Local Folder, or key 9 for Online SMB) and hover a video card to spot the moment you want.',
       'Open the video in the player and optionally set an A-B Loop in the Settings gear to bracket the highlight.',
       'Click the GIF button inside the video player bar — start and end times pre-fill automatically.',
       'Choose FPS, width, playback speed, and Loop or Ping-Pong, click Create GIF, preview the result, and download.',

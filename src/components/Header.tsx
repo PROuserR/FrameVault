@@ -119,7 +119,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             onFocus={() => onPrefetchTab?.('settings')}
             aria-label="Open Settings"
             aria-current={activeTab === 'settings' ? 'page' : undefined}
-            title="All Themes, AI Engines, Export Presets & Capture Settings (9)"
+            title="All Themes, AI Engines, Export Presets & Capture Settings (8)"
             className={`flex items-center justify-center gap-1.5 w-8 sm:w-auto sm:px-3 h-8 sm:h-9 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
               activeTab === 'settings'
                 ? 'border-blue-600/70 bg-blue-600/10 text-blue-700 dark:text-blue-300 font-semibold'

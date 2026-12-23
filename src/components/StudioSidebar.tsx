@@ -110,7 +110,7 @@ export const STUDIO_NAV_ITEMS: StudioNavEntry[] = [
     compactLabel: 'Settings',
     subtitle: 'Themes, AI engines, presets & studio',
     group: WORKSPACE_SIDEBAR_GROUP_BY_TAB.settings,
-    shortcut: '9',
+    shortcut: '8',
     icon: Settings,
   },
 ];

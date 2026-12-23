@@ -22,6 +22,7 @@ import {
   Trash2,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import type { ScrapedImage } from '../utils/scraperLogic';
 import type { UnifiedEditorTool, WorkspaceTabId } from '../utils/unifiedEditorLogic';
@@ -52,6 +53,27 @@ import {
   extractImagePromptFromChatMessage,
   type ImageGenPromptDraft,
 } from '../utils/promptArchitectLogic';
+import {
+  extractAssistantTaskPlanFromText,
+  parseOfflineAutomationCommand,
+  type AssistantTaskAction,
+  type AssistantTaskArtifactPreview,
+  type AssistantTaskStepResult,
+} from '../utils/assistantTaskRunner';
+import { AssistantTaskCard } from './AssistantTaskCard';
+
+export interface AssistantActionExecutionContext {
+  attachmentDataUrl?: string;
+  signal?: AbortSignal;
+}
+
+export interface AssistantActionExecutionOutcome {
+  ok: boolean;
+  detail?: string;
+  error?: string;
+  artifact?: AssistantTaskArtifactPreview;
+  searchHits?: AssistantTaskStepResult['searchHits'];
+}
 
 interface FloatingAssistantProps {
   isOpen: boolean;
@@ -65,6 +87,14 @@ interface FloatingAssistantProps {
   onClearSeededChatPrompt?: () => void;
   onSendPromptToImageGen?: (draft: ImageGenPromptDraft) => void;
   onNavigateToStudio: (tab: WorkspaceTabId, editorTool?: UnifiedEditorTool) => void;
+  onExecuteAppAction?: (
+    action: AssistantTaskAction,
+    context?: AssistantActionExecutionContext
+  ) => Promise<AssistantActionExecutionOutcome>;
+  onRouteArtifact?: (
+    artifact: AssistantTaskArtifactPreview,
+    target: 'editor' | 'gif' | 'generate'
+  ) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -97,6 +127,8 @@ interface AssistantDisplayMessage extends GemmaChatTurn {
   sourceLabel?: string;
   userPromptContext?: string;
   sourceAttachmentDataUrl?: string;
+  taskSteps?: AssistantTaskStepResult[];
+  taskRunning?: boolean;
 }
 
 async function consumeNdjsonStream(
@@ -293,6 +325,8 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   onClearSeededChatPrompt,
   onSendPromptToImageGen,
   onNavigateToStudio,
+  onExecuteAppAction,
+  onRouteArtifact,
   onNotify,
 }) => {
   const [llmSettings, setLlmSettings] = useState<CustomLlmSettings>(() =>
@@ -308,8 +342,10 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [showDirectory, setShowDirectory] = useState<boolean>(false);
+  const [automateEnabled, setAutomateEnabled] = useState<boolean>(true);
 
   const abortRef = useRef<AbortController | null>(null);
+  const taskAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -514,6 +550,139 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       setStreamingText('');
 
       const appCtx = { activeTab, extractedCount, trayCount };
+      const executeTaskPlan = async (
+        messageId: string,
+        actions: AssistantTaskAction[],
+        attachmentDataUrl?: string
+      ) => {
+        if (!onExecuteAppAction || actions.length === 0) return;
+        const initialSteps: AssistantTaskStepResult[] = actions.map((action, idx) => ({
+          id: `${messageId}-step-${idx}`,
+          action,
+          status: 'pending',
+        }));
+
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId ? { ...m, taskSteps: initialSteps, taskRunning: true } : m
+          )
+        );
+
+        const controller = new AbortController();
+        taskAbortRef.current = controller;
+
+        for (let i = 0; i < initialSteps.length; i++) {
+          if (controller.signal.aborted) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      taskRunning: false,
+                      taskSteps: (m.taskSteps || []).map((s, idx) =>
+                        idx >= i && s.status === 'pending'
+                          ? { ...s, status: 'skipped', detail: 'Stopped by user' }
+                          : s
+                      ),
+                    }
+                  : m
+              )
+            );
+            break;
+          }
+
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === messageId
+                ? {
+                    ...m,
+                    taskSteps: (m.taskSteps || []).map((s, idx) =>
+                      idx === i ? { ...s, status: 'running', error: undefined } : s
+                    ),
+                  }
+                : m
+            )
+          );
+
+          try {
+            const outcome = await onExecuteAppAction(initialSteps[i].action, {
+              attachmentDataUrl,
+              signal: controller.signal,
+            });
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      taskSteps: (m.taskSteps || []).map((s, idx) =>
+                        idx === i
+                          ? {
+                              ...s,
+                              status: outcome.ok ? 'done' : 'error',
+                              detail: outcome.detail,
+                              error: outcome.error,
+                              artifact: outcome.artifact,
+                              searchHits: outcome.searchHits,
+                            }
+                          : s
+                      ),
+                    }
+                  : m
+              )
+            );
+          } catch (err: any) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      taskSteps: (m.taskSteps || []).map((s, idx) =>
+                        idx === i
+                          ? {
+                              ...s,
+                              status: 'error',
+                              error: err?.message || 'Task step failed.',
+                            }
+                          : s
+                      ),
+                    }
+                  : m
+              )
+            );
+          }
+        }
+
+        if (taskAbortRef.current === controller) {
+          taskAbortRef.current = null;
+        }
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, taskRunning: false } : m))
+        );
+      };
+
+      const offlinePlan =
+        automateEnabled && onExecuteAppAction
+          ? parseOfflineAutomationCommand(userText, { hasAttachment: outgoingImages.length > 0 })
+          : null;
+
+      // Instant automation execution when user gives an explicit app task or AI Image Gen command
+      if (offlinePlan && offlinePlan.actions.length > 0) {
+        const assistantId = `msg-${Date.now()}-a`;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: assistantId,
+            role: 'assistant',
+            text: offlinePlan.reply,
+            sourceLabel: 'Task Automation',
+            userPromptContext: userText,
+            sourceAttachmentDataUrl: outgoingImages[0]?.dataUrl,
+          },
+        ]);
+        void executeTaskPlan(assistantId, offlinePlan.actions, outgoingImages[0]?.dataUrl);
+        return;
+      }
+
       const offlineGuide =
         outgoingImages.length === 0 ? answerAppGuideOffline(userText, appCtx) : null;
 
@@ -660,17 +829,27 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
         }
 
         if (assembled.trim()) {
+          const parsedPlan = extractAssistantTaskPlanFromText(assembled.trim());
+          const displayReply =
+            parsedPlan.cleanText ||
+            (parsedPlan.actions.length > 0
+              ? `Running **${parsedPlan.actions.length} automated step${parsedPlan.actions.length === 1 ? '' : 's'}** in FrameVault:`
+              : assembled.trim());
+          const assistantId = `msg-${Date.now()}-a`;
           setMessages((prev) => [
             ...prev,
             {
-              id: `msg-${Date.now()}-a`,
+              id: assistantId,
               role: 'assistant',
-              text: assembled.trim(),
+              text: displayReply,
               sourceLabel: usedSourceLabel,
               userPromptContext: userText,
               sourceAttachmentDataUrl: outgoingImages[0]?.dataUrl,
             },
           ]);
+          if (automateEnabled && onExecuteAppAction && parsedPlan.actions.length > 0) {
+            void executeTaskPlan(assistantId, parsedPlan.actions, outgoingImages[0]?.dataUrl);
+          }
         } else {
           setErrorMsg('The AI model returned an empty response. Please try again.');
         }
@@ -724,7 +903,79 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       trayCount,
       llmSettings,
       onlineGeminiReady,
+      automateEnabled,
+      onExecuteAppAction,
     ]
+  );
+
+  const handleRetryTaskMessage = useCallback(
+    (msg: AssistantDisplayMessage) => {
+      if (!onExecuteAppAction || !msg.taskSteps || msg.taskSteps.length === 0) return;
+      const failedOrAll = msg.taskSteps.map((s) => s.action);
+      const resetSteps: AssistantTaskStepResult[] = failedOrAll.map((action, idx) => ({
+        id: `${msg.id}-retry-${Date.now()}-${idx}`,
+        action,
+        status: 'pending',
+      }));
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, taskSteps: resetSteps, taskRunning: true } : m))
+      );
+      void (async () => {
+        const controller = new AbortController();
+        taskAbortRef.current = controller;
+        for (let i = 0; i < resetSteps.length; i++) {
+          if (controller.signal.aborted) break;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === msg.id
+                ? {
+                    ...m,
+                    taskSteps: (m.taskSteps || []).map((s, idx) =>
+                      idx === i ? { ...s, status: 'running', error: undefined } : s
+                    ),
+                  }
+                : m
+            )
+          );
+          const outcome: AssistantActionExecutionOutcome = await onExecuteAppAction(
+            resetSteps[i].action,
+            {
+              attachmentDataUrl: msg.sourceAttachmentDataUrl,
+              signal: controller.signal,
+            }
+          ).catch((err: any): AssistantActionExecutionOutcome => ({
+            ok: false,
+            error: err?.message || 'Task step failed.',
+          }));
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === msg.id
+                ? {
+                    ...m,
+                    taskSteps: (m.taskSteps || []).map((s, idx) =>
+                      idx === i
+                        ? {
+                            ...s,
+                            status: outcome.ok ? 'done' : 'error',
+                            detail: outcome.detail,
+                            error: outcome.error,
+                            artifact: outcome.artifact,
+                            searchHits: outcome.searchHits,
+                          }
+                        : s
+                    ),
+                  }
+                : m
+            )
+          );
+        }
+        if (taskAbortRef.current === controller) taskAbortRef.current = null;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, taskRunning: false } : m))
+        );
+      })();
+    },
+    [onExecuteAppAction]
   );
 
   const handleStudioJump = useCallback(
@@ -905,18 +1156,52 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 <div className="space-y-4 py-1">
                   <div className="p-3.5 rounded-xl bg-[#F6F6F4] dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.08] space-y-1.5">
                     <div className="text-xs font-semibold text-[#111113] dark:text-white">
-                      Ask anything about FrameVault or inspect images
+                      Automate FrameVault or generate images by chat
                     </div>
                     <p className="text-xs text-[#64646D] dark:text-[#989AA6] leading-relaxed">
-                      Get step-by-step guidance for <strong className="text-[#111113] dark:text-slate-200">{studioMeta.name}</strong>, jump directly to editing or verification tools, or attach a photo for AI vision analysis.
+                      Give me tasks to run inside <strong className="text-[#111113] dark:text-slate-200">{studioMeta.name}</strong> — generate images &amp; chain them to Photo Editor, run multi-image AI workflows, switch themes, create SQLite albums, or ask how anything works.
                     </p>
                   </div>
 
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-medium text-[#64646D] dark:text-[#8E909C] px-0.5">
-                      Suggested questions for {studioMeta.name}
+                      Try an automated task or question
                     </div>
                     <div className="space-y-1.5">
+                      {onExecuteAppAction && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSend(
+                                'Generate a 16:9 cinematic image of a cozy lantern-lit cabin in snow and open it in Photo Editor'
+                              )
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-blue-500/35 bg-blue-500/8 hover:bg-blue-500/14 text-left text-xs font-medium text-[#111113] dark:text-slate-100 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-1.5 truncate">
+                              <Zap className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                              <span className="truncate">Generate image &amp; open in Editor</span>
+                            </span>
+                            <ArrowUpRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSend(
+                                'Generate 4 editorial photos of matte ceramic coffee cups in warm morning light'
+                              )
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-blue-500/25 bg-blue-500/5 hover:bg-blue-500/12 text-left text-xs font-medium text-[#111113] dark:text-slate-100 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-1.5 truncate">
+                              <Wand2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                              <span className="truncate">Run 4-shot AI workflow</span>
+                            </span>
+                            <ArrowUpRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                          </button>
+                        </>
+                      )}
                       {quickPrompts.map((qp) => (
                         <button
                           key={qp.id}
@@ -934,16 +1219,19 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               ) : (
                 messages.map((msg) => {
                   const isUser = msg.role === 'user';
+                  const isTaskAuto = msg.sourceLabel === 'Task Automation';
                   const canSendToImageGen =
                     !isUser &&
+                    !isTaskAuto &&
                     msg.sourceLabel !== 'App Guide' &&
                     Boolean(onSendPromptToImageGen);
-                  const navActions = !isUser
-                    ? suggestAssistantActions(
-                        `${msg.userPromptContext || ''} ${msg.text}`,
-                        activeTab
-                      ).filter((act) => !(canSendToImageGen && act.tab === 'generate'))
-                    : [];
+                  const navActions =
+                    !isUser && !isTaskAuto
+                      ? suggestAssistantActions(
+                          `${msg.userPromptContext || ''} ${msg.text}`,
+                          activeTab
+                        ).filter((act) => !(canSendToImageGen && act.tab === 'generate'))
+                      : [];
                   return (
                     <div
                       key={msg.id}
@@ -976,6 +1264,22 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                           </div>
                         )}
                       </div>
+
+                      {msg.taskSteps && msg.taskSteps.length > 0 && (
+                        <AssistantTaskCard
+                          steps={msg.taskSteps}
+                          isRunning={msg.taskRunning}
+                          onStop={() => taskAbortRef.current?.abort()}
+                          onRetry={() => handleRetryTaskMessage(msg)}
+                          onOpenArtifactStudio={(artifact, target) => {
+                            onRouteArtifact?.(artifact, target);
+                            if (typeof window !== 'undefined' && window.innerWidth < 640) {
+                              onOpenChange(false);
+                            }
+                          }}
+                          onOpenSearchTarget={(tab) => handleStudioJump(tab)}
+                        />
+                      )}
 
                       {(canSendToImageGen || navActions.length > 0) && (
                         <div className="flex flex-wrap gap-1.5 max-w-[92%]">
@@ -1167,14 +1471,33 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-3 text-[10px] text-[#8E909C] dark:text-[#6C6E79] px-0.5">
+              <div className="flex items-center justify-between gap-2 text-[10px] text-[#8E909C] dark:text-[#6C6E79] px-0.5">
                 <span className="min-w-0 truncate">
                   {getActiveEngineDisplayName(llmSettings)}
                 </span>
-                <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
-                  <SlidersHorizontal className="w-2.5 h-2.5" />
-                  <span>AI Engines</span>
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {onExecuteAppAction && (
+                    <button
+                      type="button"
+                      data-testid="assistant-automate-toggle"
+                      aria-pressed={automateEnabled}
+                      onClick={() => setAutomateEnabled((prev) => !prev)}
+                      title="Toggle automatic task execution across studios & AI Image Gen"
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-semibold transition-colors cursor-pointer ${
+                        automateEnabled
+                          ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400'
+                          : 'bg-black/5 dark:bg-white/[0.06] text-[#8E909C]'
+                      }`}
+                    >
+                      <Zap className="w-2.5 h-2.5" />
+                      <span>{automateEnabled ? 'Automate On' : 'Automate Off'}</span>
+                    </button>
+                  )}
+                  <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+                    <SlidersHorizontal className="w-2.5 h-2.5" />
+                    <span>AI Engines</span>
+                  </span>
+                </div>
               </div>
             </div>
           </motion.section>

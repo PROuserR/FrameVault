@@ -31,6 +31,15 @@ describe('userManualContent', () => {
     assert.match(combinedText, /Contact Sheet/);
     assert.match(combinedText, /Split Wipe/);
     assert.doesNotMatch(combinedText, /\bimg2img\b/i);
+
+    const allManualText = [
+      ...USER_MANUAL_CHAPTERS.map((c) => `${c.whenToUse} ${c.summary} ${c.bestResultsTips.map((t) => t.detail).join(' ')}`),
+      ...USER_MANUAL_PLAYBOOKS.map((p) => p.steps.join(' ')),
+    ].join(' ');
+    assert.match(allManualText, /1–8/);
+    assert.match(allManualText, /Settings \(key 8\)/);
+    assert.match(allManualText, /key 9 for Online SMB/);
+    assert.doesNotMatch(allManualText, /1–7 and 9|Settings \(key 9\)|key 8 for Online SMB/);
   });
 
   it('filters manual chapters cleanly by category and search query', () => {

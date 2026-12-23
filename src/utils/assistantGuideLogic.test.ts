@@ -44,6 +44,11 @@ test('buildAssistantSystemPrompt includes current studio name, tray counts, SQLi
   assert.match(prompt, /Virtual Albums/);
   assert.match(prompt, /Contact Sheet/);
   assert.match(prompt, /Ctrl\/⌘\+Z/);
+  assert.match(prompt, /1-8 \(switch studios\)/);
+  assert.match(prompt, /9 \(jump to Gallery · Online SMB\)/);
+  assert.doesNotMatch(prompt, /1-7 & 9/);
+  assert.match(prompt, /framevault-actions/);
+  assert.match(prompt, /generate_image/);
   assert.match(prompt, /B \(add timestamp bookmark\)/);
 });
 
@@ -70,12 +75,14 @@ test('answerAppGuideOffline resolves common FrameVault workflows cleanly', () =>
   assert.ok(tourAns);
   assert.equal(tourAns.matchedTopic, 'tour');
   assert.match(tourAns.reply, /8 studios/);
+  assert.match(tourAns.reply, /8\. \*\*Settings\*\*/);
   assert.match(tourAns.reply, /SQLite/);
 
   const smbAns = answerAppGuideOffline('How do I discover an SMB NAS device on my LAN?', ctx);
   assert.ok(smbAns);
   assert.equal(smbAns.matchedTopic, 'smb-gallery');
   assert.match(smbAns.reply, /Online SMB/);
+  assert.match(smbAns.reply, /press \*\*9\*\*/);
   assert.match(smbAns.reply, /Ready to Save/);
 
   const videoGifAns = answerAppGuideOffline('How do I make a GIF from a video clip with subtitles?', ctx);
@@ -88,6 +95,7 @@ test('answerAppGuideOffline resolves common FrameVault workflows cleanly', () =>
   const backupAns = answerAppGuideOffline('How do I export a SQLite backup or use global search?', ctx);
   assert.ok(backupAns);
   assert.equal(backupAns.matchedTopic, 'sqlite-backup');
+  assert.match(backupAns.reply, /\*\*Settings\*\* \(\*\*8\*\*\)/);
   assert.match(backupAns.reply, /Merge/);
   assert.match(backupAns.reply, /Replace/);
 
@@ -97,6 +105,9 @@ test('answerAppGuideOffline resolves common FrameVault workflows cleanly', () =>
   );
   assert.ok(shortcutsAns);
   assert.equal(shortcutsAns.matchedTopic, 'shortcuts');
+  assert.match(shortcutsAns.reply, /1–8.*switch studios/);
+  assert.match(shortcutsAns.reply, /`9` Gallery · Online SMB/);
+  assert.doesNotMatch(shortcutsAns.reply, /1–7, 9/);
   assert.match(shortcutsAns.reply, /K.*keep/i);
   assert.match(shortcutsAns.reply, /H.*hide UI/i);
   assert.match(shortcutsAns.reply, /B.*bookmark/i);

@@ -137,7 +137,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         label: 'Open Gallery · Online SMB',
         detail: 'Discover LAN devices & stream remote NAS media shares',
         category: 'Quick Actions',
-        shortcut: '8',
+        shortcut: '9',
         icon: Network,
         run: () => {
           if (onOpenGallerySource) {
@@ -227,7 +227,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         label: 'Open Settings (Themes, AI Engines & Export Presets)',
         detail: 'Customize look & feel, local/cloud AI endpoints, presets & capture defaults',
         category: 'Quick Actions' as const,
-        shortcut: '9',
+        shortcut: '8',
         icon: Settings,
         run: () => {
           onSelectTab('settings');
