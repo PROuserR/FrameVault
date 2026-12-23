@@ -3219,8 +3219,6 @@ export default function App() {
             onSelectTab={handleSelectTab}
             onPrefetchTab={prefetchStudioChunk}
             onOpenCommandPalette={handleOpenCommandPalette}
-            onExportProjectZip={handleExportProjectZip}
-            isExportingZip={isExportingZip}
           />
 
           <main className="fv-main-workspace flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
