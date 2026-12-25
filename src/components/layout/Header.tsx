@@ -46,6 +46,7 @@ const TAB_LABELS: Record<WorkspaceTabId, string> = {
   gif: 'GIF89a Motion',
   classifier: 'Face & ID Sort',
   generate: 'AI Gen & Edit',
+  pixelblast: 'Pixel Blast',
   docs: 'User Manual & Docs',
   settings: 'Settings',
 };
@@ -57,6 +58,7 @@ const MOBILE_TABS: { id: WorkspaceTabId; label: string }[] = [
   { id: 'gif', label: 'GIF89a' },
   { id: 'classifier', label: 'Face Sort' },
   { id: 'generate', label: 'Gen & Edit' },
+  { id: 'pixelblast', label: 'Blast' },
   { id: 'docs', label: 'Manual' },
   { id: 'settings', label: 'Settings' },
 ];

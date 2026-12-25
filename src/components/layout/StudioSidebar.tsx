@@ -19,6 +19,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  Gamepad2,
 } from 'lucide-react';
 import { WorkspaceTabId } from '@/components/layout/Header';
 import { FrameVaultLogo } from '@/components/layout/FrameVaultLogo';
@@ -94,6 +95,15 @@ export const STUDIO_NAV_ITEMS: StudioNavEntry[] = [
     group: WORKSPACE_SIDEBAR_GROUP_BY_TAB.generate,
     shortcut: '6',
     icon: ImagePlus,
+  },
+  {
+    id: 'pixelblast',
+    label: 'Pixel Blast',
+    compactLabel: 'Blast',
+    subtitle: 'Block puzzle arcade & image reveal',
+    group: WORKSPACE_SIDEBAR_GROUP_BY_TAB.pixelblast,
+    shortcut: '0',
+    icon: Gamepad2,
   },
   {
     id: 'docs',

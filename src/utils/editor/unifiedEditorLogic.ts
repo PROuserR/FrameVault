@@ -13,6 +13,7 @@ export const WORKSPACE_TABS = [
   'gif',
   'classifier',
   'generate',
+  'pixelblast',
   'docs',
   'settings',
 ] as const;
@@ -23,6 +24,7 @@ export const SIDEBAR_PARTITION_GROUPS = [
   'Web Scrapper',
   'Gallery',
   'Tools',
+  'Fun',
   'Documentation',
   'Settings',
 ] as const;
@@ -36,6 +38,7 @@ export const WORKSPACE_SIDEBAR_GROUP_BY_TAB: Record<WorkspaceTabId, SidebarParti
   gif: 'Tools',
   classifier: 'Tools',
   generate: 'Tools',
+  pixelblast: 'Fun',
   docs: 'Documentation',
   settings: 'Settings',
 };

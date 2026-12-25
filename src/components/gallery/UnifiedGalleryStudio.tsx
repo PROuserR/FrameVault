@@ -49,6 +49,7 @@ interface UnifiedGalleryStudioProps {
   onSendToHumanClassifier?: (images: ScrapedImage[]) => void;
   onSendToGemmaCaptioner?: (images: ScrapedImage[]) => void;
   onSendToImageGen?: (target: ScrapedImage | ScrapedImage[]) => void;
+  onSendToPixelBlast?: (target: ScrapedImage | ScrapedImage[], sourceLabel?: string) => void;
   onStageInTray?: (images: ScrapedImage[]) => void;
 }
 
@@ -71,6 +72,7 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
   onSendToHumanClassifier,
   onSendToGemmaCaptioner,
   onSendToImageGen,
+  onSendToPixelBlast,
   onStageInTray,
 }) => {
   const [activeSource, setActiveSource] = useState<GallerySourceId>(
@@ -171,6 +173,7 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
             onSendToHumanClassifier={onSendToHumanClassifier}
             onSendToGemmaCaptioner={onSendToGemmaCaptioner}
             onSendToImageGen={onSendToImageGen}
+            onSendToPixelBlast={onSendToPixelBlast}
             onStageInTray={onStageInTray}
           />
         )}
@@ -194,6 +197,7 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
             onSendToHumanClassifier={onSendToHumanClassifier}
             onSendToGemmaCaptioner={onSendToGemmaCaptioner}
             onSendToImageGen={onSendToImageGen}
+            onSendToPixelBlast={onSendToPixelBlast}
             onStageInTray={onStageInTray}
           />
         )}

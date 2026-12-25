@@ -115,6 +115,7 @@ const studioLoaders = {
   gif: () => import('@/components/gif-maker/GifMakerStudio'),
   classifier: () => import('@/components/face-sort/HumanClassifierStudio'),
   generate: () => import('@/components/image-gen/ImageGenStudio'),
+  pixelblast: () => import('@/components/pixel-blast/PixelBlastStudio'),
   docs: () => import('@/components/docs/DeploymentDocs'),
   settings: () => import('@/components/settings/SettingsStudio'),
 } as const;
@@ -148,6 +149,10 @@ const HumanClassifierStudio = dynamic(
 );
 const ImageGenStudio = dynamic(
   () => studioLoaders.generate().then((m) => m.ImageGenStudio),
+  { ssr: false, loading: StudioChunkLoadingFallback }
+);
+const PixelBlastStudio = dynamic(
+  () => studioLoaders.pixelblast().then((m) => m.PixelBlastStudio),
   { ssr: false, loading: StudioChunkLoadingFallback }
 );
 const DeploymentDocs = dynamic(
@@ -206,6 +211,11 @@ export default function App() {
   const handleClearImageGenSeed = useCallback(() => setImageGenSeedImage(null), []);
   const [imageGenBatchSeeds, setImageGenBatchSeeds] = useState<ScrapedImage[]>([]);
   const handleClearImageGenBatchSeeds = useCallback(() => setImageGenBatchSeeds([]), []);
+  const [pixelBlastIncoming, setPixelBlastIncoming] = useState<{
+    item: ScrapedImage;
+    nonce: number;
+    sourceLabel?: string;
+  } | null>(null);
   const [pendingImageGenDraft, setPendingImageGenDraft] = useState<ImageGenPromptDraft | null>(null);
   const handleClearPendingImageGenDraft = useCallback(() => setPendingImageGenDraft(null), []);
   const [seededChatPrompt, setSeededChatPrompt] = useState<{
@@ -1386,6 +1396,20 @@ export default function App() {
     [handleSelectTab]
   );
 
+  const handleSendToPixelBlast = useCallback(
+    (target: ScrapedImage | ScrapedImage[], sourceLabel?: string) => {
+      const chosen = Array.isArray(target) ? target[0] : target;
+      if (!chosen) return;
+      setPixelBlastIncoming({
+        item: chosen,
+        nonce: Date.now(),
+        sourceLabel: sourceLabel || 'FrameVault Studio',
+      });
+      handleSelectTab('pixelblast');
+    },
+    [handleSelectTab]
+  );
+
   quickHandoffRef.current = {
     toEditor: handleSendToEditor,
     toGif: handleSendToGif,
@@ -1573,6 +1597,7 @@ export default function App() {
               onSendToClassifier={handleSendToClassifier}
               onSendToVision={handleSendToVision}
               onSendToImageGen={handleSendToImageGen}
+              onSendToPixelBlast={(items) => handleSendToPixelBlast(items, 'Working Tray')}
             />
 
             {/* Studio Tab Panels — preserve visited state in memory while lazy-loading secondary studio chunks */}
@@ -1736,6 +1761,7 @@ export default function App() {
                     onSendToHumanClassifier={handleSendToClassifier}
                     onSendToGemmaCaptioner={handleSendToVision}
                     onSendToImageGen={handleSendToImageGen}
+                    onSendToPixelBlast={handleSendToPixelBlast}
                     onStageInTray={handleStageInTray}
                     onOpenChecksumVerifier={handleOpenGalleryChecksumVerifier}
                     showPreviews={showCapturePreviews}
@@ -1765,6 +1791,7 @@ export default function App() {
                     onSendToHumanClassifier={handleSendToClassifier}
                     onSendToGemmaCaptioner={handleSendToVision}
                     onSendToImageGen={handleSendToImageGen}
+                    onSendToPixelBlast={handleSendToPixelBlast}
                     onStageInTray={handleStageInTray}
                   />
                 )}
@@ -1850,6 +1877,27 @@ export default function App() {
                 )}
               </div>
 
+              {/* Pixel Blast Arcade Studio */}
+              <div
+                id="tabpanel-pixelblast"
+                role="tabpanel"
+                hidden={activeTab !== 'pixelblast'}
+                className={activeTab === 'pixelblast' ? 'block animate-panel-enter' : 'hidden'}
+              >
+                {visitedTabs.has('pixelblast') && (
+                  <PixelBlastStudio
+                    extractedImages={images}
+                    trayImages={trayImages}
+                    incomingImage={pixelBlastIncoming}
+                    onSendToImageEditor={handleSendToEditor}
+                    onSendToGifMaker={handleSendToGif}
+                    onSendToImageGen={handleSendToImageGen}
+                    onStageInTray={handleStageInTray}
+                    onNotify={showToast}
+                  />
+                )}
+              </div>
+
               {/* Tab 7: Setup & Runtime Documentation */}
               <div
                 id="tabpanel-docs"
@@ -1905,6 +1953,7 @@ export default function App() {
               onClose={handleCloseLightbox}
               onNavigate={handleNavigateLightbox}
               onDeepResolve={handleDeepResolve}
+              onSendToPixelBlast={(img) => handleSendToPixelBlast(img, 'Capture Studio')}
             />
           )}
 

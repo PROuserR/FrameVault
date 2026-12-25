@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   Film,
+  Gamepad2,
   Grid3X3,
   Layers,
   LayoutGrid,
@@ -139,6 +140,7 @@ export interface SmbGalleryToolbarProps {
   onSendToHumanClassifier?: (images: ScrapedImage[]) => void;
   onSendToGemmaCaptioner?: (images: ScrapedImage[]) => void;
   onSendToImageGen?: (target: ScrapedImage | ScrapedImage[]) => void;
+  onSendToPixelBlast?: (target: ScrapedImage | ScrapedImage[], sourceLabel?: string) => void;
 }
 
 export const SmbGalleryToolbar: React.FC<SmbGalleryToolbarProps> = ({
@@ -215,6 +217,7 @@ export const SmbGalleryToolbar: React.FC<SmbGalleryToolbarProps> = ({
   onSendToHumanClassifier,
   onSendToGemmaCaptioner,
   onSendToImageGen,
+  onSendToPixelBlast,
 }) => {
   return (
     <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] overflow-hidden">
@@ -712,6 +715,21 @@ export const SmbGalleryToolbar: React.FC<SmbGalleryToolbarProps> = ({
             >
               <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
               <span>{photoActionTargets.length > 1 ? 'Batch AI Edit' : 'AI Edit'}</span>
+            </button>
+          )}
+
+          {onSendToPixelBlast && (
+            <button
+              type="button"
+              disabled={photoActionTargets.length === 0}
+              onClick={() => {
+                const converted = toSmbScrapedImages(photoActionTargets, share);
+                if (converted[0]) onSendToPixelBlast(converted[0], 'SMB Gallery');
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06] text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#111113] dark:hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Gamepad2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>Pixel Blast</span>
             </button>
           )}
 

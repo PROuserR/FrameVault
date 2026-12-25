@@ -109,11 +109,12 @@ test('mergeEditorPhotoQueues deduplicates by fullUrl + filename without mutating
   );
 });
 
-test('SIDEBAR_PARTITION_GROUPS partitions every studio into Web Scrapper, Gallery, Tools, Documentation, and Settings', () => {
+test('SIDEBAR_PARTITION_GROUPS partitions every studio into Web Scrapper, Gallery, Tools, Fun, Documentation, and Settings', () => {
   assert.deepEqual([...SIDEBAR_PARTITION_GROUPS], [
     'Web Scrapper',
     'Gallery',
     'Tools',
+    'Fun',
     'Documentation',
     'Settings',
   ]);
@@ -130,6 +131,7 @@ test('SIDEBAR_PARTITION_GROUPS partitions every studio into Web Scrapper, Galler
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.gif, 'Tools');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.classifier, 'Tools');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.generate, 'Tools');
+  assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.pixelblast, 'Fun');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.docs, 'Documentation');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.settings, 'Settings');
 });

@@ -18,6 +18,7 @@ const TAB_BY_KEY: Record<string, WorkspaceTabId> = {
   '6': 'generate',
   '7': 'docs',
   '8': 'settings',
+  '0': 'pixelblast',
 };
 
 /**
@@ -25,6 +26,7 @@ const TAB_BY_KEY: Record<string, WorkspaceTabId> = {
  * - Ctrl/Cmd + K: toggle Command Palette
  * - 1–8: switch workspace studios (Settings = 8)
  * - 9: jump directly to Gallery · Online SMB
+ * - 0: jump directly to Pixel Blast arcade
  */
 export function useAppShortcuts({
   onSelectTab,

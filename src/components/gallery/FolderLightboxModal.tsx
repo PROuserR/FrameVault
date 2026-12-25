@@ -22,6 +22,7 @@ import {
   Info,
   EyeOff,
   FolderOpen,
+  Gamepad2,
   SlidersHorizontal,
   Film,
   Users,
@@ -81,6 +82,7 @@ interface FolderLightboxModalProps {
   onSendToHumanClassifier?: (item: FolderGalleryItem) => void;
   onSendToGemmaCaptioner?: (item: FolderGalleryItem) => void;
   onSendToImageGen?: (item: FolderGalleryItem) => void;
+  onSendToPixelBlast?: (item: FolderGalleryItem) => void;
   onStageInTray?: (item: FolderGalleryItem) => void;
   onDownloadItem?: (item: FolderGalleryItem) => void;
   isDownloadingItem?: boolean;
@@ -106,6 +108,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   onSendToHumanClassifier,
   onSendToGemmaCaptioner,
   onSendToImageGen,
+  onSendToPixelBlast,
   onStageInTray,
   onDownloadItem,
   isDownloadingItem = false,
@@ -918,6 +921,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           onSendToHumanClassifier ||
           onSendToGemmaCaptioner ||
           onSendToImageGen ||
+          onSendToPixelBlast ||
           onStageInTray) && (
         <div className="pt-2 border-t border-white/[0.08] space-y-2">
           <div className="text-[11px] font-semibold tracking-wide text-slate-400">
@@ -997,6 +1001,20 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               >
                 <ImagePlus className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                 <span>Send to AI Edit</span>
+              </button>
+            )}
+            {onSendToPixelBlast && (
+              <button
+                type="button"
+                data-testid="folder-lightbox-send-pixelblast"
+                onClick={() => {
+                  requestClose();
+                  onSendToPixelBlast(item);
+                }}
+                className="col-span-2 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-semibold text-slate-100 cursor-pointer"
+              >
+                <Gamepad2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                <span>Play in Pixel Blast</span>
               </button>
             )}
           </div>
@@ -1179,6 +1197,22 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 >
                   <ImagePlus className="w-3.5 h-3.5 text-blue-400" />
                   <span>AI Edit</span>
+                </button>
+              )}
+
+              {!isMediaPlayback && onSendToPixelBlast && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestClose();
+                    onSendToPixelBlast(item);
+                  }}
+                  aria-label="Play this image in Pixel Blast"
+                  title="Play in Pixel Blast"
+                  className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.06] border border-white/[0.08] text-slate-200 hover:text-white hover:bg-white/[0.12] text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Gamepad2 className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Pixel Blast</span>
                 </button>
               )}
 

@@ -14,6 +14,7 @@ import {
   Maximize,
   Sparkles,
   ExternalLink,
+  Gamepad2,
   Star,
 } from 'lucide-react';
 import { ScrapedImage, classifyResolution } from '@/utils/scraper/scraperLogic';
@@ -42,6 +43,7 @@ interface LightboxModalProps {
   onClose: () => void;
   onNavigate: (direction: number) => void;
   onDeepResolve?: (image: ScrapedImage) => void;
+  onSendToPixelBlast?: (image: ScrapedImage) => void;
 }
 
 export const LightboxModal: React.FC<LightboxModalProps> = ({
@@ -55,6 +57,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   onClose,
   onNavigate,
   onDeepResolve,
+  onSendToPixelBlast,
 }) => {
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [naturalDimensions, setNaturalDimensions] = useState<{ width: number; height: number } | null>(null);
@@ -569,6 +572,21 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Open Direct Raw File</span>
               </a>
+
+              {onSendToPixelBlast && (
+                <button
+                  type="button"
+                  data-testid="capture-lightbox-send-pixelblast"
+                  onClick={() => {
+                    onSendToPixelBlast(image);
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 px-4 bg-[#EEEEEC] dark:bg-[#18181D] hover:bg-blue-600/15 border border-blue-500/35 text-blue-700 dark:text-blue-300 font-semibold text-xs rounded-lg transition-colors cursor-pointer"
+                >
+                  <Gamepad2 className="w-3.5 h-3.5" />
+                  <span>Play in Pixel Blast</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

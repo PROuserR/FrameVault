@@ -183,6 +183,7 @@ interface SmbGalleryStudioProps {
   onSendToHumanClassifier?: (images: ScrapedImage[]) => void;
   onSendToGemmaCaptioner?: (images: ScrapedImage[]) => void;
   onSendToImageGen?: (target: ScrapedImage | ScrapedImage[]) => void;
+  onSendToPixelBlast?: (target: ScrapedImage | ScrapedImage[], sourceLabel?: string) => void;
   onStageInTray?: (images: ScrapedImage[]) => void;
 }
 
@@ -195,6 +196,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   onSendToHumanClassifier,
   onSendToGemmaCaptioner,
   onSendToImageGen,
+  onSendToPixelBlast,
   onStageInTray,
 }) => {
   // Discovery & Connection State
@@ -2120,6 +2122,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
             onSendToHumanClassifier={onSendToHumanClassifier}
             onSendToGemmaCaptioner={onSendToGemmaCaptioner}
             onSendToImageGen={onSendToImageGen}
+            onSendToPixelBlast={onSendToPixelBlast}
           />
 
           {/* Folder Tree Sidebar + Subfolder Cards & Marquee Gallery */}
@@ -2421,6 +2424,11 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           onSendToImageGen={
             onSendToImageGen
               ? (it) => onSendToImageGen(toSmbScrapedImages([it], share)[0])
+              : undefined
+          }
+          onSendToPixelBlast={
+            onSendToPixelBlast
+              ? (it) => onSendToPixelBlast(toSmbScrapedImages([it], share)[0], 'SMB Gallery')
               : undefined
           }
           onStageInTray={

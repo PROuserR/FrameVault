@@ -38,6 +38,7 @@ import {
   Loader2,
   Download,
   FolderX,
+  Gamepad2,
   Network,
 } from 'lucide-react';
 import {
@@ -171,6 +172,7 @@ interface FolderGalleryStudioProps {
   onSendToHumanClassifier?: (images: ScrapedImage[]) => void;
   onSendToGemmaCaptioner?: (images: ScrapedImage[]) => void;
   onSendToImageGen?: (target: ScrapedImage | ScrapedImage[]) => void;
+  onSendToPixelBlast?: (target: ScrapedImage | ScrapedImage[], sourceLabel?: string) => void;
   onStageInTray?: (images: ScrapedImage[]) => void;
 }
 
@@ -247,6 +249,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
   onSendToHumanClassifier,
   onSendToGemmaCaptioner,
   onSendToImageGen,
+  onSendToPixelBlast,
   onStageInTray,
 }) => {
   const [items, setItems] = useState<FolderGalleryItem[]>([]);
@@ -2258,6 +2261,24 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   </button>
                 )}
 
+                {onSendToPixelBlast && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const mapped = toScrapedImages(photoActionTargets);
+                      if (mapped[0]) {
+                        onSendToPixelBlast(mapped[0], 'Local Gallery');
+                      }
+                    }}
+                    disabled={photoActionTargets.length === 0}
+                    title="Play Pixel Blast with the selected or first visible photo"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] text-[#111113] dark:text-[#F4F4F6] font-medium transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40"
+                  >
+                    <Gamepad2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>Pixel Blast</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => void handleExportSelectionZip()}
@@ -2547,6 +2568,11 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         }
         onSendToImageGen={
           onSendToImageGen ? (it) => onSendToImageGen(toScrapedImages([it])[0]) : undefined
+        }
+        onSendToPixelBlast={
+          onSendToPixelBlast
+            ? (it) => onSendToPixelBlast(toScrapedImages([it])[0], 'Local Gallery')
+            : undefined
         }
         onStageInTray={
           onStageInTray ? (it) => onStageInTray(toScrapedImages([it])) : undefined

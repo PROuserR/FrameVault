@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronUp,
   Film,
+  Gamepad2,
   ImagePlus,
   Layers,
   SlidersHorizontal,
@@ -30,6 +31,7 @@ interface WorkingTrayBarProps {
   onSendToClassifier: (items: ScrapedImage[]) => void;
   onSendToVision: (items: ScrapedImage[]) => void;
   onSendToImageGen?: (items: ScrapedImage[]) => void;
+  onSendToPixelBlast?: (items: ScrapedImage[]) => void;
 }
 
 export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
@@ -41,6 +43,7 @@ export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
   onSendToClassifier,
   onSendToVision,
   onSendToImageGen,
+  onSendToPixelBlast,
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
 
@@ -112,6 +115,18 @@ export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
                 >
                   <ImagePlus className="w-3 h-3 text-[#2F6BFF] dark:text-[#5B85FF]" />
                   <span>{items.length > 1 ? 'Batch AI Edit' : 'AI Edit'}</span>
+                </button>
+              )}
+              {onSendToPixelBlast && (
+                <button
+                  type="button"
+                  data-testid="tray-send-pixelblast"
+                  onClick={() => onSendToPixelBlast(items)}
+                  title="Play Pixel Blast with the first staged image"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white/75 dark:bg-[#18181D] hover:border-[#3B6CFF]/45 text-xs font-semibold text-[#111113] dark:text-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Gamepad2 className="w-3 h-3 text-[#2F6BFF] dark:text-[#5B85FF]" />
+                  <span>Pixel Blast</span>
                 </button>
               )}
 

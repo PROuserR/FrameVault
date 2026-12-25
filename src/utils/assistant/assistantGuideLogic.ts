@@ -92,6 +92,15 @@ export const STUDIO_DIRECTORY_META: Record<
       'Switch to AI Edit and paste (Ctrl/⌘+V) or drop a reference photo to restyle or edit',
     ],
   },
+  pixelblast: {
+    name: 'Pixel Blast',
+    summary:
+      'Time-based block puzzle arcade game inspired by PROuserR/Pixel-Blast where completing rows or columns dissolves the animated code-rain cover to reveal hidden FrameVault images.',
+    keyActions: [
+      'Play with curated arcade artworks, Capture Studio photos, Working Tray items, or uploaded files',
+      'Use Blast power-ups (right-click or B) to clear random lines and send revealed art straight to Photo Editor or AI Gen & Edit',
+    ],
+  },
   docs: {
     name: 'User Manual & Docs',
     summary:
@@ -224,6 +233,20 @@ export function getAssistantQuickPrompts(
           label: 'SQLite backup & restore',
           prompt: 'How do I export or restore my SQLite database backup in Settings?',
         },
+      ];
+    case 'pixelblast':
+      return [
+        {
+          id: 'pb-images',
+          label: 'Play with my images',
+          prompt: 'How do I load captured or uploaded photos into Pixel Blast?',
+        },
+        {
+          id: 'pb-controls',
+          label: 'Blasts & Super Frenzy',
+          prompt: 'How do Blast power-ups and Super Frenzy scoring work in Pixel Blast?',
+        },
+        baseTour,
       ];
     case 'settings':
     default:
@@ -546,6 +569,14 @@ export function suggestAssistantActions(
       label: 'Open AI Image Gen',
       tab: 'generate',
       description: 'Generate & style AI images',
+    });
+  }
+  if (/\b(pixel blast|pixelblast|puzzle|arcade game|code rain)\b/.test(hay) && activeTab !== 'pixelblast') {
+    add({
+      id: 'go-pixelblast',
+      label: 'Open Pixel Blast',
+      tab: 'pixelblast',
+      description: 'Play the block puzzle & image reveal arcade game',
     });
   }
   if (/\b(setup & runtime|openapi|rest api|cors|user manual|shortcuts|keyboard)\b/.test(hay) && activeTab !== 'docs') {

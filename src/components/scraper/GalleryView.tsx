@@ -28,6 +28,7 @@ import {
   Wand2,
   Film,
   FolderTree,
+  Gamepad2,
   List,
   AlertCircle,
   ScanFace,
@@ -130,6 +131,7 @@ interface GalleryViewProps {
   onSendToHumanClassifier?: (targetImages: ScrapedImage[]) => void;
   onSendToGemmaCaptioner?: (targetImages: ScrapedImage[]) => void;
   onSendToImageGen?: (targetImages: ScrapedImage[]) => void;
+  onSendToPixelBlast?: (target: ScrapedImage | ScrapedImage[], sourceLabel?: string) => void;
   onStageInTray?: (targetImages: ScrapedImage[]) => void;
   onOpenChecksumVerifier?: (targetImages: ScrapedImage[]) => void;
   showPreviews?: boolean;
@@ -631,6 +633,7 @@ export const GalleryView: React.FC<GalleryViewProps> = React.memo(({
   onSendToHumanClassifier,
   onSendToGemmaCaptioner,
   onSendToImageGen,
+  onSendToPixelBlast,
   onStageInTray,
   onOpenChecksumVerifier,
   showPreviews = true,
@@ -1844,6 +1847,24 @@ export const GalleryView: React.FC<GalleryViewProps> = React.memo(({
                       <span>
                         {studioTargets.length > 1 ? 'Batch AI Edit' : 'AI Edit'}
                       </span>
+                    </button>
+                  )}
+
+                  {onSendToPixelBlast && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="capture-send-pixelblast"
+                      onClick={() => {
+                        if (studioTargets[0]) {
+                          onSendToPixelBlast(studioTargets[0], 'Capture Studio');
+                        }
+                        setOpenMenu(null);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                    >
+                      <Gamepad2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>Pixel Blast</span>
                     </button>
                   )}
 
