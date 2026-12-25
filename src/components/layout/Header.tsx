@@ -7,7 +7,7 @@
 
 import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Sun, Moon, Command, ChevronRight, Settings } from 'lucide-react';
+import { Sun, Moon, Command, ChevronRight } from 'lucide-react';
 import { FrameVaultLogo } from '@/components/layout/FrameVaultLogo';
 
 import type { WorkspaceTabId } from '@/utils/editor/unifiedEditorLogic';
@@ -45,7 +45,7 @@ const TAB_LABELS: Record<WorkspaceTabId, string> = {
   editor: 'Photo Editor',
   gif: 'GIF89a Motion',
   classifier: 'Face & ID Sort',
-  generate: 'AI Image Gen',
+  generate: 'AI Gen & Edit',
   docs: 'User Manual & Docs',
   settings: 'Settings',
 };
@@ -56,7 +56,7 @@ const MOBILE_TABS: { id: WorkspaceTabId; label: string }[] = [
   { id: 'editor', label: 'Edit' },
   { id: 'gif', label: 'GIF89a' },
   { id: 'classifier', label: 'Face Sort' },
-  { id: 'generate', label: 'Image Gen' },
+  { id: 'generate', label: 'Gen & Edit' },
   { id: 'docs', label: 'Manual' },
   { id: 'settings', label: 'Settings' },
 ];
@@ -120,28 +120,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           </nav>
         </div>
 
-        {/* Right Controls: Unified Settings + Mobile Menu + Theme Switch + GitHub Repo */}
+        {/* Right Controls: Mobile Menu + Theme Switch + GitHub Repo */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            id="header-settings-btn"
-            data-testid="header-settings-btn"
-            onClick={() => onSelectTab('settings')}
-            onMouseEnter={() => onPrefetchTab?.('settings')}
-            onFocus={() => onPrefetchTab?.('settings')}
-            aria-label="Open Settings"
-            aria-current={activeTab === 'settings' ? 'page' : undefined}
-            title="All Themes, AI Engines, Export Presets & Capture Settings (8)"
-            className={`flex items-center justify-center gap-1.5 w-8 sm:w-auto sm:px-3 h-8 sm:h-9 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-              activeTab === 'settings'
-                ? 'border-blue-600/70 bg-blue-600/10 text-blue-700 dark:text-blue-300 font-semibold'
-                : 'border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#111113] dark:text-slate-200 hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06]'
-            }`}
-          >
-            <Settings className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Settings</span>
-          </button>
-
           <button
             type="button"
             onClick={onOpenCommandPalette}

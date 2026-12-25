@@ -88,8 +88,8 @@ export const STUDIO_NAV_ITEMS: StudioNavEntry[] = [
   },
   {
     id: 'generate',
-    label: 'AI Image Gen',
-    compactLabel: 'Generate',
+    label: 'AI Gen & Edit',
+    compactLabel: 'Gen & Edit',
     subtitle: 'Gemini AI, ComfyUI & SD WebUI',
     group: WORKSPACE_SIDEBAR_GROUP_BY_TAB.generate,
     shortcut: '6',

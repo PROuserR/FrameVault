@@ -60,6 +60,7 @@ interface CommandPaletteProps {
   onOpenLinkQueueMode?: () => void;
   onOpenNestedMode?: () => void;
   onOpenInstagramMode: () => void;
+  onOpenSetupWizard?: () => void;
   onExportProjectZip: () => void;
 }
 
@@ -82,6 +83,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenLinkQueueMode,
   onOpenNestedMode,
   onOpenInstagramMode,
+  onOpenSetupWizard,
   onExportProjectZip,
 }) => {
   const [query, setQuery] = useState('');
@@ -234,6 +236,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
+      ...(onOpenSetupWizard
+        ? [
+            {
+              id: 'action-open-setup-wizard',
+              label: 'Run Setup Wizard',
+              detail: 'Customize profile, theme, AI engines, bandwidth & export preset',
+              category: 'Quick Actions' as const,
+              icon: Palette,
+              run: () => {
+                onOpenSetupWizard();
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: 'action-sqlite-backup',
         label: 'SQLite Backup & Restore',

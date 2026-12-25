@@ -51,6 +51,7 @@ import { fetchApiJson } from '@/utils/core/safeFetchJson';
 import { tryCaptureBrowserPreviewDataUrl } from '@/utils/core/clientImageCache';
 import {
   loadCustomLlmSettings,
+  saveCustomLlmSettings,
   usesCustomEndpointLlm,
 } from '@/utils/assistant/customLlmConfig';
 import {
@@ -62,7 +63,27 @@ import {
   BatchExportPreset,
   BatchExportPresetsEventDetail,
   getActiveExportPreset,
+  setActiveExportPresetId,
 } from '@/utils/editor/batchExportPresets';
+import {
+  loadImageGenSettings,
+  saveImageGenSettings,
+} from '@/utils/image-gen/localImageGenConfig';
+import {
+  writeImageGenUiMode,
+  writeSidebarCollapsedPreference,
+} from '@/utils/image-gen/imageGenUxLogic';
+import {
+  DEFAULT_SETUP_WIZARD_STATE,
+  getSetupWizardProfile,
+  readSetupWizardState,
+  resolveBackendBaseUrlForWizard,
+  resolveLlmBaseUrlForWizard,
+  sanitizeSetupWizardState,
+  writeSetupWizardState,
+  type SetupWizardConfig,
+  type SetupWizardState,
+} from '@/utils/settings/setupWizardLogic';
 import {
   resolveWorkspaceTabFromUrlParam,
   type UnifiedEditorTool,
@@ -153,6 +174,10 @@ const FloatingAssistant = dynamic(
   () => import('@/components/assistant/FloatingAssistant').then((m) => m.FloatingAssistant),
   { ssr: false }
 );
+const SetupWizardModal = dynamic(
+  () => import('@/components/settings/SetupWizardModal').then((m) => m.SetupWizardModal),
+  { ssr: false }
+);
 
 export default function App() {
   const [themeConfig, setThemeConfig] = useState<StudioThemeConfig>(() => ({
@@ -222,6 +247,10 @@ export default function App() {
     error: string | null;
   }>({ isScanning: false, scanned: 0, total: 0, error: null });
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+  const [isSetupWizardOpen, setIsSetupWizardOpen] = useState<boolean>(false);
+  const [setupWizardState, setSetupWizardState] = useState<SetupWizardState>(() => ({
+    ...DEFAULT_SETUP_WIZARD_STATE,
+  }));
   const [checksumModalState, setChecksumModalState] = useState<ChecksumModalState | null>(null);
   const [showCapturePreviews, setShowCapturePreviews] = useState<boolean>(true);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
@@ -451,9 +480,21 @@ export default function App() {
     };
     window.addEventListener('popstate', onPopState);
 
+    const hasExplicitTabParam = (() => {
+      try {
+        return new URLSearchParams(window.location.search).has('tab');
+      } catch {
+        return false;
+      }
+    })();
+
     let cancelled = false;
+    const localWizard = readSetupWizardState();
+    setSetupWizardState(localWizard);
+
     void fetchWorkspaceStateFromSqlite().then((state) => {
       if (cancelled) return;
+      let resolvedWizard = localWizard;
       if (state) {
         const s = state.settings;
         if (s.themeConfig && typeof s.themeConfig === 'object') {
@@ -468,11 +509,29 @@ export default function App() {
         if (typeof s.relayUrl === 'string') {
           setRelayUrl(s.relayUrl);
         }
+        if (s.setupWizard && typeof s.setupWizard === 'object') {
+          const remoteWizard = sanitizeSetupWizardState(s.setupWizard);
+          if (remoteWizard.updatedAt >= localWizard.updatedAt) {
+            resolvedWizard = remoteWizard;
+            setSetupWizardState(remoteWizard);
+            writeSetupWizardState(remoteWizard);
+          }
+        }
         replaceGalleryMetadataCache(state.galleryMeta);
+      }
+      if (
+        !hasExplicitTabParam &&
+        resolvedWizard.status === 'completed' &&
+        resolvedWizard.startingTab !== 'scraper'
+      ) {
+        markTabVisited(resolvedWizard.startingTab);
+        setActiveTab(resolvedWizard.startingTab);
       }
       setThemeHydrated(true);
     }).catch(() => {
-      if (!cancelled) setThemeHydrated(true);
+      if (!cancelled) {
+        setThemeHydrated(true);
+      }
     });
 
     const initialPreset = getActiveExportPreset();
@@ -1147,6 +1206,92 @@ export default function App() {
     saveWorkspaceSettingToSqlite('relayUrl', nextRelay);
   }, []);
 
+  const handleOpenSetupWizard = useCallback(() => {
+    setIsSetupWizardOpen(true);
+  }, []);
+
+  const handleDismissSetupWizard = useCallback((dontShowAgain: boolean) => {
+    setIsSetupWizardOpen(false);
+    if (dontShowAgain) {
+      setSetupWizardState((prev) => {
+        const next: SetupWizardState = {
+          ...prev,
+          status: prev.status === 'completed' ? 'completed' : 'dismissed',
+          dontShowAgain: true,
+          updatedAt: Date.now(),
+        };
+        writeSetupWizardState(next);
+        saveWorkspaceSettingToSqlite('setupWizard', next);
+        return next;
+      });
+    }
+  }, []);
+
+  const handleApplySetupWizard = useCallback(
+    (config: SetupWizardConfig) => {
+      setThemeConfig(sanitizeStudioThemeConfig(config.themeConfig));
+
+      setIsSidebarCollapsed(config.sidebarCollapsed);
+      writeSidebarCollapsedPreference(
+        typeof window !== 'undefined' ? window.localStorage : null,
+        config.sidebarCollapsed
+      );
+      saveWorkspaceSettingToSqlite('sidebarCollapsed', config.sidebarCollapsed);
+
+      setShowCapturePreviews(config.showCapturePreviews);
+      saveWorkspaceSettingToSqlite('showCapturePreviews', config.showCapturePreviews);
+
+      writeImageGenUiMode(
+        typeof window !== 'undefined' ? window.localStorage : null,
+        config.imageGenUiMode
+      );
+
+      const currentImg = loadImageGenSettings();
+      const backendChanged = currentImg.backend !== config.imageGenBackend;
+      const endpointDefaults = resolveBackendBaseUrlForWizard(config.imageGenBackend);
+      saveImageGenSettings({
+        ...currentImg,
+        backend: config.imageGenBackend,
+        baseUrl: backendChanged ? endpointDefaults.baseUrl : currentImg.baseUrl,
+        customEndpointPath: backendChanged
+          ? endpointDefaults.customEndpointPath
+          : currentImg.customEndpointPath,
+        model: config.imageGenModel || (backendChanged ? '' : currentImg.model),
+      });
+
+      const currentLlm = loadCustomLlmSettings();
+      const providerChanged = currentLlm.provider !== config.llmProvider;
+      saveCustomLlmSettings({
+        ...currentLlm,
+        provider: config.llmProvider,
+        baseUrl: providerChanged
+          ? resolveLlmBaseUrlForWizard(config.llmProvider)
+          : currentLlm.baseUrl,
+        model: config.llmModel || currentLlm.model,
+      });
+
+      setActiveExportPresetId(config.activeExportPresetId);
+
+      const nextWizardState: SetupWizardState = {
+        status: 'completed',
+        profileId: config.profileId,
+        startingTab: config.startingTab,
+        dontShowAgain: config.dontShowAgain,
+        updatedAt: Date.now(),
+      };
+      setSetupWizardState(nextWizardState);
+      writeSetupWizardState(nextWizardState);
+      saveWorkspaceSettingToSqlite('setupWizard', nextWizardState);
+
+      setIsSetupWizardOpen(false);
+      markTabVisited(config.startingTab);
+      setActiveTab(config.startingTab);
+      const profile = getSetupWizardProfile(config.profileId);
+      showToast(`Applied "${profile.name}" setup preferences.`);
+    },
+    [markTabVisited, showToast]
+  );
+
   const handleSetTriage = useCallback((ids: string[], flag: TriageFlag) => {
     setTriageMap((prev) => {
       const next = { ...prev };
@@ -1740,6 +1885,7 @@ export default function App() {
                     onExportProjectZip={handleExportProjectZip}
                     isExportingZip={isExportingZip}
                     onSelectTab={handleSelectTab}
+                    onOpenSetupWizard={handleOpenSetupWizard}
                     onNotify={showToast}
                   />
                 )}
@@ -1794,7 +1940,22 @@ export default function App() {
               onOpenLinkQueueMode={handleOpenLinkQueueMode}
               onOpenNestedMode={handleOpenNestedMode}
               onOpenInstagramMode={handleOpenInstagramMode}
+              onOpenSetupWizard={handleOpenSetupWizard}
               onExportProjectZip={handleExportProjectZip}
+            />
+          )}
+
+          {isSetupWizardOpen && (
+            <SetupWizardModal
+              isOpen={isSetupWizardOpen}
+              initialProfileId={setupWizardState.profileId}
+              initialStartingTab={setupWizardState.startingTab}
+              currentThemeConfig={themeConfig}
+              currentSidebarCollapsed={isSidebarCollapsed}
+              currentShowCapturePreviews={showCapturePreviews}
+              onPreviewThemeConfig={handleChangeThemeConfig}
+              onApply={handleApplySetupWizard}
+              onDismiss={handleDismissSetupWizard}
             />
           )}
 

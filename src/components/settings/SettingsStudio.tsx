@@ -129,6 +129,7 @@ interface SettingsStudioProps {
   onExportProjectZip: () => void;
   isExportingZip: boolean;
   onSelectTab: (tab: WorkspaceTabId) => void;
+  onOpenSetupWizard?: () => void;
   onNotify?: (message: string) => void;
 }
 
@@ -273,6 +274,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   onExportProjectZip,
   isExportingZip,
   onSelectTab,
+  onOpenSetupWizard,
   onNotify,
 }) => {
   const [sectionFilter, setSectionFilter] = useState<SettingsFilterTab>('all');
@@ -653,6 +655,39 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
           })}
         </div>
       </section>
+
+      {onOpenSetupWizard &&
+        sectionFilter === 'all' &&
+        (!searchQuery.trim() ||
+          /setup|wizard|profile|customize|optimize/i.test(searchQuery.trim())) && (
+          <section
+            data-testid="settings-setup-wizard-card"
+            className="fv-surface rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[var(--fv-border)]"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-blue-600/10 border border-blue-600/25 flex items-center justify-center shrink-0">
+                <SlidersHorizontal className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              </div>
+              <div className="space-y-0.5 min-w-0">
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#111113] dark:text-[#F4F4F6]">
+                  Optional Setup Wizard
+                </h2>
+                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
+                  Personalize FrameVault&apos;s theme, layout, AI engines, Data Saver previews, and default export preset in one guided flow.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="settings-open-setup-wizard"
+              onClick={onOpenSetupWizard}
+              className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>Run Setup Wizard</span>
+            </button>
+          </section>
+        )}
 
       {visibleSections.length === 0 && (
         <section className="fv-surface rounded-2xl p-8 text-center space-y-2">
