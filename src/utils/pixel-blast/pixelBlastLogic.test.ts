@@ -139,6 +139,26 @@ describe('pixelBlastLogic', () => {
     assert.equal(res.nextState.noMoveReason, 'stuck');
   });
 
+  it('triggers GAME_OVER when spending the last Blast leaves no valid placements', () => {
+    const state = createInitialGameState(12, 'timed', () => 0);
+    state.activeShapeId = 7; // pickUniqueShapeId(7, () => 0) -> 0 (2x2 square)
+    state.blasts = 1;
+    // Checkerboard of occupied (1) and hidden (0) cells so revealing row 0 still leaves zero 2x2 spaces
+    for (let r = 0; r < 12; r += 1) {
+      for (let c = 0; c < 12; c += 1) {
+        state.board[r][c] = (r + c) % 2 === 0 ? 1 : 0;
+      }
+    }
+    const blasted = triggerBlastPowerUp(state, () => 0);
+    assert.equal(blasted.used, true);
+    assert.equal(blasted.nextState.blasts, 0);
+    assert.equal(blasted.nextState.activeShapeId, 0);
+    assert.equal(blasted.levelCleared, false);
+    assert.equal(blasted.gameOver, true);
+    assert.equal(blasted.nextState.phase, 'GAME_OVER');
+    assert.equal(blasted.nextState.noMoveReason, 'stuck');
+  });
+
   it('persists and sanitizes high score records cleanly', () => {
     const store = createMemoryStorage();
     assert.equal(readPixelBlastRecords(store).topScore, 0);

@@ -66,6 +66,7 @@ import {
   computeSmartBoardGeometry,
   createInitialBoard,
   createInitialGameState,
+  findAnyValidPlacement,
   getPreviewLinesOnPlacement,
   getShapeById,
   placeShapeAndResolve,
@@ -98,6 +99,7 @@ interface PixelBlastStudioProps {
 type ImageDeckTab = 'curated' | 'capture' | 'tray';
 type PixelBlastViewMode = 'standard' | 'full';
 type PixelBlastOpponentMode = 'solo' | 'rival';
+type RaceEndReason = 'completed' | 'player_stuck' | 'rival_stuck';
 
 interface Particle {
   x: number;
@@ -279,6 +281,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const [rivalState, setRivalState] = useState<PixelBlastGameState | null>(null);
   const [raceElapsedSec, setRaceElapsedSec] = useState<number>(0);
   const [raceWinner, setRaceWinner] = useState<'player' | 'rival' | null>(null);
+  const [raceEndReason, setRaceEndReason] = useState<RaceEndReason | null>(null);
   const [raceScores, setRaceScores] = useState<{ player: number; rival: number }>({
     player: 0,
     rival: 0,
@@ -318,6 +321,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fullStageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const luckyObjectUrlRef = useRef<string | null>(null);
@@ -337,6 +341,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const calloutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keepAspectRatioRef = useRef<boolean>(keepAspectRatio);
   const clampedFrameRef = useRef<boolean>(false);
+  const [fullStageSize, setFullStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   stateRef.current = gameState;
   rivalStateRef.current = rivalState;
@@ -484,16 +489,53 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   // Compute active canvas pixel size from the running game board (keeps cells strictly square!)
   const activeRows = gameState.phase === 'TITLE' ? boardGeometry.rows : gameState.gridRows;
   const activeCols = gameState.phase === 'TITLE' ? boardGeometry.cols : gameState.gridCols;
-  const maxCanvasSide = viewMode === 'full' ? 720 : 640;
+  const maxCanvasSide = viewMode === 'full' ? 768 : 640;
   const activeCellPx = Math.max(16, Math.floor(maxCanvasSide / Math.max(activeRows, activeCols)));
   const activeCanvasWidth = activeCols * activeCellPx;
   const activeCanvasHeight = activeRows * activeCellPx;
   const activeAspect = activeCanvasWidth / activeCanvasHeight;
-  const displayMaxWidth =
-    viewMode === 'full'
-      ? Math.min(1120, Math.round(620 * activeAspect))
-      : Math.min(640, Math.round(540 * activeAspect));
+  const displayMaxWidth = Math.min(640, Math.round(540 * activeAspect));
+  const fullStageFit = useMemo(() => {
+    if (viewMode !== 'full' || fullStageSize.w <= 0 || fullStageSize.h <= 0) return null;
+    const availW = Math.max(180, fullStageSize.w - 24);
+    const isStackedMobile = fullStageSize.w < 700;
+    if (isStackedMobile) {
+      const fitW = Math.floor(availW);
+      return { w: fitW, h: Math.floor(fitW / activeAspect) };
+    }
+    const availH = Math.max(180, fullStageSize.h - 24);
+    const fitW = Math.floor(Math.min(availW, availH * activeAspect));
+    const fitH = Math.floor(fitW / activeAspect);
+    return { w: fitW, h: fitH };
+  }, [viewMode, fullStageSize.w, fullStageSize.h, activeAspect]);
   const isCompactLandscapeTitle = activeAspect > 1.32;
+
+  // Measure immersive Full Size stage and lock body scroll while expanded
+  useEffect(() => {
+    if (viewMode !== 'full') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const el = fullStageRef.current;
+    const updateSize = () => {
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setFullStageSize({ w: Math.floor(rect.width), h: Math.floor(rect.height) });
+      }
+    };
+    updateSize();
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSize) : null;
+    if (ro && el) ro.observe(el);
+    window.addEventListener('resize', updateSize);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      ro?.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, [viewMode]);
 
   // Load current HTMLImageElement for crisp canvas painting and natural aspect detection
   useEffect(() => {
@@ -659,6 +701,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     setGameState(fresh);
     setRaceElapsedSec(0);
     setRaceWinner(null);
+    setRaceEndReason(null);
     raceWinnerRef.current = null;
     if (isRival) {
       setRivalState(
@@ -716,14 +759,36 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const handleTriggerBlast = useCallback(() => {
     const prev = stateRef.current;
     if (prev.phase !== 'PLAYING' || raceWinnerRef.current) return;
-    const res = triggerBlastPowerUp(prev);
-    if (!res.used) {
-      if (prev.phase === 'PLAYING' && prev.blasts <= 0) {
-        flashCallout('No Blasts left!', 'none');
-        if (recordsRef.current.soundEnabled) pixelBlastAudio.playInvalid();
+    if (prev.blasts <= 0) {
+      if (!findAnyValidPlacement(prev.board, prev.activeShapeId)) {
+        const stuckState: PixelBlastGameState = {
+          ...prev,
+          phase: 'GAME_OVER',
+          noMoveReason: 'stuck',
+          lastCallout: 'No valid moves left',
+          lastClearKind: 'none',
+        };
+        setGameState(stuckState);
+        persistRecordsIfHigher(stuckState.score, stuckState.level, 0);
+        if (opponentModeRef.current === 'rival' && !raceWinnerRef.current) {
+          raceWinnerRef.current = 'rival';
+          setRaceWinner('rival');
+          setRaceEndReason('player_stuck');
+          setRaceScores((s) => ({ ...s, rival: s.rival + 1 }));
+          flashCallout('No valid moves left · AI Won', 'none');
+        } else {
+          flashCallout('No valid moves left', 'none');
+        }
+        if (recordsRef.current.soundEnabled) pixelBlastAudio.playGameOver();
+        return;
       }
+      flashCallout('No Blasts left!', 'none');
+      if (recordsRef.current.soundEnabled) pixelBlastAudio.playInvalid();
       return;
     }
+
+    const res = triggerBlastPowerUp(prev);
+    if (!res.used) return;
 
     const palette = VIVID_BLOCK_PALETTE[prev.colorIndex % VIVID_BLOCK_PALETTE.length];
     spawnBurstParticles(
@@ -740,12 +805,25 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
       if (opponentModeRef.current === 'rival' && !raceWinnerRef.current) {
         raceWinnerRef.current = 'player';
         setRaceWinner('player');
+        setRaceEndReason('completed');
         setRaceScores((s) => ({ ...s, player: s.player + 1 }));
         flashCallout(`You Won! · ${formatRaceClock(raceElapsedSecRef.current)}`, 'level');
       } else {
         flashCallout('Image Revealed!', 'level');
       }
       if (recordsRef.current.soundEnabled) pixelBlastAudio.playLevelUp();
+    } else if (res.gameOver) {
+      persistRecordsIfHigher(res.nextState.score, res.nextState.level, 0);
+      if (opponentModeRef.current === 'rival' && !raceWinnerRef.current) {
+        raceWinnerRef.current = 'rival';
+        setRaceWinner('rival');
+        setRaceEndReason('player_stuck');
+        setRaceScores((s) => ({ ...s, rival: s.rival + 1 }));
+        flashCallout('No valid moves left · AI Won', 'none');
+      } else {
+        flashCallout('No valid moves left', 'none');
+      }
+      if (recordsRef.current.soundEnabled) pixelBlastAudio.playGameOver();
     } else {
       flashCallout('Line Blasted!', 'blast');
       if (recordsRef.current.soundEnabled) pixelBlastAudio.playBlastPowerUp();
@@ -769,6 +847,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     particlesRef.current = [];
     setRaceElapsedSec(0);
     setRaceWinner(null);
+    setRaceEndReason(null);
     raceWinnerRef.current = null;
     if (opponentModeRef.current === 'rival') {
       setRivalState(
@@ -820,6 +899,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
         if (opponentModeRef.current === 'rival' && !raceWinnerRef.current) {
           raceWinnerRef.current = 'player';
           setRaceWinner('player');
+          setRaceEndReason('completed');
           setRaceScores((s) => ({ ...s, player: s.player + 1 }));
           flashCallout(`You Won! · ${formatRaceClock(raceElapsedSecRef.current)}`, 'level');
         } else {
@@ -828,7 +908,15 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
         if (recordsRef.current.soundEnabled) pixelBlastAudio.playLevelUp();
       } else if (res.gameOver) {
         persistRecordsIfHigher(res.nextState.score, res.nextState.level, 0);
-        flashCallout('No valid moves left', 'none');
+        if (opponentModeRef.current === 'rival' && !raceWinnerRef.current) {
+          raceWinnerRef.current = 'rival';
+          setRaceWinner('rival');
+          setRaceEndReason('player_stuck');
+          setRaceScores((s) => ({ ...s, rival: s.rival + 1 }));
+          flashCallout('No valid moves left · AI Won', 'none');
+        } else {
+          flashCallout('No valid moves left', 'none');
+        }
         if (recordsRef.current.soundEnabled) pixelBlastAudio.playGameOver();
       } else {
         persistRecordsIfHigher(res.nextState.score, res.nextState.level, 0);
@@ -912,9 +1000,17 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
         if (res.levelCleared && !raceWinnerRef.current) {
           raceWinnerRef.current = 'rival';
           setRaceWinner('rival');
+          setRaceEndReason('completed');
           setRaceScores((s) => ({ ...s, rival: s.rival + 1 }));
           flashCallout(`AI (${cfg.label}) finished first!`, 'none');
           if (recordsRef.current.soundEnabled) pixelBlastAudio.playGameOver();
+        } else if (res.gameOver && !raceWinnerRef.current) {
+          raceWinnerRef.current = 'player';
+          setRaceWinner('player');
+          setRaceEndReason('rival_stuck');
+          setRaceScores((s) => ({ ...s, player: s.player + 1 }));
+          flashCallout(`AI (${cfg.label}) ran out of moves!`, 'level');
+          if (recordsRef.current.soundEnabled) pixelBlastAudio.playLevelUp();
         }
       } else if (decision.action === 'blast') {
         const res = triggerBlastPowerUp(curRival);
@@ -924,20 +1020,35 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
         if (res.levelCleared && !raceWinnerRef.current) {
           raceWinnerRef.current = 'rival';
           setRaceWinner('rival');
+          setRaceEndReason('completed');
           setRaceScores((s) => ({ ...s, rival: s.rival + 1 }));
           flashCallout(`AI (${cfg.label}) finished first!`, 'none');
           if (recordsRef.current.soundEnabled) pixelBlastAudio.playGameOver();
+        } else if (res.gameOver && !raceWinnerRef.current) {
+          raceWinnerRef.current = 'player';
+          setRaceWinner('player');
+          setRaceEndReason('rival_stuck');
+          setRaceScores((s) => ({ ...s, player: s.player + 1 }));
+          flashCallout(`AI (${cfg.label}) ran out of moves!`, 'level');
+          if (recordsRef.current.soundEnabled) pixelBlastAudio.playLevelUp();
         }
-      } else if (curRival.blasts <= 0) {
-        // Rival board got stuck with zero blasts; gracefully restart rival board so the race keeps going
-        const resetBoard = createInitialGameState(
-          curRival.gridSize,
-          'relaxed',
-          Math.random,
-          { rows: curRival.gridRows, cols: curRival.gridCols }
-        );
-        rivalStateRef.current = resetBoard;
-        setRivalState(resetBoard);
+      } else if (curRival.blasts <= 0 && !raceWinnerRef.current) {
+        // No valid placements and zero Blasts left: AI loses (GAME_OVER)
+        const stuckRival: PixelBlastGameState = {
+          ...curRival,
+          phase: 'GAME_OVER',
+          noMoveReason: 'stuck',
+          lastCallout: 'No valid moves left',
+          lastClearKind: 'none',
+        };
+        rivalStateRef.current = stuckRival;
+        setRivalState(stuckRival);
+        raceWinnerRef.current = 'player';
+        setRaceWinner('player');
+        setRaceEndReason('rival_stuck');
+        setRaceScores((s) => ({ ...s, player: s.player + 1 }));
+        flashCallout(`AI (${cfg.label}) ran out of moves!`, 'level');
+        if (recordsRef.current.soundEnabled) pixelBlastAudio.playLevelUp();
       }
     }, cfg.moveIntervalMs);
     return () => window.clearInterval(id);
@@ -972,6 +1083,8 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
       } else if (key === 'm') {
         ev.preventDefault();
         handleToggleSound();
+      } else if (key === 'escape') {
+        setViewMode((v) => (v === 'full' ? 'standard' : v));
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1421,229 +1534,350 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const showRivalCard = opponentMode === 'rival' && rivalState !== null;
 
   return (
-    <div className="space-y-4" data-testid="pixel-blast-studio">
-      {/* Studio Header */}
-      <section className="fv-surface rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <Gamepad2 className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <h1 className="font-display text-lg sm:text-xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
-              Pixel Blast
-            </h1>
+    <div
+      data-testid="pixel-blast-studio"
+      className={
+        isFullView
+          ? 'fixed inset-0 z-50 bg-[#08090C] flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden'
+          : 'space-y-4'
+      }
+    >
+      {/* Standard Studio Header (hidden in immersive Full Size mode to maximize screen space) */}
+      {!isFullView && (
+        <section className="fv-surface rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <Gamepad2 className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <h1 className="font-display text-lg sm:text-xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
+                Pixel Blast
+              </h1>
+            </div>
+            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] max-w-2xl">
+              Place blocks across the code-rain grid to complete full rows or columns and unveil hidden artwork. Right-click or press <kbd className="font-mono px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[11px]">B</kbd> to spend a Blast power-up.
+            </p>
           </div>
-          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] max-w-2xl">
-            Place blocks across the code-rain grid to complete full rows or columns and unveil hidden artwork. Right-click or press <kbd className="font-mono px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[11px]">B</kbd> to spend a Blast power-up.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            data-testid="pb-view-mode-toggle"
-            aria-pressed={isFullView}
-            onClick={() => setViewMode((v) => (v === 'full' ? 'standard' : 'full'))}
-            title="Switch between bounded standard board and expanded full-size view"
-            className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-              isFullView
-                ? 'border-blue-500/50 bg-blue-600/10 text-blue-700 dark:text-blue-300'
-                : 'border-[var(--fv-border)] hover:border-blue-500/50'
-            }`}
-          >
-            {isFullView ? (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="pb-view-mode-toggle"
+              aria-pressed={isFullView}
+              onClick={() => setViewMode('full')}
+              title="Open immersive full-screen stage with controls on the side"
+              className="h-9 px-3 rounded-xl border border-[var(--fv-border)] hover:border-blue-500/50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Expand className="w-3.5 h-3.5" />
+              <span>Full Size</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="pb-aspect-toggle"
+              aria-pressed={keepAspectRatio}
+              onClick={handleToggleAspectRatio}
+              title="Smartly adjust block grid rows & columns to preserve the image's natural aspect ratio"
+              className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                keepAspectRatio
+                  ? 'border-blue-500/50 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                  : 'border-[var(--fv-border)] hover:border-blue-500/50'
+              }`}
+            >
+              {keepAspectRatio ? (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Keep Aspect</span>
+                </>
+              ) : (
+                <>
+                  <Square className="w-3.5 h-3.5" />
+                  <span>Square Crop</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              aria-label={records.soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 cursor-pointer whitespace-nowrap"
+            >
+              {records.soundEnabled ? (
+                <>
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Sound On</span>
+                </>
+              ) : (
+                <>
+                  <VolumeX className="w-3.5 h-3.5" />
+                  <span>Muted</span>
+                </>
+              )}
+            </button>
+
+            {gameState.phase !== 'TITLE' && (
               <>
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Standard</span>
-              </>
-            ) : (
-              <>
-                <Expand className="w-3.5 h-3.5" />
-                <span>Full Size</span>
+                <button
+                  type="button"
+                  onClick={handleTogglePause}
+                  disabled={
+                    gameState.phase === 'LEVEL_CLEAR' ||
+                    gameState.phase === 'GAME_OVER' ||
+                    raceWinner !== null
+                  }
+                  className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                >
+                  {gameState.phase === 'PAUSED' ? (
+                    <>
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Resume</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Pause</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartGame}
+                  className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restart</span>
+                </button>
               </>
             )}
-          </button>
+          </div>
+        </section>
+      )}
 
-          <button
-            type="button"
-            data-testid="pb-aspect-toggle"
-            aria-pressed={keepAspectRatio}
-            onClick={handleToggleAspectRatio}
-            title="Smartly adjust block grid rows & columns to preserve the image's natural aspect ratio"
-            className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-              keepAspectRatio
-                ? 'border-blue-500/50 bg-blue-600/10 text-blue-700 dark:text-blue-300'
-                : 'border-[var(--fv-border)] hover:border-blue-500/50'
-            }`}
-          >
-            {keepAspectRatio ? (
-              <>
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span>Keep Aspect</span>
-              </>
-            ) : (
-              <>
-                <Square className="w-3.5 h-3.5" />
-                <span>Square Crop</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleSound}
-            aria-label={records.soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
-            className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 cursor-pointer whitespace-nowrap"
-          >
-            {records.soundEnabled ? (
-              <>
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>Sound On</span>
-              </>
-            ) : (
-              <>
-                <VolumeX className="w-3.5 h-3.5" />
-                <span>Muted</span>
-              </>
-            )}
-          </button>
-
-          {gameState.phase !== 'TITLE' && (
-            <>
-              <button
-                type="button"
-                onClick={handleTogglePause}
-                disabled={
-                  gameState.phase === 'LEVEL_CLEAR' ||
-                  gameState.phase === 'GAME_OVER' ||
-                  raceWinner !== null
-                }
-                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 disabled:opacity-45 cursor-pointer whitespace-nowrap"
-              >
-                {gameState.phase === 'PAUSED' ? (
-                  <>
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Resume</span>
-                  </>
-                ) : (
-                  <>
-                    <Pause className="w-3.5 h-3.5" />
-                    <span>Pause</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={handleStartGame}
-                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 cursor-pointer whitespace-nowrap"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restart</span>
-              </button>
-            </>
-          )}
-        </div>
-      </section>
-
-      {/* Main Split: Canvas Stage + Side Workbench (stacks horizontally in Full Size mode) */}
+      {/* Main Split: Standard Card Grid OR Immersive Full-Viewport Stage + Side Rail */}
       <div
         className={
           isFullView
-            ? 'grid grid-cols-1 gap-5 items-start'
+            ? 'contents'
             : 'grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start'
         }
       >
-        {/* Left / Top: Arcade Canvas Stage */}
-        <section className="fv-surface rounded-2xl p-4 flex flex-col items-center gap-3">
+        {/* Left / Main: Arcade Canvas Stage */}
+        <section
+          className={
+            isFullView
+              ? 'w-full shrink-0 lg:shrink lg:flex-1 min-w-0 lg:min-h-0 flex flex-col bg-[#08090C]'
+              : 'fv-surface rounded-2xl p-4 flex flex-col items-center gap-3'
+          }
+        >
           {/* Compact Top HUD Strip */}
-          <div
-            className={`w-full ${
-              isFullView ? 'max-w-[1160px]' : 'max-w-[640px]'
-            } flex flex-wrap items-center justify-between gap-2 text-xs`}
-          >
-            <div className="flex flex-wrap items-center gap-3 sm:gap-4 font-mono tabular-nums">
-              <span>
-                <span className="text-zinc-500 dark:text-zinc-400">Score </span>
-                <strong data-testid="pb-score" className="text-[#111113] dark:text-white text-sm">
-                  {gameState.score}
-                </strong>
-              </span>
-              <span className="text-zinc-300 dark:text-zinc-700">·</span>
-              <span>
-                <span className="text-zinc-500 dark:text-zinc-400">Top </span>
-                <strong className="text-[#111113] dark:text-white text-sm">
-                  {records.topScore}
-                </strong>
-              </span>
-              <span className="text-zinc-300 dark:text-zinc-700">·</span>
-              <span>
-                <span className="text-zinc-500 dark:text-zinc-400">Lv </span>
-                <strong className="text-[#111113] dark:text-white text-sm">
-                  {gameState.level}
-                </strong>
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3 sm:gap-4 font-mono tabular-nums">
-              <span>
-                <span className="text-zinc-500 dark:text-zinc-400">Blasts </span>
-                <strong data-testid="pb-blasts" className="text-amber-600 dark:text-amber-400 text-sm">
-                  {gameState.blasts}
-                </strong>
-              </span>
-              <span className="text-zinc-300 dark:text-zinc-700">·</span>
-              <span>
-                <span className="text-zinc-500 dark:text-zinc-400">
-                  {opponentMode === 'rival' ? 'Race ' : 'Time '}
+          {isFullView ? (
+            <div className="w-full px-4 py-2.5 border-b border-white/10 bg-[#0D0E14] text-zinc-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
+                <span className="font-display font-bold text-sm text-white inline-flex items-center gap-1.5 mr-1">
+                  <Gamepad2 className="w-4 h-4 text-blue-400 shrink-0" />
+                  <span>Pixel Blast</span>
                 </span>
-                <strong
-                  data-testid="pb-time"
-                  className={`text-sm ${
-                    timeLow
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-[#111113] dark:text-white'
+                <span>
+                  <span className="text-zinc-400">Score </span>
+                  <strong data-testid="pb-score" className="text-white">
+                    {gameState.score}
+                  </strong>
+                </span>
+                <span className="text-zinc-700">·</span>
+                <span>
+                  <span className="text-zinc-400">Top </span>
+                  <strong className="text-white">{records.topScore}</strong>
+                </span>
+                <span className="text-zinc-700">·</span>
+                <span>
+                  <span className="text-zinc-400">Lv </span>
+                  <strong className="text-white">{gameState.level}</strong>
+                </span>
+                <span className="text-zinc-700">·</span>
+                <span>
+                  <span className="text-zinc-400">Blasts </span>
+                  <strong data-testid="pb-blasts" className="text-amber-400">
+                    {gameState.blasts}
+                  </strong>
+                </span>
+                <span className="text-zinc-700">·</span>
+                <span>
+                  <span className="text-zinc-400">
+                    {opponentMode === 'rival' ? 'Race ' : 'Time '}
+                  </span>
+                  <strong
+                    data-testid="pb-time"
+                    className={timeLow ? 'text-rose-400' : 'text-white'}
+                  >
+                    {opponentMode === 'rival'
+                      ? formatRaceClock(raceElapsedSec)
+                      : gameState.mode === 'relaxed'
+                        ? '∞'
+                        : `${Math.ceil(gameState.timeRemaining)}s`}
+                  </strong>
+                </span>
+                <span className="text-zinc-700">·</span>
+                <span data-testid="pb-grid-dims" className="text-zinc-400">
+                  {activeCols}×{activeRows}
+                </span>
+                <span className="text-zinc-700">·</span>
+                <span className="text-blue-400 font-semibold">{reveal.percent}%</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="pb-aspect-toggle"
+                  aria-pressed={keepAspectRatio}
+                  onClick={handleToggleAspectRatio}
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    keepAspectRatio
+                      ? 'border-blue-500/50 bg-blue-500/15 text-blue-300'
+                      : 'border-white/15 text-zinc-300 hover:border-blue-500/50'
                   }`}
                 >
-                  {opponentMode === 'rival'
-                    ? formatRaceClock(raceElapsedSec)
-                    : gameState.mode === 'relaxed'
-                      ? '∞'
-                      : `${Math.ceil(gameState.timeRemaining)}s`}
-                </strong>
-              </span>
-              <span className="text-zinc-300 dark:text-zinc-700">·</span>
-              <span
-                data-testid="pb-grid-dims"
-                className="text-zinc-500 dark:text-zinc-400"
-              >
-                {activeCols}×{activeRows}
-              </span>
-              <span className="text-zinc-300 dark:text-zinc-700">·</span>
-              <span className="text-blue-600 dark:text-blue-400 font-semibold">
-                {reveal.percent}% revealed
-              </span>
+                  {keepAspectRatio ? <Maximize2 className="w-3 h-3" /> : <Square className="w-3 h-3" />}
+                  <span>{keepAspectRatio ? 'Fit' : '1:1'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleSound}
+                  aria-label={records.soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+                  className="h-8 px-2.5 rounded-lg border border-white/15 text-zinc-300 hover:border-blue-500/50 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {records.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                </button>
+                {gameState.phase !== 'TITLE' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleTogglePause}
+                      disabled={
+                        gameState.phase === 'LEVEL_CLEAR' ||
+                        gameState.phase === 'GAME_OVER' ||
+                        raceWinner !== null
+                      }
+                      className="h-8 px-2.5 rounded-lg border border-white/15 text-zinc-200 hover:border-blue-500/50 disabled:opacity-40 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {gameState.phase === 'PAUSED' ? (
+                        <Play className="w-3 h-3" />
+                      ) : (
+                        <Pause className="w-3 h-3" />
+                      )}
+                      <span>{gameState.phase === 'PAUSED' ? 'Resume' : 'Pause'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStartGame}
+                      className="h-8 px-2.5 rounded-lg border border-white/15 text-zinc-200 hover:border-blue-500/50 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Restart</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  data-testid="pb-view-mode-toggle"
+                  aria-pressed={true}
+                  onClick={() => setViewMode('standard')}
+                  title="Exit full-screen mode (Esc)"
+                  className="h-8 px-2.5 rounded-lg border border-blue-500/50 bg-blue-600 text-white hover:bg-blue-500 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Minimize2 className="w-3 h-3" />
+                  <span>Exit Full</span>
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="w-full max-w-[640px] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4 font-mono tabular-nums">
+                <span>
+                  <span className="text-zinc-500 dark:text-zinc-400">Score </span>
+                  <strong data-testid="pb-score" className="text-[#111113] dark:text-white text-sm">
+                    {gameState.score}
+                  </strong>
+                </span>
+                <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                <span>
+                  <span className="text-zinc-500 dark:text-zinc-400">Top </span>
+                  <strong className="text-[#111113] dark:text-white text-sm">
+                    {records.topScore}
+                  </strong>
+                </span>
+                <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                <span>
+                  <span className="text-zinc-500 dark:text-zinc-400">Lv </span>
+                  <strong className="text-[#111113] dark:text-white text-sm">
+                    {gameState.level}
+                  </strong>
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3 sm:gap-4 font-mono tabular-nums">
+                <span>
+                  <span className="text-zinc-500 dark:text-zinc-400">Blasts </span>
+                  <strong data-testid="pb-blasts" className="text-amber-600 dark:text-amber-400 text-sm">
+                    {gameState.blasts}
+                  </strong>
+                </span>
+                <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                <span>
+                  <span className="text-zinc-500 dark:text-zinc-400">
+                    {opponentMode === 'rival' ? 'Race ' : 'Time '}
+                  </span>
+                  <strong
+                    data-testid="pb-time"
+                    className={`text-sm ${
+                      timeLow
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-[#111113] dark:text-white'
+                    }`}
+                  >
+                    {opponentMode === 'rival'
+                      ? formatRaceClock(raceElapsedSec)
+                      : gameState.mode === 'relaxed'
+                        ? '∞'
+                        : `${Math.ceil(gameState.timeRemaining)}s`}
+                  </strong>
+                </span>
+                <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                <span
+                  data-testid="pb-grid-dims"
+                  className="text-zinc-500 dark:text-zinc-400"
+                >
+                  {activeCols}×{activeRows}
+                </span>
+                <span className="text-zinc-300 dark:text-zinc-700">·</span>
+                <span className="text-blue-600 dark:text-blue-400 font-semibold">
+                  {reveal.percent}% revealed
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Live AI Rival Race Progress Bar */}
           {opponentMode === 'rival' && gameState.phase !== 'TITLE' && (
             <div
               data-testid="pb-race-bar"
-              className={`w-full ${
-                isFullView ? 'max-w-[1160px]' : 'max-w-[640px]'
-              } rounded-xl border border-[var(--fv-border)] bg-[#F7F7F5] dark:bg-white/[0.03] px-3.5 py-2.5 flex flex-col gap-1.5`}
+              className={
+                isFullView
+                  ? 'w-full px-4 py-2 bg-[#0D0E14] border-b border-white/10 flex flex-col gap-1 shrink-0'
+                  : 'w-full max-w-[640px] rounded-xl border border-[var(--fv-border)] bg-[#F7F7F5] dark:bg-white/[0.03] px-3.5 py-2.5 flex flex-col gap-1.5'
+              }
             >
               <div className="flex items-center justify-between gap-3 text-[11px] font-semibold">
-                <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
+                <span className={`inline-flex items-center gap-1.5 ${isFullView ? 'text-blue-400' : 'text-blue-600 dark:text-blue-400'}`}>
                   <User className="w-3.5 h-3.5" />
                   <span>You</span>
                   <span className="font-mono tabular-nums">{reveal.percent}%</span>
                 </span>
                 <span
                   data-testid="pb-race-clock"
-                  className="font-mono tabular-nums text-xs text-[#111113] dark:text-white"
+                  className={`font-mono tabular-nums text-xs ${isFullView ? 'text-white' : 'text-[#111113] dark:text-white'}`}
                 >
                   {formatRaceClock(raceElapsedSec)} · {raceScores.player}–{raceScores.rival}
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-violet-600 dark:text-violet-400">
+                <span className={`inline-flex items-center gap-1.5 ${isFullView ? 'text-violet-400' : 'text-violet-600 dark:text-violet-400'}`}>
                   <span data-testid="pb-rival-pct" className="font-mono tabular-nums">
                     {rivalReveal.percent}%
                   </span>
@@ -1652,13 +1886,13 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                <div className={`h-1.5 rounded-full overflow-hidden ${isFullView ? 'bg-white/10' : 'bg-black/10 dark:bg-white/10'}`}>
                   <div
                     className="h-full bg-blue-600 transition-[width] duration-200"
                     style={{ width: `${reveal.percent}%` }}
                   />
                 </div>
-                <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden flex justify-end">
+                <div className={`h-1.5 rounded-full overflow-hidden flex justify-end ${isFullView ? 'bg-white/10' : 'bg-black/10 dark:bg-white/10'}`}>
                   <div
                     className="h-full bg-violet-500 transition-[width] duration-200"
                     style={{ width: `${rivalReveal.percent}%` }}
@@ -1668,14 +1902,37 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
             </div>
           )}
 
-          {/* Interactive Aspect-Matched Canvas Container */}
+          {/* Natural Screen-Fitting Stage Wrapper */}
           <div
-            style={{
-              aspectRatio: `${activeCanvasWidth} / ${activeCanvasHeight}`,
-              maxWidth: `${displayMaxWidth}px`,
-            }}
-            className="relative w-full rounded-xl overflow-hidden border border-[var(--fv-border)] bg-[#08090c] select-none shadow-lg transition-[max-width] duration-200"
+            ref={isFullView ? fullStageRef : undefined}
+            className={
+              isFullView
+                ? 'w-full flex items-center justify-center p-3 lg:flex-1 lg:min-h-0 lg:overflow-hidden'
+                : 'w-full flex flex-col items-center'
+            }
           >
+            {/* Interactive Aspect-Matched Canvas Container */}
+            <div
+              style={
+                isFullView
+                  ? fullStageFit
+                    ? { width: `${fullStageFit.w}px`, height: `${fullStageFit.h}px` }
+                    : {
+                        aspectRatio: `${activeCanvasWidth} / ${activeCanvasHeight}`,
+                        maxWidth: '100%',
+                        maxHeight: '100%',
+                      }
+                  : {
+                      aspectRatio: `${activeCanvasWidth} / ${activeCanvasHeight}`,
+                      maxWidth: `${displayMaxWidth}px`,
+                    }
+              }
+              className={`relative rounded-xl overflow-hidden border bg-[#08090c] select-none shadow-2xl ${
+                isFullView
+                  ? 'border-white/15 shrink-0'
+                  : 'w-full border-[var(--fv-border)] shadow-lg transition-[max-width] duration-200'
+              }`}
+            >
             <canvas
               ref={canvasRef}
               width={activeCanvasWidth}
@@ -1902,15 +2159,27 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                   )}
                   <p
                     className={`text-xs font-semibold ${
-                      raceWinner === 'player' ? 'text-emerald-300' : 'text-violet-300'
+                      raceEndReason === 'player_stuck'
+                        ? 'text-rose-400'
+                        : raceWinner === 'player'
+                          ? 'text-emerald-300'
+                          : 'text-violet-300'
                     }`}
                   >
-                    Race Finished · {formatRaceClock(raceElapsedSec)}
+                    {raceEndReason === 'player_stuck'
+                      ? `Game Over · No Valid Moves Left · ${formatRaceClock(raceElapsedSec)}`
+                      : raceEndReason === 'rival_stuck'
+                        ? `AI Ran Out of Moves · ${formatRaceClock(raceElapsedSec)}`
+                        : `Race Finished · ${formatRaceClock(raceElapsedSec)}`}
                   </p>
                   <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                    {raceWinner === 'player'
-                      ? 'You Beat the AI!'
-                      : `AI Won (${rivalCfg.label})`}
+                    {raceEndReason === 'player_stuck'
+                      ? `You Lost · AI Won (${rivalCfg.label})`
+                      : raceEndReason === 'rival_stuck'
+                        ? 'You Won!'
+                        : raceWinner === 'player'
+                          ? 'You Beat the AI!'
+                          : `AI Won (${rivalCfg.label})`}
                   </h2>
                 </div>
                 <div className="grid grid-cols-3 gap-4 px-5 py-3 rounded-xl bg-white/10 border border-white/15 font-mono tabular-nums text-white">
@@ -2037,21 +2306,20 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
               </div>
             )}
           </div>
+          </div>
 
           {imageLoadFailed && (
-            <p className="text-xs text-amber-600 dark:text-amber-400">
+            <p className={`text-xs text-amber-400 ${isFullView ? 'px-4 pb-2 text-center' : ''}`}>
               Could not load external image pixels for canvas preview (CORS). Curated or uploaded images work best.
             </p>
           )}
         </section>
 
-        {/* Right / Bottom: Rival Card, Controls, Piece Preview, Image Deck & Studio Handoffs */}
+        {/* Right Side Rail: Always docked on the side in both Standard and Full Size modes */}
         <aside
           className={
             isFullView
-              ? `grid grid-cols-1 md:grid-cols-2 ${
-                  showRivalCard ? '' : 'xl:grid-cols-3'
-                } gap-4 items-start`
+              ? 'w-full lg:w-[320px] xl:w-[340px] shrink-0 lg:h-full lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-[var(--fv-border)] bg-[#F7F7F5] dark:bg-[#0D0E14] p-3.5 space-y-3.5'
               : 'space-y-5'
           }
         >
@@ -2067,7 +2335,9 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                   <span>AI Rival · {rivalCfg.label}</span>
                 </h2>
                 <span className="font-mono tabular-nums text-[11px] font-semibold text-violet-600 dark:text-violet-400">
-                  {rivalReveal.percent}%
+                  {rivalState.phase === 'GAME_OVER'
+                    ? 'Game Over'
+                    : `${rivalReveal.percent}%`}
                 </span>
               </div>
 

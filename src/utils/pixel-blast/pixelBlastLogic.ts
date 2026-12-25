@@ -569,9 +569,17 @@ export function triggerBlastPowerUp(
   blastedRow: number | null;
   blastedCol: number | null;
   levelCleared: boolean;
+  gameOver: boolean;
 } {
   if (state.phase !== 'PLAYING' || state.blasts <= 0) {
-    return { used: false, nextState: state, blastedRow: null, blastedCol: null, levelCleared: false };
+    return {
+      used: false,
+      nextState: state,
+      blastedRow: null,
+      blastedCol: null,
+      levelCleared: false,
+      gameOver: false,
+    };
   }
 
   const { rows: rowCount, cols: colCount } = getBoardDims(state.board);
@@ -586,7 +594,14 @@ export function triggerBlastPowerUp(
   }
 
   if (openRows.length === 0 && openCols.length === 0) {
-    return { used: false, nextState: state, blastedRow: null, blastedCol: null, levelCleared: false };
+    return {
+      used: false,
+      nextState: state,
+      blastedRow: null,
+      blastedCol: null,
+      levelCleared: false,
+      gameOver: false,
+    };
   }
 
   const nextBoard = state.board.map((r) => [...r]) as PixelBlastBoard;
@@ -607,22 +622,30 @@ export function triggerBlastPowerUp(
   const levelCleared = isBoardFullyRevealed(nextBoard);
   const nextActive = pickUniqueShapeId(state.activeShapeId, rng);
   const nextBlasts = state.blasts - 1;
+  const hasValidMove = levelCleared || findAnyValidPlacement(nextBoard, nextActive);
+  const gameOver = !levelCleared && !hasValidMove && nextBlasts <= 0;
+
   const nextState: PixelBlastGameState = {
     ...state,
     board: nextBoard,
     blasts: nextBlasts,
     activeShapeId: nextActive,
-    phase: levelCleared ? 'LEVEL_CLEAR' : 'PLAYING',
+    phase: levelCleared ? 'LEVEL_CLEAR' : gameOver ? 'GAME_OVER' : 'PLAYING',
     imagesRevealedThisRun: levelCleared
       ? state.imagesRevealedThisRun + 1
       : state.imagesRevealedThisRun,
-    lastCallout: levelCleared ? 'Image Revealed!' : 'Line Blasted!',
-    lastClearKind: levelCleared ? 'level' : 'blast',
+    lastCallout: levelCleared
+      ? 'Image Revealed!'
+      : gameOver
+        ? 'No valid moves left'
+        : 'Line Blasted!',
+    lastClearKind: levelCleared ? 'level' : gameOver ? 'none' : 'blast',
     lastClearedRows: blastedRow !== null ? [blastedRow] : [],
     lastClearedCols: blastedCol !== null ? [blastedCol] : [],
+    noMoveReason: gameOver ? 'stuck' : null,
   };
 
-  return { used: true, nextState, blastedRow, blastedCol, levelCleared };
+  return { used: true, nextState, blastedRow, blastedCol, levelCleared, gameOver };
 }
 
 export function advanceToNextLevel(
