@@ -542,4 +542,117 @@ export function parsePixelBlastDataUrl(
   return { mimeType, bytes: new Uint8Array(buf) };
 }
 
+export const MAX_GALLERY_FOLDER_FILE_BYTES = 25 * 1024 * 1024; // 25 MB per persisted gallery file
+export const MAX_GALLERY_FOLDER_FILES = 200; // max files persisted for the active local gallery folder
+export const ALLOWED_GALLERY_FILE_ID_RE = /^[a-zA-Z0-9._:-]{1,140}$/;
+
+/**
+ * Strict inline-safe MIME allowlist for gallery folder media preview routes.
+ * Active/scriptable formats (e.g. `image/svg+xml`, `text/html`, JS) are NEVER marked inline-safe
+ * and must be served with `application/octet-stream` + `Content-Disposition: attachment`.
+ */
+export const SAFE_GALLERY_INLINE_MIMES = new Set<string>([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/bmp',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+  'video/quicktime',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/ogg',
+  'audio/flac',
+  'audio/aac',
+  'audio/mp4',
+  'audio/webm',
+]);
+
+export interface GalleryFolderFileInput {
+  id: string;
+  folderName?: string;
+  relativePath?: string;
+  filename?: string;
+  mimeType?: string;
+  fileBytes: Uint8Array;
+}
+
+export interface GalleryFolderFileSavedMeta {
+  id: string;
+  filename: string;
+  relativePath: string;
+  mimeType: string;
+  sizeBytes: number;
+  isInlineSafe: boolean;
+  url: string;
+}
+
+export function isValidGalleryFolderFileId(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return ALLOWED_GALLERY_FILE_ID_RE.test(trimmed) && !FORBIDDEN_KEYS.has(trimmed);
+}
+
+export function classifyGalleryFolderFileMime(
+  rawMime: unknown,
+  filename?: string
+): { mimeType: string; isInlineSafe: boolean } {
+  const cleanRaw = String(rawMime || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+
+  let candidate = cleanRaw === 'image/jpg' ? 'image/jpeg' : cleanRaw;
+  const lowerName = String(filename || '').trim().toLowerCase();
+
+  if (!candidate || candidate === 'application/octet-stream') {
+    if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) candidate = 'image/jpeg';
+    else if (lowerName.endsWith('.png')) candidate = 'image/png';
+    else if (lowerName.endsWith('.webp')) candidate = 'image/webp';
+    else if (lowerName.endsWith('.gif')) candidate = 'image/gif';
+    else if (lowerName.endsWith('.avif')) candidate = 'image/avif';
+    else if (lowerName.endsWith('.bmp')) candidate = 'image/bmp';
+    else if (lowerName.endsWith('.mp4') || lowerName.endsWith('.m4v')) candidate = 'video/mp4';
+    else if (lowerName.endsWith('.webm')) candidate = 'video/webm';
+    else if (lowerName.endsWith('.ogv')) candidate = 'video/ogg';
+    else if (lowerName.endsWith('.mov')) candidate = 'video/quicktime';
+    else if (lowerName.endsWith('.mp3')) candidate = 'audio/mpeg';
+    else if (lowerName.endsWith('.wav')) candidate = 'audio/wav';
+    else if (lowerName.endsWith('.ogg') || lowerName.endsWith('.opus')) candidate = 'audio/ogg';
+    else if (lowerName.endsWith('.flac')) candidate = 'audio/flac';
+    else if (lowerName.endsWith('.aac')) candidate = 'audio/aac';
+    else if (lowerName.endsWith('.m4a')) candidate = 'audio/mp4';
+    else if (lowerName.endsWith('.txt')) candidate = 'text/plain';
+    else if (lowerName.endsWith('.md')) candidate = 'text/markdown';
+    else if (lowerName.endsWith('.json')) candidate = 'application/json';
+    else if (lowerName.endsWith('.pdf')) candidate = 'application/pdf';
+    else if (lowerName.endsWith('.svg')) candidate = 'image/svg+xml';
+  }
+
+  // Never allow active/scriptable SVG/HTML extensions to bypass via spoofed MIME
+  if (
+    lowerName.endsWith('.svg') ||
+    lowerName.endsWith('.svgz') ||
+    lowerName.endsWith('.html') ||
+    lowerName.endsWith('.htm') ||
+    lowerName.endsWith('.xhtml') ||
+    lowerName.endsWith('.js') ||
+    lowerName.endsWith('.mjs')
+  ) {
+    return {
+      mimeType: candidate || 'application/octet-stream',
+      isInlineSafe: false,
+    };
+  }
+
+  const isInlineSafe = SAFE_GALLERY_INLINE_MIMES.has(candidate);
+  return {
+    mimeType: candidate || 'application/octet-stream',
+    isInlineSafe,
+  };
+}
+
 

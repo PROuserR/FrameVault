@@ -99,11 +99,13 @@ function sendSettingsBatch(settings: Record<string, unknown>, keepalive = false)
     }
   }
 
+  const effectiveKeepalive = keepalive && jsonBody.length <= 58_000;
+
   void fetch('/api/storage/state', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: jsonBody,
-    ...(keepalive ? { keepalive: true } : {}),
+    ...(effectiveKeepalive ? { keepalive: true } : {}),
   }).catch(() => {});
 }
 
@@ -733,4 +735,63 @@ export async function deletePixelBlastCardFromSqlite(id: string): Promise<boolea
     return false;
   }
 }
+
+export interface SqliteGalleryFolderFileMeta {
+  id: string;
+  filename: string;
+  relativePath: string;
+  mimeType: string;
+  sizeBytes: number;
+  isInlineSafe: boolean;
+  url: string;
+}
+
+export async function saveGalleryFolderFilesToSqlite(
+  entries: Array<{
+    id: string;
+    file: Blob;
+    filename: string;
+    relativePath: string;
+  }>,
+  folderName: string,
+  replaceExisting = true
+): Promise<SqliteGalleryFolderFileMeta[] | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || entries.length === 0) {
+    return null;
+  }
+  try {
+    const form = new FormData();
+    form.append('folderName', folderName);
+    form.append('replace', replaceExisting ? 'true' : 'false');
+    const meta = entries.map((e) => ({
+      id: e.id,
+      filename: e.filename,
+      relativePath: e.relativePath,
+    }));
+    form.append('meta', JSON.stringify(meta));
+    for (const e of entries) {
+      form.append('files', e.file, e.filename);
+    }
+    const res = await fetch('/api/storage/gallery-files', {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.files) ? (data.files as SqliteGalleryFolderFileMeta[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearGalleryFolderFilesFromSqlite(): Promise<boolean> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return false;
+  try {
+    const res = await fetch('/api/storage/gallery-files', { method: 'DELETE' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 

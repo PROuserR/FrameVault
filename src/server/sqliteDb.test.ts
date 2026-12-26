@@ -551,4 +551,75 @@ test('SQLite manages multiple Pixel Blast image decks with independent card orde
   }
 });
 
+test('SQLite stores gallery folder binary files, marks SVG non-inline, and supports replace/clear', () => {
+  const store = createSqliteStore(':memory:');
+  try {
+    const samplePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    const sampleSvg = new Uint8Array([60, 115, 118, 103, 62]); // "<svg>"
+    const sampleMp4 = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]);
+
+    const saved = store.replaceGalleryFolderFiles(
+      [
+        {
+          id: 'fg_1',
+          folderName: 'Trip',
+          relativePath: 'Trip/photo.png',
+          filename: 'photo.png',
+          mimeType: 'image/png',
+          fileBytes: samplePng,
+        },
+        {
+          id: 'fg_2',
+          folderName: 'Trip',
+          relativePath: 'Trip/vector.svg',
+          filename: 'vector.svg',
+          mimeType: 'image/svg+xml',
+          fileBytes: sampleSvg,
+        },
+      ],
+      true
+    );
+
+    assert.equal(saved.length, 2);
+    assert.equal(saved[0].isInlineSafe, true);
+    assert.equal(saved[0].url, '/api/storage/gallery-files/fg_1');
+    assert.equal(saved[1].isInlineSafe, false);
+
+    const pngBin = store.getGalleryFolderFileBinary('fg_1');
+    assert.equal(pngBin?.mimeType, 'image/png');
+    assert.equal(pngBin?.isInlineSafe, true);
+    assert.deepEqual(Array.from(pngBin?.bytes || []), Array.from(samplePng));
+
+    const svgBin = store.getGalleryFolderFileBinary('fg_2');
+    assert.equal(svgBin?.isInlineSafe, false);
+    assert.equal(svgBin?.mimeType, 'application/octet-stream');
+
+    // Append a second batch without replacing existing entries
+    store.replaceGalleryFolderFiles(
+      [
+        {
+          id: 'fg_3',
+          folderName: 'Trip',
+          relativePath: 'Trip/clip.mp4',
+          filename: 'clip.mp4',
+          mimeType: 'video/mp4',
+          fileBytes: sampleMp4,
+        },
+      ],
+      false
+    );
+    assert.ok(store.getGalleryFolderFileBinary('fg_1'));
+    assert.equal(store.getGalleryFolderFileBinary('fg_3')?.mimeType, 'video/mp4');
+
+    // Clear removes all gallery folder files cleanly
+    const removed = store.clearGalleryFolderFiles();
+    assert.equal(removed, 3);
+    assert.equal(store.getGalleryFolderFileBinary('fg_1'), null);
+    assert.equal(store.getGalleryFolderFileBinary('fg_3'), null);
+  } finally {
+    store.close();
+  }
+});
+
+
 

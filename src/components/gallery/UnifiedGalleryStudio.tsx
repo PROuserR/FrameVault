@@ -5,11 +5,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { motion } from 'motion/react';
 import { FolderOpen, Network } from 'lucide-react';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
+import {
+  SQLITE_KV_KEYS,
+  sanitizeGalleryActiveSource,
+} from '@/utils/core/workspacePersistenceLogic';
+import {
+  fetchWorkspaceStateFromSqlite,
+  getCachedSqliteSetting,
+  saveWorkspaceSettingToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
 
 export type GallerySourceId = 'local' | 'smb';
 
@@ -75,14 +84,20 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
   onSendToPixelBlast,
   onStageInTray,
 }) => {
-  const [activeSource, setActiveSource] = useState<GallerySourceId>(
-    requestedSource === 'smb' ? 'smb' : 'local'
-  );
+  const initialSource: GallerySourceId =
+    requestedSource === 'smb'
+      ? 'smb'
+      : requestedSource === 'local'
+        ? 'local'
+        : sanitizeGalleryActiveSource(getCachedSqliteSetting(SQLITE_KV_KEYS.galleryActiveSource)) ||
+          'local';
+  const [activeSource, setActiveSource] = useState<GallerySourceId>(initialSource);
   const [visitedSources, setVisitedSources] = useState<Set<GallerySourceId>>(
-    () => new Set<GallerySourceId>([requestedSource === 'smb' ? 'smb' : 'local'])
+    () => new Set<GallerySourceId>([initialSource])
   );
+  const userChangedSourceRef = useRef(Boolean(requestedSource));
 
-  const selectSource = useCallback((source: GallerySourceId) => {
+  const selectSource = useCallback((source: GallerySourceId, persist = true) => {
     setActiveSource(source);
     setVisitedSources((prev) => {
       if (prev.has(source)) return prev;
@@ -90,11 +105,30 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
       next.add(source);
       return next;
     });
+    if (persist) {
+      userChangedSourceRef.current = true;
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.galleryActiveSource, source, 60);
+    }
   }, []);
 
   useEffect(() => {
+    if (requestedSource) return;
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite().then((ws) => {
+      if (cancelled || userChangedSourceRef.current) return;
+      const saved = sanitizeGalleryActiveSource(ws?.settings?.[SQLITE_KV_KEYS.galleryActiveSource]);
+      if (saved && saved !== initialSource) {
+        selectSource(saved, false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialSource, requestedSource, selectSource]);
+
+  useEffect(() => {
     if (!requestedSource) return;
-    selectSource(requestedSource);
+    selectSource(requestedSource, true);
     onClearRequestedSource?.();
   }, [requestedSource, selectSource, onClearRequestedSource]);
 

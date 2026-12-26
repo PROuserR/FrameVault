@@ -30,13 +30,17 @@ import {
   DEFAULT_PIXEL_BLAST_DECK_ID,
   DEFAULT_PIXEL_BLAST_DECK_NAME,
   MAX_ALBUM_ITEMS_BATCH,
+  MAX_GALLERY_FOLDER_FILES,
+  MAX_GALLERY_FOLDER_FILE_BYTES,
   MAX_META_BATCH_SIZE,
   MAX_PIXEL_BLAST_CARDS,
   MAX_PIXEL_BLAST_CARD_BYTES,
   MAX_PIXEL_BLAST_DECKS,
   MAX_SEARCH_LIMIT,
+  classifyGalleryFolderFileMime,
   escapeLikePattern,
   isSafePixelBlastExternalUrl,
+  isValidGalleryFolderFileId,
   isValidKvKey,
   isValidPixelBlastCardId,
   isValidPixelBlastDeckId,
@@ -58,6 +62,8 @@ import {
   type AlbumItemInput,
   type AlbumItemRecord,
   type BackupRestoreMode,
+  type GalleryFolderFileInput,
+  type GalleryFolderFileSavedMeta,
   type GalleryMetaEntryInput,
   type PixelBlastDeckRecord,
   type PixelBlastSavedCardInput,
@@ -73,6 +79,8 @@ export type {
   AlbumItemInput,
   AlbumItemRecord,
   BackupRestoreMode,
+  GalleryFolderFileInput,
+  GalleryFolderFileSavedMeta,
   GalleryMetaEntryInput,
   PixelBlastDeckRecord,
   PixelBlastSavedCardInput,
@@ -148,6 +156,14 @@ export interface SqliteStore {
   reorderPixelBlastCards: (orderedIds: string[], deckId?: string) => PixelBlastSavedCardMeta[];
   movePixelBlastCardToDeck: (cardId: string, targetDeckId: string) => PixelBlastSavedCardMeta[];
   deletePixelBlastCard: (id: string) => boolean;
+  replaceGalleryFolderFiles: (
+    entries: GalleryFolderFileInput[],
+    replaceExisting?: boolean
+  ) => GalleryFolderFileSavedMeta[];
+  clearGalleryFolderFiles: () => number;
+  getGalleryFolderFileBinary: (
+    id: string
+  ) => { mimeType: string; bytes: Uint8Array; filename: string; isInlineSafe: boolean } | null;
   close: () => void;
 }
 
@@ -254,6 +270,20 @@ CREATE TABLE IF NOT EXISTS pixel_blast_cards (
 );
 
 CREATE INDEX IF NOT EXISTS idx_pixel_blast_cards_sort ON pixel_blast_cards(sort_order ASC, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS gallery_folder_files (
+  id TEXT PRIMARY KEY,
+  folder_name TEXT NOT NULL DEFAULT '',
+  relative_path TEXT NOT NULL DEFAULT '',
+  filename TEXT NOT NULL DEFAULT 'file',
+  mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+  file_bytes BLOB NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  is_inline_safe INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_gallery_folder_files_created ON gallery_folder_files(created_at DESC);
 `;
 
 export function createSqliteStore(dbPath: string): SqliteStore {
@@ -1877,6 +1907,148 @@ export function createSqliteStore(dbPath: string): SqliteStore {
       if (!isValidPixelBlastCardId(id)) return false;
       const result = db.prepare('DELETE FROM pixel_blast_cards WHERE id = ?').run(id.trim());
       return Number(result.changes || 0) > 0;
+    },
+
+    replaceGalleryFolderFiles(entries, replaceExisting = true) {
+      if (!Array.isArray(entries)) {
+        return [];
+      }
+
+      const now = Date.now();
+      const validated: Array<{
+        id: string;
+        folderName: string;
+        relativePath: string;
+        filename: string;
+        mimeType: string;
+        fileBytes: Uint8Array;
+        sizeBytes: number;
+        isInlineSafe: boolean;
+      }> = [];
+
+      for (const raw of entries.slice(0, MAX_GALLERY_FOLDER_FILES)) {
+        if (!isValidGalleryFolderFileId(raw?.id)) {
+          throw new SqliteAuthError('Invalid gallery file ID.', 400);
+        }
+        if (!raw.fileBytes || raw.fileBytes.byteLength === 0) {
+          continue;
+        }
+        if (raw.fileBytes.byteLength > MAX_GALLERY_FOLDER_FILE_BYTES) {
+          throw new SqliteAuthError('Gallery file exceeds the 25 MB per-file storage limit.', 413);
+        }
+
+        const filename = String(raw.filename || 'file').trim().slice(0, 220) || 'file';
+        const relativePath =
+          String(raw.relativePath || filename)
+            .trim()
+            .replace(/\\/g, '/')
+            .replace(/^\/+/, '')
+            .slice(0, 360) || filename;
+        const folderName = String(raw.folderName || '').trim().slice(0, 160);
+        const { mimeType, isInlineSafe } = classifyGalleryFolderFileMime(raw.mimeType, filename);
+
+        validated.push({
+          id: raw.id.trim(),
+          folderName,
+          relativePath,
+          filename,
+          mimeType,
+          fileBytes: raw.fileBytes,
+          sizeBytes: raw.fileBytes.byteLength,
+          isInlineSafe,
+        });
+      }
+
+      const upsertStmt = db.prepare(`
+        INSERT INTO gallery_folder_files (
+          id, folder_name, relative_path, filename, mime_type,
+          file_bytes, size_bytes, is_inline_safe, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          folder_name = excluded.folder_name,
+          relative_path = excluded.relative_path,
+          filename = excluded.filename,
+          mime_type = excluded.mime_type,
+          file_bytes = excluded.file_bytes,
+          size_bytes = excluded.size_bytes,
+          is_inline_safe = excluded.is_inline_safe,
+          created_at = excluded.created_at
+      `);
+
+      db.exec('BEGIN');
+      try {
+        if (replaceExisting) {
+          db.exec('DELETE FROM gallery_folder_files;');
+        } else {
+          const existingCountRow = db
+            .prepare('SELECT COUNT(*) AS c FROM gallery_folder_files')
+            .get() as { c: number } | undefined;
+          const existingCount = Number(existingCountRow?.c || 0);
+          if (existingCount + validated.length > MAX_GALLERY_FOLDER_FILES) {
+            const room = Math.max(0, MAX_GALLERY_FOLDER_FILES - existingCount);
+            validated.splice(room);
+          }
+        }
+
+        for (const item of validated) {
+          upsertStmt.run(
+            item.id,
+            item.folderName,
+            item.relativePath,
+            item.filename,
+            item.mimeType,
+            item.fileBytes,
+            item.sizeBytes,
+            item.isInlineSafe ? 1 : 0,
+            now
+          );
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+
+      return validated.map((item) => ({
+        id: item.id,
+        filename: item.filename,
+        relativePath: item.relativePath,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        isInlineSafe: item.isInlineSafe,
+        url: `/api/storage/gallery-files/${encodeURIComponent(item.id)}`,
+      }));
+    },
+
+    clearGalleryFolderFiles() {
+      const result = db.prepare('DELETE FROM gallery_folder_files').run();
+      return Number(result.changes || 0);
+    },
+
+    getGalleryFolderFileBinary(id) {
+      if (!isValidGalleryFolderFileId(id)) return null;
+      const row = db
+        .prepare(
+          'SELECT mime_type, file_bytes, filename, is_inline_safe FROM gallery_folder_files WHERE id = ?'
+        )
+        .get(id.trim()) as
+        | {
+            mime_type: string;
+            file_bytes: Uint8Array | null;
+            filename: string;
+            is_inline_safe: number;
+          }
+        | undefined;
+      if (!row || !row.file_bytes || row.file_bytes.byteLength === 0) return null;
+      const classified = classifyGalleryFolderFileMime(row.mime_type, row.filename);
+      const isInlineSafe = row.is_inline_safe === 1 && classified.isInlineSafe;
+      return {
+        mimeType: isInlineSafe ? classified.mimeType : 'application/octet-stream',
+        bytes: row.file_bytes,
+        filename: row.filename || 'file',
+        isInlineSafe,
+      };
     },
 
     close() {

@@ -162,6 +162,18 @@ import {
   ARTISTIC_SAMPLE_COLLECTION,
   type ArtisticSampleAsset,
 } from '@/utils/gallery/artisticGalleryAssets';
+import {
+  SQLITE_KV_KEYS,
+  sanitizeLocalGallerySessionSnapshot,
+} from '@/utils/core/workspacePersistenceLogic';
+import {
+  clearGalleryFolderFilesFromSqlite,
+  deleteWorkspaceSettingsFromSqlite,
+  fetchWorkspaceStateFromSqlite,
+  getCachedSqliteSetting,
+  saveGalleryFolderFilesToSqlite,
+  saveWorkspaceSettingToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
 
 interface FolderGalleryStudioProps {
   embedded?: boolean;
@@ -316,6 +328,14 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
   const faceScanAbortRef = useRef<AbortController | null>(null);
   const itemsRef = useRef<FolderGalleryItem[]>([]);
   itemsRef.current = items;
+  const otherFilesRef = useRef<LocalOtherFileRecord[]>([]);
+  otherFilesRef.current = otherFiles;
+  const folderNameRef = useRef<string>('');
+  folderNameRef.current = folderName;
+  const expandedFolderPathsRef = useRef<Set<string>>(expandedFolderPaths);
+  expandedFolderPathsRef.current = expandedFolderPaths;
+  const hasHydratedSessionRef = useRef<boolean>(false);
+  const suppressAutoSaveRef = useRef<boolean>(false);
 
   const revokeStoredObjectUrls = useCallback(() => {
     for (const url of objectUrlsRef.current) {
@@ -355,19 +375,137 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     onApplyFocusFilter: handleApplyFocusFilter,
   });
 
-  // Hydrate local gallery metadata from SQLite on mount
+  const buildCurrentSessionSnapshot = useCallback(
+    (overrides?: {
+      folderName?: string;
+      items?: FolderGalleryItem[];
+      otherFiles?: LocalOtherFileRecord[];
+      expandedFolderPaths?: string[];
+    }) =>
+      sanitizeLocalGallerySessionSnapshot({
+        folderName: overrides?.folderName ?? folderNameRef.current,
+        items: overrides?.items ?? itemsRef.current,
+        otherFiles: overrides?.otherFiles ?? otherFilesRef.current,
+        browseMode,
+        currentFolderPath,
+        includeNestedInFolder,
+        showFolderSidebar,
+        expandedFolderPaths: overrides?.expandedFolderPaths ?? Array.from(expandedFolderPaths),
+        layoutMode,
+        gridZoom,
+        gridFitMode,
+        sortField,
+        sortDirection,
+        searchQuery,
+        subfolderFilter,
+        formatFilter,
+        mediaKindFilter,
+        orientationFilter,
+        favoritesOnly,
+        ratingFilter,
+        tagFilter,
+        savedAt: Date.now(),
+      }),
+    [
+      browseMode,
+      currentFolderPath,
+      includeNestedInFolder,
+      showFolderSidebar,
+      expandedFolderPaths,
+      layoutMode,
+      gridZoom,
+      gridFitMode,
+      sortField,
+      sortDirection,
+      searchQuery,
+      subfolderFilter,
+      formatFilter,
+      mediaKindFilter,
+      orientationFilter,
+      favoritesOnly,
+      ratingFilter,
+      tagFilter,
+    ]
+  );
+
+  // Hydrate saved local folder session & metadata from SQLite on mount
   useEffect(() => {
     let cancelled = false;
-    void hydrateGalleryMetadataFromSqlite('local').then((metaMap) => {
+    const mountGenId = ingestGenerationRef.current;
+    void Promise.all([
+      fetchWorkspaceStateFromSqlite(),
+      hydrateGalleryMetadataFromSqlite('local'),
+    ]).then(([ws, metaMap]) => {
       if (cancelled) return;
-      setItems((prev) =>
-        prev.length > 0 ? hydrateItemsWithMetadata(prev, 'local', metaMap) : prev
+      const savedSession = sanitizeLocalGallerySessionSnapshot(
+        ws?.settings?.[SQLITE_KV_KEYS.localGallerySession] ??
+          getCachedSqliteSetting(SQLITE_KV_KEYS.localGallerySession)
       );
+
+      if (savedSession && ingestGenerationRef.current === mountGenId && itemsRef.current.length === 0) {
+        const restoredItems = hydrateItemsWithMetadata(savedSession.items, 'local', metaMap);
+        suppressAutoSaveRef.current = true;
+        setFolderName(savedSession.folderName);
+        setItems(restoredItems);
+        setOtherFiles(savedSession.otherFiles);
+        setBrowseMode(savedSession.browseMode);
+        setCurrentFolderPath(savedSession.currentFolderPath);
+        setIncludeNestedInFolder(savedSession.includeNestedInFolder);
+        setShowFolderSidebar(savedSession.showFolderSidebar);
+        setExpandedFolderPaths(
+          new Set(
+            savedSession.expandedFolderPaths.length > 0
+              ? savedSession.expandedFolderPaths
+              : ['']
+          )
+        );
+        setLayoutMode(savedSession.layoutMode);
+        setGridZoom(savedSession.gridZoom);
+        setGridFitMode(savedSession.gridFitMode);
+        setSortField(savedSession.sortField);
+        setSortDirection(savedSession.sortDirection);
+        setSearchQuery(savedSession.searchQuery);
+        setSubfolderFilter(savedSession.subfolderFilter);
+        setFormatFilter(savedSession.formatFilter);
+        setMediaKindFilter(savedSession.mediaKindFilter);
+        setOrientationFilter(savedSession.orientationFilter);
+        setFavoritesOnly(savedSession.favoritesOnly);
+        setRatingFilter(savedSession.ratingFilter);
+        setTagFilter(savedSession.tagFilter);
+        queueMicrotask(() => {
+          suppressAutoSaveRef.current = false;
+        });
+      } else if (itemsRef.current.length > 0) {
+        setItems((prev) =>
+          prev.length > 0 ? hydrateItemsWithMetadata(prev, 'local', metaMap) : prev
+        );
+      }
+      hasHydratedSessionRef.current = true;
     });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Auto-save local gallery folder session state whenever view, navigation, or durable items change
+  useEffect(() => {
+    if (!hasHydratedSessionRef.current || suppressAutoSaveRef.current) return;
+    if (!folderName && items.length === 0 && otherFiles.length === 0) return;
+    const snap = buildCurrentSessionSnapshot({
+      folderName,
+      items,
+      otherFiles,
+      expandedFolderPaths: Array.from(expandedFolderPaths),
+    });
+    if (!snap || (snap.items.length === 0 && snap.otherFiles.length === 0)) return;
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, snap, 250, 1000);
+  }, [
+    folderName,
+    items,
+    otherFiles,
+    expandedFolderPaths,
+    buildCurrentSessionSnapshot,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -538,7 +676,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       setFolderName(resolvedLabel);
       setItems(hydratedItems);
       setOtherFiles(initialOtherFiles);
-      setExpandedFolderPaths(getDefaultExpandedFolderPaths(nextTree, 2));
+      const defaultExpanded = getDefaultExpandedFolderPaths(nextTree, 2);
+      setExpandedFolderPaths(defaultExpanded);
       setIsReadingFolder(false);
       onNotify?.(
         `Loaded ${initialItems.length} media item${initialItems.length === 1 ? '' : 's'}${
@@ -550,11 +689,112 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         }.`
       );
 
+      // Persist files into local SQLite in batches so the folder survives reloads & restarts
+      const MAX_PERSIST_FILES = 200;
+      const MAX_PERSIST_BYTES = 25 * 1024 * 1024;
+      const persistCandidates: Array<{
+        id: string;
+        kind: 'media' | 'other';
+        file: Blob;
+        filename: string;
+        relativePath: string;
+      }> = [];
+      mediaEntries.forEach(({ file }, idx) => {
+        const it = hydratedItems[idx];
+        if (it && file.size > 0 && file.size <= MAX_PERSIST_BYTES && persistCandidates.length < MAX_PERSIST_FILES) {
+          persistCandidates.push({
+            id: it.id,
+            kind: 'media',
+            file,
+            filename: it.filename,
+            relativePath: it.relativePath,
+          });
+        }
+      });
+      nonMediaEntries.forEach(({ file }, idx) => {
+        const other = initialOtherFiles[idx];
+        if (other && file.size > 0 && file.size <= MAX_PERSIST_BYTES && persistCandidates.length < MAX_PERSIST_FILES) {
+          persistCandidates.push({
+            id: other.id,
+            kind: 'other',
+            file,
+            filename: other.filename,
+            relativePath: other.relativePath,
+          });
+        }
+      });
+
+      const persistBinaryPromise = (async () => {
+        if (persistCandidates.length === 0) return;
+        const UPLOAD_BATCH_SIZE = 10;
+        const allDurableUrlMap = new Map<string, string>();
+        for (let start = 0; start < persistCandidates.length; start += UPLOAD_BATCH_SIZE) {
+          if (ingestGenerationRef.current !== genId) return;
+          const chunk = persistCandidates.slice(start, start + UPLOAD_BATCH_SIZE);
+          const saved = await saveGalleryFolderFilesToSqlite(
+            chunk.map(({ id, file, filename, relativePath }) => ({
+              id,
+              file,
+              filename,
+              relativePath,
+            })),
+            resolvedLabel,
+            start === 0
+          );
+          if (ingestGenerationRef.current !== genId || !saved || saved.length === 0) {
+            continue;
+          }
+          const urlMap = new Map(saved.map((entry) => [entry.id, entry.url]));
+          for (const [k, v] of urlMap.entries()) {
+            allDurableUrlMap.set(k, v);
+          }
+          for (const entry of chunk) {
+            const durableUrl = urlMap.get(entry.id);
+            if (durableUrl && entry.kind === 'media') {
+              setCachedImageBlob(durableUrl, entry.file);
+            }
+          }
+          setItems((prev) =>
+            prev.map((it) => {
+              const durableUrl = urlMap.get(it.id);
+              return durableUrl ? { ...it, previewUrl: durableUrl } : it;
+            })
+          );
+          setOtherFiles((prev) =>
+            prev.map((of) => {
+              const durableUrl = urlMap.get(of.id);
+              return durableUrl ? { ...of, downloadUrl: durableUrl } : of;
+            })
+          );
+        }
+
+        if (ingestGenerationRef.current !== genId) return;
+        const finalItems = itemsRef.current.map((it) => {
+          const durable = allDurableUrlMap.get(it.id);
+          return durable ? { ...it, previewUrl: durable } : it;
+        });
+        const finalOthers = otherFilesRef.current.map((of) => {
+          const durable = allDurableUrlMap.get(of.id);
+          return durable ? { ...of, downloadUrl: durable } : of;
+        });
+        const finalSnap = buildCurrentSessionSnapshot({
+          folderName: resolvedLabel,
+          items: finalItems,
+          otherFiles: finalOthers,
+          expandedFolderPaths: Array.from(expandedFolderPathsRef.current),
+        });
+        if (finalSnap && (finalSnap.items.length > 0 || finalSnap.otherFiles.length > 0)) {
+          saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, finalSnap, 0);
+        }
+      })();
+
       if (pendingDecode.length > 0) {
-        await runThumbnailHydration(pendingDecode, genId);
+        await Promise.all([runThumbnailHydration(pendingDecode, genId), persistBinaryPromise]);
+      } else {
+        await persistBinaryPromise;
       }
     },
-    [onNotify, revokeStoredObjectUrls, runThumbnailHydration]
+    [buildCurrentSessionSnapshot, onNotify, revokeStoredObjectUrls, runThumbnailHydration]
   );
 
   const handleFolderInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -676,17 +916,60 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       'Curated_Atelier',
       buildLocalFolderSeeds(sampleOtherFiles)
     );
+    const defaultExpanded = getDefaultExpandedFolderPaths(nextTree, 2);
     setFolderName('Curated_Atelier');
     setItems(hydratedSamples);
     setOtherFiles(sampleOtherFiles);
-    setExpandedFolderPaths(getDefaultExpandedFolderPaths(nextTree, 2));
+    setExpandedFolderPaths(defaultExpanded);
     onNotify?.(`Loaded ${hydratedSamples.length} works and ${sampleOtherFiles.length} companion files across nested folders.`);
+
+    // Persist companion text/markdown files into SQLite & clear stale local folder binary cache
+    const persistSamplePromise = (async () => {
+      const saved = await saveGalleryFolderFilesToSqlite(
+        [
+          {
+            id: 'sample_other_1',
+            file: noteBlob,
+            filename: 'exhibition_notes.txt',
+            relativePath: 'Curated_Atelier/exhibition_notes.txt',
+          },
+          {
+            id: 'sample_other_2',
+            file: specBlob,
+            filename: 'lighting_spec.md',
+            relativePath: 'Curated_Atelier/2026/lighting_spec.md',
+          },
+        ],
+        'Curated_Atelier',
+        true
+      );
+      if (ingestGenerationRef.current !== genId) return;
+      const urlMap = new Map((saved || []).map((entry) => [entry.id, entry.url]));
+      const durableOthers = sampleOtherFiles.map((of) => ({
+        ...of,
+        downloadUrl: urlMap.get(of.id) || of.downloadUrl,
+      }));
+      if (saved && saved.length > 0) {
+        setOtherFiles(durableOthers);
+      }
+      const snap = buildCurrentSessionSnapshot({
+        folderName: 'Curated_Atelier',
+        items: hydratedSamples,
+        otherFiles: durableOthers,
+        expandedFolderPaths: Array.from(defaultExpanded),
+      });
+      if (snap) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, snap, 0);
+      }
+    })();
 
     const uncached = sampleItems
       .filter((it) => !it.thumbnailUrl)
       .map((item) => ({ item }));
     if (uncached.length > 0) {
-      await runThumbnailHydration(uncached, genId);
+      await Promise.all([runThumbnailHydration(uncached, genId), persistSamplePromise]);
+    } else {
+      await persistSamplePromise;
     }
   };
 
@@ -753,6 +1036,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     setFaceScanMap({});
     setFaceScanStatus({ isScanning: false, scanned: 0, total: 0, error: null });
     setVisibleLimit(60);
+    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGallerySession]);
+    void clearGalleryFolderFilesFromSqlite();
   };
 
   const handleToggleStar = useCallback((id: string) => {
