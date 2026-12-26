@@ -34,6 +34,10 @@ export const RivalBoardCanvas: React.FC<RivalBoardCanvasProps> = ({
 
   useEffect(() => {
     imgRef.current = null;
+    if (!imageUrl) {
+      draw();
+      return;
+    }
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.referrerPolicy = 'no-referrer';

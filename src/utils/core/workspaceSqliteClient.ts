@@ -5,8 +5,8 @@
 
 /**
  * Browser client for FrameVault's local SQLite workspace database (`/api/storage/*`).
- * Keeps an in-memory cache synced with SQLite so collections, tags, presets, and settings
- * persist across reloads without relying on browser `localStorage`.
+ * Keeps an in-memory cache synced with SQLite and flushes pending changes automatically
+ * on `pagehide`, `beforeunload`, and `visibilitychange` so session termination never drops edits.
  */
 
 export interface VirtualAlbum {
@@ -43,49 +43,226 @@ export interface SqliteWorkspaceState {
 }
 
 const pendingSettingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingMaxWaitTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingSettingsValues = new Map<string, unknown>();
+let cachedSettingsMap: Record<string, unknown> = {};
+let workspaceStateInFlight: Promise<SqliteWorkspaceState | null> | null = null;
+let hasRegisteredUnloadFlush = false;
 
-export async function fetchWorkspaceStateFromSqlite(): Promise<SqliteWorkspaceState | null> {
-  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
-  try {
-    const res = await fetch('/api/storage/state', {
-      method: 'GET',
-      cache: 'no-store',
+function clearTimersForKey(key: string): void {
+  const t = pendingSettingTimers.get(key);
+  if (t) clearTimeout(t);
+  pendingSettingTimers.delete(key);
+
+  const mw = pendingMaxWaitTimers.get(key);
+  if (mw) clearTimeout(mw);
+  pendingMaxWaitTimers.delete(key);
+}
+
+export function getCachedSqliteSetting<T = unknown>(key: string): T | undefined {
+  if (pendingSettingsValues.has(key)) {
+    return pendingSettingsValues.get(key) as T;
+  }
+  if (Object.prototype.hasOwnProperty.call(cachedSettingsMap, key)) {
+    return cachedSettingsMap[key] as T;
+  }
+  return undefined;
+}
+
+function sendSettingsBatch(settings: Record<string, unknown>, keepalive = false): void {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return;
+  const entries = Object.entries(settings);
+  if (entries.length === 0) return;
+
+  const jsonBody = JSON.stringify({ settings });
+  // keepalive requests are limited to ~64 KB by browsers; split larger payloads cleanly
+  if (keepalive && jsonBody.length > 56_000 && entries.length > 1) {
+    for (const [k, v] of entries) {
+      sendSettingsBatch({ [k]: v }, true);
+    }
+    return;
+  }
+
+  if (
+    keepalive &&
+    jsonBody.length <= 58_000 &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.sendBeacon === 'function'
+  ) {
+    try {
+      const blob = new Blob([jsonBody], { type: 'application/json' });
+      if (navigator.sendBeacon('/api/storage/state', blob)) {
+        return;
+      }
+    } catch {
+      // fall through to fetch keepalive
+    }
+  }
+
+  void fetch('/api/storage/state', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: jsonBody,
+    ...(keepalive ? { keepalive: true } : {}),
+  }).catch(() => {});
+}
+
+export function flushWorkspaceSettingsToSqlite(): void {
+  if (
+    pendingSettingsValues.size === 0 &&
+    pendingSettingTimers.size === 0 &&
+    pendingMaxWaitTimers.size === 0
+  ) {
+    return;
+  }
+
+  for (const timer of pendingSettingTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingSettingTimers.clear();
+
+  for (const timer of pendingMaxWaitTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingMaxWaitTimers.clear();
+
+  if (pendingSettingsValues.size === 0) return;
+  const batch: Record<string, unknown> = {};
+  for (const [key, value] of pendingSettingsValues.entries()) {
+    batch[key] = value;
+  }
+  pendingSettingsValues.clear();
+  sendSettingsBatch(batch, true);
+}
+
+function ensureUnloadFlushRegistered(): void {
+  if (
+    hasRegisteredUnloadFlush ||
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function'
+  ) {
+    return;
+  }
+  hasRegisteredUnloadFlush = true;
+
+  window.addEventListener('pagehide', flushWorkspaceSettingsToSqlite);
+  window.addEventListener('beforeunload', flushWorkspaceSettingsToSqlite);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushWorkspaceSettingsToSqlite();
+      }
     });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return {
-      settings:
-        data?.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)
-          ? (data.settings as Record<string, unknown>)
-          : {},
-      galleryMeta:
-        data?.galleryMeta &&
-        typeof data.galleryMeta === 'object' &&
-        !Array.isArray(data.galleryMeta)
-          ? (data.galleryMeta as Record<string, SqliteGalleryMetaEntry>)
-          : {},
-      albums: Array.isArray(data?.albums) ? (data.albums as VirtualAlbum[]) : [],
-    };
-  } catch {
-    return null;
   }
 }
 
-export function saveWorkspaceSettingToSqlite(key: string, value: unknown, delayMs = 150): void {
+export async function fetchWorkspaceStateFromSqlite(
+  options?: { forceFresh?: boolean }
+): Promise<SqliteWorkspaceState | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  ensureUnloadFlushRegistered();
+
+  if (workspaceStateInFlight && !options?.forceFresh) {
+    return workspaceStateInFlight;
+  }
+
+  const run = async (): Promise<SqliteWorkspaceState | null> => {
+    try {
+      const res = await fetch('/api/storage/state', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const settings =
+        data?.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)
+          ? (data.settings as Record<string, unknown>)
+          : {};
+      cachedSettingsMap = { ...settings };
+      return {
+        settings,
+        galleryMeta:
+          data?.galleryMeta &&
+          typeof data.galleryMeta === 'object' &&
+          !Array.isArray(data.galleryMeta)
+            ? (data.galleryMeta as Record<string, SqliteGalleryMetaEntry>)
+            : {},
+        albums: Array.isArray(data?.albums) ? (data.albums as VirtualAlbum[]) : [],
+      };
+    } catch {
+      return null;
+    } finally {
+      workspaceStateInFlight = null;
+    }
+  };
+
+  workspaceStateInFlight = run();
+  return workspaceStateInFlight;
+}
+
+export function saveWorkspaceSettingToSqlite(
+  key: string,
+  value: unknown,
+  delayMs = 150,
+  maxWaitMs = 900
+): void {
   if (typeof fetch !== 'function' || typeof window === 'undefined') return;
-  const existingTimer = pendingSettingTimers.get(key);
-  if (existingTimer) clearTimeout(existingTimer);
+  ensureUnloadFlushRegistered();
 
-  const timer = setTimeout(() => {
-    pendingSettingTimers.delete(key);
-    void fetch('/api/storage/state', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key, value }),
-    }).catch(() => {});
-  }, delayMs);
+  cachedSettingsMap[key] = value;
 
+  if (delayMs <= 0) {
+    clearTimersForKey(key);
+    pendingSettingsValues.delete(key);
+    sendSettingsBatch({ [key]: value }, false);
+    return;
+  }
+
+  const existingDebounce = pendingSettingTimers.get(key);
+  if (existingDebounce) clearTimeout(existingDebounce);
+
+  pendingSettingsValues.set(key, value);
+
+  const commitKey = () => {
+    clearTimersForKey(key);
+    const valToSend = pendingSettingsValues.has(key) ? pendingSettingsValues.get(key) : value;
+    pendingSettingsValues.delete(key);
+    sendSettingsBatch({ [key]: valToSend }, false);
+  };
+
+  const timer = setTimeout(commitKey, delayMs);
   pendingSettingTimers.set(key, timer);
+
+  if (maxWaitMs > delayMs && !pendingMaxWaitTimers.has(key)) {
+    const mwTimer = setTimeout(commitKey, maxWaitMs);
+    pendingMaxWaitTimers.set(key, mwTimer);
+  }
+}
+
+export function saveWorkspaceSettingsBatchToSqlite(
+  entries: Record<string, unknown>,
+  delayMs = 120
+): void {
+  for (const [k, v] of Object.entries(entries)) {
+    saveWorkspaceSettingToSqlite(k, v, delayMs);
+  }
+}
+
+export function deleteWorkspaceSettingsFromSqlite(keys: string[]): void {
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || keys.length === 0) return;
+  ensureUnloadFlushRegistered();
+
+  for (const key of keys) {
+    clearTimersForKey(key);
+    pendingSettingsValues.delete(key);
+    delete cachedSettingsMap[key];
+  }
+
+  void fetch('/api/storage/state', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keys }),
+  }).catch(() => {});
 }
 
 export async function fetchGalleryMetaFromSqlite(
@@ -125,6 +302,7 @@ export function saveGalleryMetaEntriesToSqlite(
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ entries }),
+    keepalive: true,
   }).catch(() => {});
 }
 
@@ -287,6 +465,8 @@ export async function restoreSqliteBackupJson(
   if (!res.ok || !data?.result) {
     throw new Error(String(data?.error || 'Could not restore SQLite backup.'));
   }
+  // Refresh cached SQLite settings after restore
+  void fetchWorkspaceStateFromSqlite({ forceFresh: true });
   return {
     result: data.result as WorkspaceBackupRestoreResult,
     stats: data.stats as WorkspaceStorageStats,
@@ -306,5 +486,251 @@ export async function searchWorkspaceSqlite(
   if (!res.ok) return [];
   const data = await res.json();
   return Array.isArray(data?.results) ? (data.results as WorkspaceSearchResult[]) : [];
+}
+
+export interface PixelBlastDeck {
+  id: string;
+  name: string;
+  sortOrder: number;
+  cardCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SqlitePixelBlastCardMeta {
+  id: string;
+  deckId: string;
+  title: string;
+  sourceLabel: string;
+  sourceKind: 'curated' | 'capture' | 'tray' | 'upload';
+  filename: string;
+  url: string;
+  thumbnailUrl: string;
+  width?: number;
+  height?: number;
+  sortOrder: number;
+  createdAt: number;
+}
+
+export async function fetchPixelBlastDecksAndCardsFromSqlite(): Promise<{
+  decks: PixelBlastDeck[];
+  cards: SqlitePixelBlastCardMeta[];
+} | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  try {
+    const res = await fetch('/api/storage/pixel-blast-decks', {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      decks: Array.isArray(data?.decks) ? (data.decks as PixelBlastDeck[]) : [],
+      cards: Array.isArray(data?.cards) ? (data.cards as SqlitePixelBlastCardMeta[]) : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function createPixelBlastDeckInSqlite(
+  name: string
+): Promise<{ deck: PixelBlastDeck; decks: PixelBlastDeck[] }> {
+  const res = await fetch('/api/storage/pixel-blast-decks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.deck) {
+    throw new Error(String(data?.error || 'Could not create deck.'));
+  }
+  return {
+    deck: data.deck as PixelBlastDeck,
+    decks: Array.isArray(data?.decks) ? (data.decks as PixelBlastDeck[]) : [data.deck as PixelBlastDeck],
+  };
+}
+
+export async function renamePixelBlastDeckInSqlite(
+  id: string,
+  name: string
+): Promise<{ deck: PixelBlastDeck; decks: PixelBlastDeck[] }> {
+  const res = await fetch('/api/storage/pixel-blast-decks', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, name }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.deck) {
+    throw new Error(String(data?.error || 'Could not rename deck.'));
+  }
+  return {
+    deck: data.deck as PixelBlastDeck,
+    decks: Array.isArray(data?.decks) ? (data.decks as PixelBlastDeck[]) : [],
+  };
+}
+
+export async function deletePixelBlastDeckInSqlite(id: string): Promise<{
+  deleted: boolean;
+  decks: PixelBlastDeck[];
+  cards: SqlitePixelBlastCardMeta[];
+}> {
+  const res = await fetch(
+    `/api/storage/pixel-blast-decks?id=${encodeURIComponent(id.trim())}`,
+    { method: 'DELETE' }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(String(data?.error || 'Could not delete deck.'));
+  }
+  return {
+    deleted: Boolean(data?.deleted),
+    decks: Array.isArray(data?.decks) ? (data.decks as PixelBlastDeck[]) : [],
+    cards: Array.isArray(data?.cards) ? (data.cards as SqlitePixelBlastCardMeta[]) : [],
+  };
+}
+
+export async function fetchPixelBlastCardsFromSqlite(
+  deckId?: string
+): Promise<SqlitePixelBlastCardMeta[] | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  try {
+    const query = deckId ? `?deckId=${encodeURIComponent(deckId.trim())}` : '';
+    const res = await fetch(`/api/storage/pixel-blast-cards${query}`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.cards) ? (data.cards as SqlitePixelBlastCardMeta[]) : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function savePixelBlastCardFilesToSqlite(
+  entries: Array<{
+    id: string;
+    deckId?: string;
+    file: Blob;
+    title: string;
+    sourceLabel: string;
+    sourceKind: 'curated' | 'capture' | 'tray' | 'upload';
+    filename: string;
+    width?: number;
+    height?: number;
+  }>,
+  deckId?: string
+): Promise<SqlitePixelBlastCardMeta[] | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || entries.length === 0) {
+    return null;
+  }
+  try {
+    const form = new FormData();
+    if (deckId) form.append('deckId', deckId);
+    const meta = entries.map((e) => ({
+      id: e.id,
+      ...(e.deckId || deckId ? { deckId: e.deckId || deckId } : {}),
+      title: e.title,
+      sourceLabel: e.sourceLabel,
+      sourceKind: e.sourceKind,
+      filename: e.filename,
+      ...(typeof e.width === 'number' && e.width > 0 ? { width: e.width } : {}),
+      ...(typeof e.height === 'number' && e.height > 0 ? { height: e.height } : {}),
+    }));
+    form.append('meta', JSON.stringify(meta));
+    for (const e of entries) {
+      form.append('files', e.file, e.filename);
+    }
+    const res = await fetch('/api/storage/pixel-blast-cards', {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.cards) ? (data.cards as SqlitePixelBlastCardMeta[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePixelBlastUrlCardToSqlite(input: {
+  id: string;
+  deckId?: string;
+  title: string;
+  sourceLabel: string;
+  sourceKind: 'curated' | 'capture' | 'tray' | 'upload';
+  filename: string;
+  url: string;
+  width?: number;
+  height?: number;
+}): Promise<SqlitePixelBlastCardMeta[] | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  try {
+    const res = await fetch('/api/storage/pixel-blast-cards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ card: input }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.cards) ? (data.cards as SqlitePixelBlastCardMeta[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function reorderPixelBlastCardsInSqlite(
+  orderedIds: string[],
+  deckId?: string
+): Promise<SqlitePixelBlastCardMeta[] | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  try {
+    const res = await fetch('/api/storage/pixel-blast-cards', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderedIds, ...(deckId ? { deckId } : {}) }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.cards) ? (data.cards as SqlitePixelBlastCardMeta[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function movePixelBlastCardToDeckInSqlite(
+  cardId: string,
+  targetDeckId: string
+): Promise<{ cards: SqlitePixelBlastCardMeta[]; decks: PixelBlastDeck[] } | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  try {
+    const res = await fetch('/api/storage/pixel-blast-cards', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cardId, targetDeckId }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      cards: Array.isArray(data?.cards) ? (data.cards as SqlitePixelBlastCardMeta[]) : [],
+      decks: Array.isArray(data?.decks) ? (data.decks as PixelBlastDeck[]) : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function deletePixelBlastCardFromSqlite(id: string): Promise<boolean> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || !id.trim()) return false;
+  try {
+    const res = await fetch(
+      `/api/storage/pixel-blast-cards?id=${encodeURIComponent(id.trim())}`,
+      { method: 'DELETE' }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 

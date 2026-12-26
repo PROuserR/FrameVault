@@ -14,6 +14,8 @@ import {
   detectComfyPipelineFromModel,
   injectUiControlsIntoComfyGraph,
 } from '@/utils/image-gen/comfyWorkflowUtils';
+import { saveWorkspaceSettingToSqlite } from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 
 export type ImageGenBackendType =
   | 'gemini'
@@ -673,6 +675,7 @@ export function saveImageGenSettings(
     } catch {
       // ignore quota errors
     }
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenSettings, sanitized, 120);
   }
   return sanitized;
 }

@@ -417,3 +417,129 @@ export function sanitizeBackupPayload(raw: unknown): {
   return { settings, galleryMeta, albums, albumItems, skippedEntries };
 }
 
+export const MAX_PIXEL_BLAST_CARD_BYTES = 10 * 1024 * 1024; // 10 MB per image card
+export const MAX_PIXEL_BLAST_CARDS = 48; // per deck
+export const MAX_PIXEL_BLAST_DECKS = 24;
+export const MAX_PIXEL_BLAST_DECK_NAME_LENGTH = 48;
+export const DEFAULT_PIXEL_BLAST_DECK_ID = 'default';
+export const DEFAULT_PIXEL_BLAST_DECK_NAME = 'Main Deck';
+export const ALLOWED_PIXEL_BLAST_CARD_ID_RE = /^[a-zA-Z0-9_:-]{1,120}$/;
+export const ALLOWED_PIXEL_BLAST_DECK_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export const SAFE_PIXEL_BLAST_IMAGE_MIMES = new Set<string>([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+export interface PixelBlastDeckRecord {
+  id: string;
+  name: string;
+  sortOrder: number;
+  cardCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PixelBlastSavedCardMeta {
+  id: string;
+  deckId: string;
+  title: string;
+  sourceLabel: string;
+  sourceKind: 'curated' | 'capture' | 'tray' | 'upload';
+  filename: string;
+  url: string;
+  thumbnailUrl: string;
+  width?: number;
+  height?: number;
+  sortOrder: number;
+  createdAt: number;
+}
+
+export interface PixelBlastSavedCardInput {
+  id: string;
+  deckId?: string;
+  title?: string;
+  sourceLabel?: string;
+  sourceKind?: 'curated' | 'capture' | 'tray' | 'upload';
+  filename?: string;
+  mimeType?: string;
+  imageBytes?: Uint8Array | null;
+  externalUrl?: string;
+  width?: number;
+  height?: number;
+}
+
+export function isValidPixelBlastCardId(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return ALLOWED_PIXEL_BLAST_CARD_ID_RE.test(trimmed) && !FORBIDDEN_KEYS.has(trimmed);
+}
+
+export function isValidPixelBlastDeckId(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return ALLOWED_PIXEL_BLAST_DECK_ID_RE.test(trimmed) && !FORBIDDEN_KEYS.has(trimmed);
+}
+
+export function normalizePixelBlastDeckId(raw: unknown): string {
+  return isValidPixelBlastDeckId(raw) ? raw.trim() : DEFAULT_PIXEL_BLAST_DECK_ID;
+}
+
+export function sanitizePixelBlastDeckName(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, MAX_PIXEL_BLAST_DECK_NAME_LENGTH);
+}
+
+export function normalizeSafePixelBlastMime(rawMime: unknown, filename?: string): string | null {
+  const clean = String(rawMime || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (clean === 'image/jpg') return 'image/jpeg';
+  if (SAFE_PIXEL_BLAST_IMAGE_MIMES.has(clean)) return clean;
+
+  if (!clean && filename) {
+    const lower = filename.toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.avif')) return 'image/avif';
+  }
+  return null;
+}
+
+export function isSafePixelBlastExternalUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2000) return false;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return true;
+  }
+  // Safe relative path (block protocol-relative //evil.com)
+  return trimmed.startsWith('/') && !trimmed.startsWith('//');
+}
+
+export function parsePixelBlastDataUrl(
+  rawUrl: unknown
+): { mimeType: string; bytes: Uint8Array } | null {
+  if (typeof rawUrl !== 'string') return null;
+  const match = rawUrl
+    .trim()
+    .match(/^data:(image\/(?:jpeg|jpg|png|webp|gif|avif));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  const mimeType = normalizeSafePixelBlastMime(match[1]);
+  if (!mimeType) return null;
+  const buf = Buffer.from(match[2], 'base64');
+  if (buf.byteLength === 0 || buf.byteLength > MAX_PIXEL_BLAST_CARD_BYTES) {
+    return null;
+  }
+  return { mimeType, bytes: new Uint8Array(buf) };
+}
+
+

@@ -9,6 +9,8 @@ import {
   clampVolume,
   type VideoFitMode,
 } from '@/utils/media/videoPlayerLogic';
+import { saveWorkspaceSettingToSqlite } from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 
 export const PLAYER_PREFS_STORAGE_KEY = 'fv_player_prefs_v1';
 export const PLAYER_POSITIONS_STORAGE_KEY = 'fv_player_positions_v1';
@@ -168,6 +170,12 @@ export function savePlayerPreferences(
   const current = loadPlayerPreferences(s);
   const merged = sanitizePlayerPreferences({ ...current, ...patch });
   safeWriteJson(s, PLAYER_PREFS_STORAGE_KEY, merged);
+  if (
+    typeof window !== 'undefined' &&
+    (!storage || storage === window.localStorage)
+  ) {
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.playerPrefs, merged, 150);
+  }
   return merged;
 }
 
@@ -215,6 +223,12 @@ export function savePlaybackPosition(
     if (mediaKey in map) {
       delete map[mediaKey];
       safeWriteJson(s, PLAYER_POSITIONS_STORAGE_KEY, map);
+      if (
+        typeof window !== 'undefined' &&
+        (!storage || storage === window.localStorage)
+      ) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.playerPositions, map, 500);
+      }
     }
     return;
   }
@@ -235,6 +249,12 @@ export function savePlaybackPosition(
   }
 
   safeWriteJson(s, PLAYER_POSITIONS_STORAGE_KEY, map);
+  if (
+    typeof window !== 'undefined' &&
+    (!storage || storage === window.localStorage)
+  ) {
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.playerPositions, map, 500);
+  }
 }
 
 export function clearPlaybackPosition(mediaKey: string, storage?: StorageLike | null): void {
@@ -245,6 +265,12 @@ export function clearPlaybackPosition(mediaKey: string, storage?: StorageLike | 
   if (mediaKey in map) {
     delete map[mediaKey];
     safeWriteJson(s, PLAYER_POSITIONS_STORAGE_KEY, map);
+    if (
+      typeof window !== 'undefined' &&
+      (!storage || storage === window.localStorage)
+    ) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.playerPositions, map, 250);
+    }
   }
 }
 
@@ -351,6 +377,12 @@ export function saveMediaMarker(
   }
 
   safeWriteJson(s, PLAYER_MARKERS_STORAGE_KEY, map);
+  if (
+    typeof window !== 'undefined' &&
+    (!storage || storage === window.localStorage)
+  ) {
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.playerMarkers, map, 200);
+  }
   return next;
 }
 
@@ -370,6 +402,12 @@ export function deleteMediaMarker(
     map[mediaKey] = next;
   }
   safeWriteJson(s, PLAYER_MARKERS_STORAGE_KEY, map);
+  if (
+    typeof window !== 'undefined' &&
+    (!storage || storage === window.localStorage)
+  ) {
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.playerMarkers, map, 200);
+  }
   return next;
 }
 

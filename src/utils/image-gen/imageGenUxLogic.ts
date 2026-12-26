@@ -5,6 +5,8 @@
 
 import type { ImageGenStyleIntensity } from '@/utils/image-gen/imageGenStyles';
 import type { ImageGenBackendType, ImageGenGenerationMode, ImageGenRequestParams } from '@/utils/image-gen/localImageGenConfig';
+import { saveWorkspaceSettingToSqlite } from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 
 export type ImageGenUiMode = 'simple' | 'pro';
 
@@ -149,6 +151,9 @@ export function writeImageGenUiMode(
     storage?.setItem(IMAGE_GEN_UI_MODE_STORAGE_KEY, mode);
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new CustomEvent<ImageGenUiMode>(IMAGE_GEN_UI_MODE_EVENT, { detail: mode }));
+      if (!storage || storage === window.localStorage) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenUiMode, mode, 100);
+      }
     }
   } catch {
     // ignore storage errors
@@ -236,11 +241,18 @@ export function writePromptHistory(
   storage: StorageLike | null | undefined,
   entries: PromptHistoryEntry[]
 ): void {
+  const sliced = entries.slice(0, MAX_PROMPT_HISTORY_ENTRIES);
   try {
     storage?.setItem(
       IMAGE_GEN_PROMPT_HISTORY_STORAGE_KEY,
-      JSON.stringify(entries.slice(0, MAX_PROMPT_HISTORY_ENTRIES))
+      JSON.stringify(sliced)
     );
+    if (
+      typeof window !== 'undefined' &&
+      (!storage || storage === window.localStorage)
+    ) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenPromptHistory, sliced, 180);
+    }
   } catch {
     // ignore storage errors
   }

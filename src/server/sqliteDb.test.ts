@@ -366,3 +366,189 @@ test('SQLite backup export, restore (merge & replace), stats, and global search 
   }
 });
 
+test('SQLite stores binary Pixel Blast image cards, persists custom order, deletes, and rejects SVG', () => {
+  const store = createSqliteStore(':memory:');
+  try {
+    const samplePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    const sampleJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 5, 6, 7, 8]);
+
+    // SVG mime must be blocked for inline binary serving safety
+    assert.throws(
+      () =>
+        store.upsertPixelBlastCards([
+          {
+            id: 'card_svg_blocked',
+            title: 'Bad SVG',
+            filename: 'bad.svg',
+            mimeType: 'image/svg+xml',
+            imageBytes: new Uint8Array([60, 115, 118, 103, 62]),
+          },
+        ]),
+      (err: unknown) => err instanceof SqliteAuthError && err.status === 400
+    );
+
+    const saved = store.upsertPixelBlastCards([
+      {
+        id: 'card_1',
+        title: 'First Art',
+        sourceLabel: 'Uploaded Image',
+        sourceKind: 'upload',
+        filename: 'first.png',
+        mimeType: 'image/png',
+        imageBytes: samplePng,
+        width: 800,
+        height: 600,
+      },
+      {
+        id: 'card_2',
+        title: 'Second Art',
+        sourceLabel: 'Uploaded Image',
+        sourceKind: 'upload',
+        filename: 'second.jpg',
+        mimeType: 'image/jpeg',
+        imageBytes: sampleJpg,
+        width: 1200,
+        height: 900,
+      },
+    ]);
+    assert.equal(saved.length, 2);
+    assert.deepEqual(
+      saved.map((c) => c.id),
+      ['card_1', 'card_2']
+    );
+    assert.equal(saved[0].url, '/api/storage/pixel-blast-cards/card_1');
+
+    // Binary retrieval matches exact bytes and MIME
+    const bin = store.getPixelBlastCardBinary('card_1');
+    assert.equal(bin?.mimeType, 'image/png');
+    assert.deepEqual(Array.from(bin?.bytes || []), Array.from(samplePng));
+
+    // Adding a third card places it at the front without overwriting existing cards
+    const afterThird = store.upsertPixelBlastCards([
+      {
+        id: 'card_3',
+        title: 'Remote Art',
+        sourceLabel: 'Capture Studio',
+        sourceKind: 'capture',
+        filename: 'remote.jpg',
+        externalUrl: 'https://example.com/art.jpg',
+      },
+    ]);
+    assert.deepEqual(
+      afterThird.map((c) => c.id),
+      ['card_3', 'card_1', 'card_2']
+    );
+    assert.equal(afterThird[0].url, 'https://example.com/art.jpg');
+
+    // Reorder persists custom order across fresh queries
+    const reordered = store.reorderPixelBlastCards(['card_2', 'card_3', 'card_1']);
+    assert.deepEqual(
+      reordered.map((c) => c.id),
+      ['card_2', 'card_3', 'card_1']
+    );
+    assert.deepEqual(
+      store.listPixelBlastCards().map((c) => c.id),
+      ['card_2', 'card_3', 'card_1']
+    );
+
+    // Delete removes target card cleanly
+    assert.equal(store.deletePixelBlastCard('card_3'), true);
+    assert.deepEqual(
+      store.listPixelBlastCards().map((c) => c.id),
+      ['card_2', 'card_1']
+    );
+  } finally {
+    store.close();
+  }
+});
+
+test('SQLite manages multiple Pixel Blast image decks with independent card order, moves, and cascade deletes', () => {
+  const store = createSqliteStore(':memory:');
+  try {
+    const initialDecks = store.listPixelBlastDecks();
+    assert.equal(initialDecks.length, 1);
+    assert.equal(initialDecks[0].id, 'default');
+    assert.equal(initialDecks[0].name, 'Main Deck');
+
+    // Cannot delete the sole remaining deck
+    assert.throws(
+      () => store.deletePixelBlastDeck('default'),
+      (err: unknown) => err instanceof SqliteAuthError && err.status === 400
+    );
+
+    const portraits = store.createPixelBlastDeck('Portraits');
+    const landscapes = store.createPixelBlastDeck('Landscapes');
+    assert.equal(store.listPixelBlastDecks().length, 3);
+
+    const renamed = store.renamePixelBlastDeck(portraits.id, 'Editorial Portraits');
+    assert.equal(renamed?.name, 'Editorial Portraits');
+
+    const samplePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    store.upsertPixelBlastCards([
+      {
+        id: 'card_main_1',
+        deckId: 'default',
+        title: 'Main One',
+        filename: 'm1.png',
+        mimeType: 'image/png',
+        imageBytes: samplePng,
+      },
+      {
+        id: 'card_port_1',
+        deckId: portraits.id,
+        title: 'Portrait One',
+        filename: 'p1.png',
+        mimeType: 'image/png',
+        imageBytes: samplePng,
+      },
+      {
+        id: 'card_port_2',
+        deckId: portraits.id,
+        title: 'Portrait Two',
+        filename: 'p2.png',
+        mimeType: 'image/png',
+        imageBytes: samplePng,
+      },
+    ]);
+
+    assert.equal(store.listPixelBlastCards('default').length, 1);
+    assert.equal(store.listPixelBlastCards(portraits.id).length, 2);
+
+    // Reordering Portraits must not affect Main Deck
+    store.reorderPixelBlastCards(['card_port_2', 'card_port_1'], portraits.id);
+    assert.deepEqual(
+      store.listPixelBlastCards(portraits.id).map((c) => c.id),
+      ['card_port_2', 'card_port_1']
+    );
+    assert.deepEqual(
+      store.listPixelBlastCards('default').map((c) => c.id),
+      ['card_main_1']
+    );
+
+    // Move a card from Portraits into Landscapes
+    store.movePixelBlastCardToDeck('card_port_2', landscapes.id);
+    assert.deepEqual(
+      store.listPixelBlastCards(portraits.id).map((c) => c.id),
+      ['card_port_1']
+    );
+    assert.deepEqual(
+      store.listPixelBlastCards(landscapes.id).map((c) => c.id),
+      ['card_port_2']
+    );
+
+    // Deleting Portraits removes its remaining cards but keeps Main Deck & Landscapes intact
+    const afterDelete = store.deletePixelBlastDeck(portraits.id);
+    assert.equal(afterDelete.deleted, true);
+    assert.deepEqual(
+      afterDelete.decks.map((d) => d.id),
+      ['default', landscapes.id]
+    );
+    assert.equal(store.listPixelBlastCards('default').length, 1);
+    assert.equal(store.listPixelBlastCards(landscapes.id).length, 1);
+    assert.equal(store.getPixelBlastCardBinary('card_port_1'), null);
+  } finally {
+    store.close();
+  }
+});
+
+

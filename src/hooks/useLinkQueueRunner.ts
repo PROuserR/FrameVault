@@ -38,6 +38,11 @@ import {
   triggerTextDownload,
 } from '@/utils/scraper/downloader';
 import {
+  fetchWorkspaceStateFromSqlite,
+  saveWorkspaceSettingToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
+import {
   downloadCompressedArchiveWithProgress,
   type ResumableArchiveState,
 } from '@/utils/scraper/archiveDownloader';
@@ -114,19 +119,63 @@ export function useLinkQueueRunner({
   const linkQueueItemsRef = useRef<LinkQueueItem[]>([]);
   const taskGalleriesRef = useRef<Record<string, ScrapedImage[]>>({});
 
+  const skipNextLinkQueueSaveRef = useRef(false);
+
   useEffect(() => {
-    setLinkQueueItems(loadPersistedLinkQueue());
-    setLinkQueueHydrated(true);
+    const localItems = loadPersistedLinkQueue();
+    setLinkQueueItems(localItems);
     setLinkQueueSupportsFolderPicker(
       typeof window !== 'undefined' && typeof (window as any).showDirectoryPicker === 'function'
     );
+
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite()
+      .then((state) => {
+        if (cancelled) return;
+        const rawRemote = state?.settings?.[SQLITE_KV_KEYS.linkQueue];
+        if (Array.isArray(rawRemote)) {
+          const normalized = rawRemote
+            .filter(
+              (entry): entry is LinkQueueItem =>
+                Boolean(entry) &&
+                typeof (entry as LinkQueueItem).id === 'string' &&
+                typeof (entry as LinkQueueItem).url === 'string'
+            )
+            .map((entry) => ({
+              ...entry,
+              status:
+                entry.status === 'extracting' || entry.status === 'downloading'
+                  ? ('pending' as const)
+                  : entry.status || ('pending' as const),
+              progressDetail: undefined,
+            }));
+          skipNextLinkQueueSaveRef.current = true;
+          setLinkQueueItems(normalized);
+          savePersistedLinkQueue(normalized);
+        }
+        setLinkQueueHydrated(true);
+      })
+      .catch(() => {
+        if (!cancelled) setLinkQueueHydrated(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     linkQueueItemsRef.current = linkQueueItems;
-    if (linkQueueHydrated) {
-      savePersistedLinkQueue(linkQueueItems);
+    if (!linkQueueHydrated) return;
+    if (skipNextLinkQueueSaveRef.current) {
+      skipNextLinkQueueSaveRef.current = false;
+      return;
     }
+    savePersistedLinkQueue(linkQueueItems);
+    saveWorkspaceSettingToSqlite(
+      SQLITE_KV_KEYS.linkQueue,
+      linkQueueItems.slice(0, 500).map((item) => ({ ...item, progressDetail: undefined }))
+    );
   }, [linkQueueItems, linkQueueHydrated]);
 
   useEffect(() => {

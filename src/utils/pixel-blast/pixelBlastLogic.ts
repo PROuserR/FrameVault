@@ -13,6 +13,9 @@
  *  -1  -> revealed (exposes the hidden image beneath)
  */
 
+import { saveWorkspaceSettingToSqlite } from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
+
 export type PixelBlastCell = 0 | 1 | -1;
 export type PixelBlastBoard = PixelBlastCell[][];
 export type PixelBlastGridSize = 12 | 16 | 20;
@@ -735,6 +738,12 @@ export function writePixelBlastRecords(
       target.setItem(PIXEL_BLAST_STORAGE_KEY, JSON.stringify(clean));
     } catch {
       // ignore storage quota errors
+    }
+    if (
+      typeof window !== 'undefined' &&
+      (!storage || storage === (window.localStorage as unknown))
+    ) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.pixelBlastRecords, clean, 120);
     }
   }
   return clean;

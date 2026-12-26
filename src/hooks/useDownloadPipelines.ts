@@ -37,11 +37,18 @@ import { buildOutputFilename } from '@/utils/editor/imageTransformLogic';
 import {
   clearPausedArchiveStorage,
   clearPausedDirectSaveStorage,
+  PAUSED_ARCHIVE_STORAGE_KEY,
+  PAUSED_DIRECT_STORAGE_KEY,
   readPausedArchiveFromStorage,
   readPausedDirectSaveFromStorage,
   writePausedArchiveToStorage,
   writePausedDirectSaveToStorage,
 } from '@/utils/core/workspaceTransferHelpers';
+import {
+  deleteWorkspaceSettingsFromSqlite,
+  saveWorkspaceSettingToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 import type { NotificationInput } from '@/utils/core/notificationLogic';
 
 export interface ChecksumModalState {
@@ -105,6 +112,7 @@ export function useDownloadPipelines({
 
   const clearPersistedDirectPause = useCallback(() => {
     clearPausedDirectSaveStorage(typeof window !== 'undefined' ? window.localStorage : null);
+    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.pausedDirectSave]);
   }, []);
 
   const persistDirectPause = useCallback(
@@ -115,22 +123,28 @@ export function useDownloadPipelines({
       rUrl: string,
       modeLabel: string
     ) => {
-      writePausedDirectSaveToStorage(
-        typeof window !== 'undefined' ? window.localStorage : null,
-        progress,
-        {
-          images: targetImages,
-          sourceUrl: srcUrl,
-          relayUrl: rUrl,
-          modeLabel,
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      writePausedDirectSaveToStorage(window.localStorage, progress, {
+        images: targetImages,
+        sourceUrl: srcUrl,
+        relayUrl: rUrl,
+        modeLabel,
+      });
+      try {
+        const raw = window.localStorage.getItem(PAUSED_DIRECT_STORAGE_KEY);
+        if (raw) {
+          saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.pausedDirectSave, JSON.parse(raw), 150);
         }
-      );
+      } catch {
+        // ignore JSON/storage errors
+      }
     },
     []
   );
 
   const clearPersistedArchivePause = useCallback(() => {
     clearPausedArchiveStorage(typeof window !== 'undefined' ? window.localStorage : null);
+    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.pausedArchive]);
   }, []);
 
   const persistArchivePause = useCallback(
@@ -144,11 +158,16 @@ export function useDownloadPipelines({
         format: ArchiveFormat;
       }
     ) => {
-      writePausedArchiveToStorage(
-        typeof window !== 'undefined' ? window.localStorage : null,
-        snapshot,
-        ctx
-      );
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      writePausedArchiveToStorage(window.localStorage, snapshot, ctx);
+      try {
+        const raw = window.localStorage.getItem(PAUSED_ARCHIVE_STORAGE_KEY);
+        if (raw) {
+          saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.pausedArchive, JSON.parse(raw), 150);
+        }
+      } catch {
+        // ignore JSON/storage errors
+      }
     },
     []
   );

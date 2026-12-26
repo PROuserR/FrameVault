@@ -12,6 +12,11 @@ import {
   type OutputFormat,
   type ResizeConfig,
 } from '@/utils/editor/imageTransformLogic';
+import {
+  deleteWorkspaceSettingsFromSqlite,
+  saveWorkspaceSettingToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 
 export interface BatchExportPreset {
   id: string;
@@ -224,6 +229,7 @@ export function saveBatchExportPresets(presets: BatchExportPreset[]): BatchExpor
     } catch {
       // ignore storage quota errors
     }
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.batchExportPresets, sanitized, 120);
   }
   const activeId = loadActiveExportPresetId();
   const activePreset = activeId ? sanitized.find((p) => p.id === activeId) || null : null;
@@ -243,6 +249,11 @@ export function setActiveExportPresetId(id: string | null): BatchExportPreset | 
       }
     } catch {
       // ignore storage restrictions
+    }
+    if (matched) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.activeExportPresetId, matched.id, 100);
+    } else {
+      deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.activeExportPresetId]);
     }
   }
   dispatchPresetsChanged(presets, matched);
@@ -273,6 +284,10 @@ export function upsertBatchExportPreset(
       }
     } catch {
       // ignore quota errors
+    }
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.batchExportPresets, next, 120);
+    if (activate) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.activeExportPresetId, saved.id, 120);
     }
   }
   const activeId = activate ? saved.id : loadActiveExportPresetId();
@@ -311,6 +326,12 @@ export function deleteBatchExportPreset(id: string): {
       }
     } catch {
       // ignore storage errors
+    }
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.batchExportPresets, finalPresets, 120);
+    if (nextActiveId) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.activeExportPresetId, nextActiveId, 120);
+    } else {
+      deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.activeExportPresetId]);
     }
   }
   const activePreset = nextActiveId

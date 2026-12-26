@@ -199,6 +199,14 @@ import {
   QUICK_LOCAL_MODEL_SUGGESTIONS,
   resolveRecommendedModelSettings,
 } from '@/utils/image-gen/imageGenModelPresets';
+import {
+  fetchWorkspaceStateFromSqlite,
+  saveWorkspaceSettingToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
+import {
+  SQLITE_KV_KEYS,
+  sanitizeImageGenDraftSnapshot,
+} from '@/utils/core/workspacePersistenceLogic';
 
 const InpaintOutpaintCanvas = dynamic(
   () => import('@/components/image-gen/InpaintOutpaintCanvas').then((m) => m.InpaintOutpaintCanvas),
@@ -427,11 +435,91 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
 
   const isOnlineBackend = isOnlineImageGenBackend(settings.backend);
   const effectiveTransport = resolveImageGenTransport(settings);
+  const hasHydratedDraftRef = useRef(false);
 
   useEffect(() => {
     setUiMode(readImageGenUiMode(window.localStorage));
     setPromptHistory(readPromptHistory(window.localStorage));
+
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite()
+      .then((ws) => {
+        if (cancelled) return;
+        if (ws?.settings) {
+          const s = ws.settings;
+          if (s.imageGenUiMode === 'simple' || s.imageGenUiMode === 'pro') {
+            setUiMode(s.imageGenUiMode);
+          }
+          if (Array.isArray(s.imageGenPromptHistory) && s.imageGenPromptHistory.length > 0) {
+            setPromptHistory(
+              (s.imageGenPromptHistory as PromptHistoryEntry[]).slice(0, 20)
+            );
+          }
+          if (s.imageGenDraft && !pendingPromptDraft && !prompt.trim()) {
+            const draft = sanitizeImageGenDraftSnapshot(s.imageGenDraft);
+            if (draft) {
+              setMode(draft.mode);
+              setImg2imgSubMode(draft.img2imgSubMode);
+              setPrompt(draft.prompt);
+              setNegativePrompt(draft.negativePrompt);
+              setWidth(draft.width);
+              setHeight(draft.height);
+              setSteps(draft.steps);
+              setCfgScale(draft.cfgScale);
+              setSampler(draft.sampler);
+              setScheduler(draft.scheduler);
+              setDenoisingStrength(draft.denoisingStrength);
+              setBatchCount(draft.batchCount);
+            }
+          }
+        }
+        hasHydratedDraftRef.current = true;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          hasHydratedDraftRef.current = true;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  useEffect(() => {
+    if (!hasHydratedDraftRef.current) return;
+    const snapshot = sanitizeImageGenDraftSnapshot({
+      mode,
+      img2imgSubMode,
+      prompt,
+      negativePrompt,
+      width,
+      height,
+      steps,
+      cfgScale,
+      sampler,
+      scheduler,
+      denoisingStrength,
+      batchCount,
+      updatedAt: Date.now(),
+    });
+    if (snapshot) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenDraft, snapshot, 350, 900);
+    }
+  }, [
+    mode,
+    img2imgSubMode,
+    prompt,
+    negativePrompt,
+    width,
+    height,
+    steps,
+    cfgScale,
+    sampler,
+    scheduler,
+    denoisingStrength,
+    batchCount,
+  ]);
 
   useEffect(() => {
     queuedJobsRef.current = queuedJobs;

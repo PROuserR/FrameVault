@@ -1,4 +1,6 @@
 import { OpenAiChatMessage, stripModelThoughtBlocks } from '@/utils/assistant/gemmaCaptionLogic';
+import { saveWorkspaceSettingToSqlite } from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 
 export type LlmProviderMode = 'builtin' | 'gemini' | 'ollama' | 'openai-compat';
 export type LlmTransportMode = 'auto' | 'browser-direct' | 'server-proxy';
@@ -348,6 +350,7 @@ export function saveCustomLlmSettings(settings: CustomLlmSettings): CustomLlmSet
     } catch {
       // ignore storage quota errors
     }
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.customLlmSettings, sanitized, 120);
   }
   return sanitized;
 }

@@ -20,6 +20,13 @@ import {
   fetchWorkspaceStateFromSqlite,
   saveWorkspaceSettingToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
+import {
+  SQLITE_KV_KEYS,
+  sanitizeCaptureSessionSnapshot,
+  sanitizeImagesForSqliteSnapshot,
+  sanitizeTabIdForSqlite,
+  type PersistableCaptureMode,
+} from '@/utils/core/workspacePersistenceLogic';
 import { replaceGalleryMetadataCache } from '@/utils/gallery/galleryMetadataStore';
 import { Header, WorkspaceTabId } from '@/components/layout/Header';
 import { StudioSidebar } from '@/components/layout/StudioSidebar';
@@ -50,29 +57,53 @@ import {
 import { fetchApiJson } from '@/utils/core/safeFetchJson';
 import { tryCaptureBrowserPreviewDataUrl } from '@/utils/core/clientImageCache';
 import {
+  ACTIVE_EXPORT_PRESET_STORAGE_KEY,
+  BATCH_EXPORT_PRESETS_EVENT,
+  BATCH_EXPORT_PRESETS_STORAGE_KEY,
+  BatchExportPreset,
+  BatchExportPresetsEventDetail,
+  getActiveExportPreset,
+  sanitizeBatchExportPreset,
+  setActiveExportPresetId,
+} from '@/utils/editor/batchExportPresets';
+import {
+  CUSTOM_LLM_SETTINGS_EVENT,
+  CUSTOM_LLM_STORAGE_KEY,
   loadCustomLlmSettings,
+  sanitizeCustomLlmSettings,
   saveCustomLlmSettings,
   usesCustomEndpointLlm,
+  type CustomLlmSettings,
 } from '@/utils/assistant/customLlmConfig';
 import {
   ensureImageDataUrlInBrowser,
   scanHumanFaceWithCustomLlm,
 } from '@/utils/assistant/customLlmClient';
 import {
-  BATCH_EXPORT_PRESETS_EVENT,
-  BatchExportPreset,
-  BatchExportPresetsEventDetail,
-  getActiveExportPreset,
-  setActiveExportPresetId,
-} from '@/utils/editor/batchExportPresets';
-import {
+  LOCAL_IMAGE_GEN_SETTINGS_EVENT,
+  LOCAL_IMAGE_GEN_STORAGE_KEY,
   loadImageGenSettings,
+  sanitizeImageGenSettings,
   saveImageGenSettings,
+  type ImageGenEndpointSettings,
 } from '@/utils/image-gen/localImageGenConfig';
 import {
+  IMAGE_GEN_PROMPT_HISTORY_STORAGE_KEY,
+  MAX_PROMPT_HISTORY_ENTRIES,
   writeImageGenUiMode,
   writeSidebarCollapsedPreference,
 } from '@/utils/image-gen/imageGenUxLogic';
+import {
+  PLAYER_MARKERS_STORAGE_KEY,
+  PLAYER_POSITIONS_STORAGE_KEY,
+  PLAYER_PREFS_STORAGE_KEY,
+} from '@/utils/media/mediaPlayerState';
+import { PIXEL_BLAST_STORAGE_KEY } from '@/utils/pixel-blast/pixelBlastLogic';
+import { PIXEL_BLAST_MUSIC_STORAGE_KEY } from '@/utils/pixel-blast/pixelBlastMusicLogic';
+import {
+  PAUSED_ARCHIVE_STORAGE_KEY,
+  PAUSED_DIRECT_STORAGE_KEY,
+} from '@/utils/core/workspaceTransferHelpers';
 import {
   DEFAULT_SETUP_WIZARD_STATE,
   getSetupWizardProfile,
@@ -270,6 +301,10 @@ export default function App() {
   const faceScanAbortRef = useRef<AbortController | null>(null);
   const faceScanMapRef = useRef<Record<string, FaceScanResult>>({});
   const nestedAbortRef = useRef<AbortController | null>(null);
+  const sqliteWorkspaceHydratedRef = useRef<boolean>(false);
+  const skipNextTraySaveRef = useRef<boolean>(false);
+  const skipNextCaptureSaveRef = useRef<boolean>(false);
+  const skipNextIgMaxSaveRef = useRef<boolean>(false);
 
   const quickHandoffRef = useRef<{
     toEditor: (items: ScrapedImage[]) => void;
@@ -430,6 +465,7 @@ export default function App() {
     (nextTab: WorkspaceTabId) => {
       markTabVisited(nextTab);
       setActiveTab(nextTab);
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, nextTab, 80);
       try {
         const nextUrl = new URL(window.location.href);
         if (nextTab === 'scraper') {
@@ -505,8 +541,11 @@ export default function App() {
     void fetchWorkspaceStateFromSqlite().then((state) => {
       if (cancelled) return;
       let resolvedWizard = localWizard;
+      let restoredTab: WorkspaceTabId | null = null;
       if (state) {
         const s = state.settings;
+        const storage = typeof window !== 'undefined' ? window.localStorage : null;
+
         if (s.themeConfig && typeof s.themeConfig === 'object') {
           setThemeConfig(sanitizeStudioThemeConfig(s.themeConfig as StudioThemeConfig));
         }
@@ -519,6 +558,17 @@ export default function App() {
         if (typeof s.relayUrl === 'string') {
           setRelayUrl(s.relayUrl);
         }
+        if (
+          typeof s.instagramMaxPosts === 'number' &&
+          Number.isFinite(s.instagramMaxPosts) &&
+          s.instagramMaxPosts > 0
+        ) {
+          const nextMax = Math.min(1000, Math.round(s.instagramMaxPosts));
+          if (nextMax !== 60) {
+            skipNextIgMaxSaveRef.current = true;
+            setInstagramMaxPosts(nextMax);
+          }
+        }
         if (s.setupWizard && typeof s.setupWizard === 'object') {
           const remoteWizard = sanitizeSetupWizardState(s.setupWizard);
           if (remoteWizard.updatedAt >= localWizard.updatedAt) {
@@ -527,19 +577,142 @@ export default function App() {
             writeSetupWizardState(remoteWizard);
           }
         }
+        restoredTab = sanitizeTabIdForSqlite(s.lastActiveTab);
+
+        // Restore Working Tray items from SQLite
+        const restoredTray = sanitizeImagesForSqliteSnapshot(s.workingTray, 24);
+        if (restoredTray.length > 0) {
+          skipNextTraySaveRef.current = true;
+          setTrayImages(restoredTray);
+        }
+
+        // Restore Capture Studio session results from SQLite
+        const restoredCapture = sanitizeCaptureSessionSnapshot(s.captureSession);
+        if (restoredCapture && (restoredCapture.images.length > 0 || restoredCapture.sourceUrl)) {
+          skipNextCaptureSaveRef.current = true;
+          setImages(restoredCapture.images);
+          setPageTitle(restoredCapture.pageTitle);
+          setSourceUrl(restoredCapture.sourceUrl);
+          setUnshrunkCount(restoredCapture.unshrunkCount);
+          setActiveCaptureMode(restoredCapture.activeCaptureMode);
+          setTriageMap(restoredCapture.triageMap);
+          setRatingMap(restoredCapture.ratingMap);
+        }
+
+        // Hydrate Studio preference caches from SQLite when browser storage is fresh
+        if (storage) {
+          try {
+            if (Array.isArray(s.batchExportPresets) && s.batchExportPresets.length > 0) {
+              const presets = s.batchExportPresets.map((item, idx) =>
+                sanitizeBatchExportPreset(item, `preset-sqlite-${idx + 1}`)
+              );
+              storage.setItem(BATCH_EXPORT_PRESETS_STORAGE_KEY, JSON.stringify(presets));
+              const activeId =
+                typeof s.activeExportPresetId === 'string' &&
+                presets.some((p) => p.id === s.activeExportPresetId)
+                  ? s.activeExportPresetId
+                  : null;
+              if (activeId) {
+                storage.setItem(ACTIVE_EXPORT_PRESET_STORAGE_KEY, activeId);
+              } else {
+                storage.removeItem(ACTIVE_EXPORT_PRESET_STORAGE_KEY);
+              }
+              const activePreset = activeId
+                ? presets.find((p) => p.id === activeId) || null
+                : null;
+              setActiveExportPreset(activePreset);
+              window.dispatchEvent(
+                new CustomEvent<BatchExportPresetsEventDetail>(BATCH_EXPORT_PRESETS_EVENT, {
+                  detail: { presets, activePreset },
+                })
+              );
+            } else if (typeof s.activeExportPresetId === 'string') {
+              storage.setItem(ACTIVE_EXPORT_PRESET_STORAGE_KEY, s.activeExportPresetId);
+              const matched = getActiveExportPreset();
+              if (matched) setActiveExportPreset(matched);
+            }
+
+            if (s.imageGenSettings && typeof s.imageGenSettings === 'object') {
+              const cleanImg = sanitizeImageGenSettings(
+                s.imageGenSettings as Partial<ImageGenEndpointSettings>
+              );
+              storage.setItem(LOCAL_IMAGE_GEN_STORAGE_KEY, JSON.stringify(cleanImg));
+              window.dispatchEvent(
+                new CustomEvent<ImageGenEndpointSettings>(LOCAL_IMAGE_GEN_SETTINGS_EVENT, {
+                  detail: cleanImg,
+                })
+              );
+            }
+
+            if (s.imageGenUiMode === 'simple' || s.imageGenUiMode === 'pro') {
+              writeImageGenUiMode(storage, s.imageGenUiMode);
+            }
+
+            if (Array.isArray(s.imageGenPromptHistory)) {
+              storage.setItem(
+                IMAGE_GEN_PROMPT_HISTORY_STORAGE_KEY,
+                JSON.stringify(s.imageGenPromptHistory.slice(0, MAX_PROMPT_HISTORY_ENTRIES))
+              );
+            }
+
+            if (s.customLlmSettings && typeof s.customLlmSettings === 'object') {
+              const cleanLlm = sanitizeCustomLlmSettings(
+                s.customLlmSettings as Partial<CustomLlmSettings>
+              );
+              storage.setItem(CUSTOM_LLM_STORAGE_KEY, JSON.stringify(cleanLlm));
+              window.dispatchEvent(
+                new CustomEvent<CustomLlmSettings>(CUSTOM_LLM_SETTINGS_EVENT, {
+                  detail: cleanLlm,
+                })
+              );
+            }
+
+            if (s.playerPrefs && typeof s.playerPrefs === 'object') {
+              storage.setItem(PLAYER_PREFS_STORAGE_KEY, JSON.stringify(s.playerPrefs));
+            }
+            if (s.playerPositions && typeof s.playerPositions === 'object') {
+              storage.setItem(PLAYER_POSITIONS_STORAGE_KEY, JSON.stringify(s.playerPositions));
+            }
+            if (s.playerMarkers && typeof s.playerMarkers === 'object') {
+              storage.setItem(PLAYER_MARKERS_STORAGE_KEY, JSON.stringify(s.playerMarkers));
+            }
+            if (s.pixelBlastRecords && typeof s.pixelBlastRecords === 'object') {
+              storage.setItem(PIXEL_BLAST_STORAGE_KEY, JSON.stringify(s.pixelBlastRecords));
+            }
+            if (s.pixelBlastMusic && typeof s.pixelBlastMusic === 'object') {
+              storage.setItem(PIXEL_BLAST_MUSIC_STORAGE_KEY, JSON.stringify(s.pixelBlastMusic));
+            }
+            if (s.pausedDirectSave && typeof s.pausedDirectSave === 'object') {
+              storage.setItem(PAUSED_DIRECT_STORAGE_KEY, JSON.stringify(s.pausedDirectSave));
+            }
+            if (s.pausedArchive && typeof s.pausedArchive === 'object') {
+              storage.setItem(PAUSED_ARCHIVE_STORAGE_KEY, JSON.stringify(s.pausedArchive));
+            }
+          } catch {
+            // ignore localStorage mirror errors; runtime remains backed by SQLite
+          }
+          restorePausedDownloads();
+        }
+
         replaceGalleryMetadataCache(state.galleryMeta);
       }
-      if (
-        !hasExplicitTabParam &&
-        resolvedWizard.status === 'completed' &&
-        resolvedWizard.startingTab !== 'scraper'
-      ) {
-        markTabVisited(resolvedWizard.startingTab);
-        setActiveTab(resolvedWizard.startingTab);
+
+      if (!hasExplicitTabParam) {
+        const targetTab =
+          restoredTab ||
+          (resolvedWizard.status === 'completed' && resolvedWizard.startingTab !== 'scraper'
+            ? resolvedWizard.startingTab
+            : null);
+        if (targetTab && targetTab !== 'scraper') {
+          markTabVisited(targetTab);
+          setActiveTab(targetTab);
+        }
       }
+      sqliteWorkspaceHydratedRef.current = true;
       setThemeHydrated(true);
     }).catch(() => {
       if (!cancelled) {
+        sqliteWorkspaceHydratedRef.current = true;
         setThemeHydrated(true);
       }
     });
@@ -562,7 +735,53 @@ export default function App() {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener(BATCH_EXPORT_PRESETS_EVENT, onExportPresetsChanged);
     };
-  }, [restorePausedDownloads]);
+  }, [markTabVisited, restorePausedDownloads]);
+
+  // Persist Working Tray changes into SQLite so staged images survive close/reload
+  useEffect(() => {
+    if (!sqliteWorkspaceHydratedRef.current) return;
+    if (skipNextTraySaveRef.current) {
+      skipNextTraySaveRef.current = false;
+      return;
+    }
+    saveWorkspaceSettingToSqlite(
+      SQLITE_KV_KEYS.workingTray,
+      sanitizeImagesForSqliteSnapshot(trayImages, 24),
+      220
+    );
+  }, [trayImages]);
+
+  // Persist Capture Studio results, triage flags, and star ratings into SQLite
+  useEffect(() => {
+    if (!sqliteWorkspaceHydratedRef.current) return;
+    if (skipNextCaptureSaveRef.current) {
+      skipNextCaptureSaveRef.current = false;
+      return;
+    }
+    const snapshot = sanitizeCaptureSessionSnapshot({
+      images,
+      pageTitle,
+      sourceUrl,
+      unshrunkCount,
+      activeCaptureMode: activeCaptureMode as PersistableCaptureMode,
+      triageMap,
+      ratingMap,
+      updatedAt: Date.now(),
+    });
+    if (snapshot) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.captureSession, snapshot, 300);
+    }
+  }, [images, pageTitle, sourceUrl, unshrunkCount, activeCaptureMode, triageMap, ratingMap]);
+
+  // Persist Instagram max posts preference in SQLite
+  useEffect(() => {
+    if (!sqliteWorkspaceHydratedRef.current) return;
+    if (skipNextIgMaxSaveRef.current) {
+      skipNextIgMaxSaveRef.current = false;
+      return;
+    }
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.instagramMaxPosts, instagramMaxPosts, 200);
+  }, [instagramMaxPosts]);
 
   // Sync full theme tokens, typography, radius, density & dark class after SQLite hydration
   useEffect(() => {
@@ -1296,6 +1515,7 @@ export default function App() {
       setIsSetupWizardOpen(false);
       markTabVisited(config.startingTab);
       setActiveTab(config.startingTab);
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, config.startingTab, 80);
       const profile = getSetupWizardProfile(config.profileId);
       showToast(`Applied "${profile.name}" setup preferences.`);
     },

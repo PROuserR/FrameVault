@@ -9,6 +9,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bomb,
   Bot,
+  ChevronLeft,
+  ChevronRight,
   Dices,
   Download,
   Expand,
@@ -19,13 +21,16 @@ import {
   Images,
   Maximize2,
   Minimize2,
+  Music,
   Pause,
+  Pencil,
   Play,
   Plus,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Trash2,
   Trophy,
   Upload,
   User,
@@ -40,6 +45,16 @@ import {
   type PixelBlastImageItem,
 } from '@/utils/pixel-blast/pixelBlastAssets';
 import {
+  applyCustomOrderAndExclusions,
+  filterCardsForDeck,
+  moveDeckCardByDelta,
+  moveDeckCardToTarget,
+  pickNextDeckAfterDelete,
+  pickSelectedImageForDeck,
+  removeDeckCard,
+  resolveActiveDeckId,
+} from '@/utils/pixel-blast/pixelBlastDeckLogic';
+import {
   filterFolderImageFiles,
   formatRelativeSubfolderLabel,
   getFolderRootLabel,
@@ -48,6 +63,16 @@ import {
   stripImageExtension,
 } from '@/utils/pixel-blast/pixelBlastFolderLogic';
 import { pixelBlastAudio } from '@/utils/pixel-blast/pixelBlastAudio';
+import { pixelBlastMusic } from '@/utils/pixel-blast/pixelBlastMusic';
+import {
+  DEFAULT_PIXEL_BLAST_MUSIC_PREFS,
+  PIXEL_BLAST_MUSIC_TRACKS,
+  getMusicTrackById,
+  readPixelBlastMusicPrefs,
+  writePixelBlastMusicPrefs,
+  type PixelBlastMusicPrefs,
+  type PixelBlastMusicTrackId,
+} from '@/utils/pixel-blast/pixelBlastMusicLogic';
 import {
   RIVAL_DIFFICULTY_OPTIONS,
   chooseRivalMove,
@@ -78,6 +103,24 @@ import {
   type PixelBlastMode,
   type PixelBlastRecords,
 } from '@/utils/pixel-blast/pixelBlastLogic';
+import {
+  createPixelBlastDeckInSqlite,
+  deletePixelBlastCardFromSqlite,
+  deletePixelBlastDeckInSqlite,
+  fetchPixelBlastDecksAndCardsFromSqlite,
+  fetchWorkspaceStateFromSqlite,
+  movePixelBlastCardToDeckInSqlite,
+  renamePixelBlastDeckInSqlite,
+  reorderPixelBlastCardsInSqlite,
+  savePixelBlastCardFilesToSqlite,
+  savePixelBlastUrlCardToSqlite,
+  saveWorkspaceSettingToSqlite,
+  type PixelBlastDeck,
+} from '@/utils/core/workspaceSqliteClient';
+import {
+  SQLITE_KV_KEYS,
+  sanitizePixelBlastSessionSnapshot,
+} from '@/utils/core/workspacePersistenceLogic';
 
 export interface PixelBlastIncomingImage {
   item: ScrapedImage;
@@ -184,6 +227,58 @@ function fromScrapedImage(
     width: img.width,
     height: img.height,
   };
+}
+
+const DIRECT_SQLITE_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+async function prepareImageBlobForSqlite(
+  file: Blob,
+  filename: string
+): Promise<{ blob: Blob; filename: string; width?: number; height?: number } | null> {
+  const mime = (file.type || '').toLowerCase();
+  if (DIRECT_SQLITE_IMAGE_MIMES.has(mime) && file.size > 0 && file.size <= 9_500_000) {
+    return { blob: file, filename };
+  }
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return null;
+
+  const tempUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('decode failed'));
+      el.src = tempUrl;
+    });
+    const natW = img.naturalWidth || 1024;
+    const natH = img.naturalHeight || 1024;
+    const maxDim = 2048;
+    const scale = Math.min(1, maxDim / Math.max(natW, natH));
+    const w = Math.max(1, Math.round(natW * scale));
+    const h = Math.max(1, Math.round(natH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, w, h);
+    const outBlob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/webp', 0.9)
+    );
+    if (!outBlob) return null;
+    const baseName = filename.replace(/\.[^.]+$/, '') || 'artwork';
+    return { blob: outBlob, filename: `${baseName}.webp`, width: w, height: h };
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(tempUrl);
+  }
 }
 
 function drawBeveledBlock(
@@ -297,12 +392,30 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     totalImagesRevealed: 0,
     soundEnabled: true,
   }));
+  const [musicPrefs, setMusicPrefs] = useState<PixelBlastMusicPrefs>(() => ({
+    ...DEFAULT_PIXEL_BLAST_MUSIC_PREFS,
+  }));
+  const [isMusicPreviewing, setIsMusicPreviewing] = useState(false);
   const [gameState, setGameState] = useState<PixelBlastGameState>(() => ({
     ...createInitialGameState(16, 'timed'),
     phase: 'TITLE',
   }));
   const [deckTab, setDeckTab] = useState<ImageDeckTab>('curated');
+  const [decks, setDecks] = useState<PixelBlastDeck[]>(() => [
+    { id: 'default', name: 'Main Deck', sortOrder: 0, cardCount: 0, createdAt: 0, updatedAt: 0 },
+  ]);
+  const [activeDeckId, setActiveDeckId] = useState<string>('default');
+  const [deckActionMode, setDeckActionMode] = useState<
+    'idle' | 'create' | 'rename' | 'confirm-delete'
+  >('idle');
+  const [deckNameDraft, setDeckNameDraft] = useState<string>('');
+  const [deckActionBusy, setDeckActionBusy] = useState<boolean>(false);
   const [uploadedItems, setUploadedItems] = useState<PixelBlastImageItem[]>([]);
+  const [hiddenExternalIds, setHiddenExternalIds] = useState<string[]>([]);
+  const [captureOrderIds, setCaptureOrderIds] = useState<string[]>([]);
+  const [trayOrderIds, setTrayOrderIds] = useState<string[]>([]);
+  const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
+  const [dragOverCardId, setDragOverCardId] = useState<string | null>(null);
   const [folderFiles, setFolderFiles] = useState<File[]>([]);
   const [folderMeta, setFolderMeta] = useState<{
     rootName: string;
@@ -311,7 +424,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const [activeFolderIndex, setActiveFolderIndex] = useState<number>(-1);
   const [activeFolderItem, setActiveFolderItem] = useState<PixelBlastImageItem | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string>(
-    PIXEL_BLAST_CURATED_IMAGES[0].id
+    PIXEL_BLAST_CURATED_IMAGES[0]?.id ?? ''
   );
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
   const [calloutBanner, setCalloutBanner] = useState<{
@@ -341,6 +454,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const calloutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keepAspectRatioRef = useRef<boolean>(keepAspectRatio);
   const clampedFrameRef = useRef<boolean>(false);
+  const hasHydratedSqliteRef = useRef<boolean>(false);
   const [fullStageSize, setFullStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   stateRef.current = gameState;
@@ -352,13 +466,189 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   recordsRef.current = records;
   keepAspectRatioRef.current = keepAspectRatio;
 
-  // Hydrate persisted records on client mount
+  const uploadedItemsRef = useRef<PixelBlastImageItem[]>(uploadedItems);
+  uploadedItemsRef.current = uploadedItems;
+  const activeDeckIdRef = useRef<string>(activeDeckId);
+  activeDeckIdRef.current = activeDeckId;
+
+  // Hydrate persisted records, music preferences, saved decks & image cards, and game session from localStorage + SQLite
   useEffect(() => {
     setRecords(readPixelBlastRecords());
+    setMusicPrefs(readPixelBlastMusicPrefs());
+
+    let cancelled = false;
+    void Promise.all([
+      fetchWorkspaceStateFromSqlite(),
+      fetchPixelBlastDecksAndCardsFromSqlite(),
+    ])
+      .then(([ws, deckBundle]) => {
+        if (cancelled) return;
+
+        const restoredDecks: PixelBlastDeck[] =
+          deckBundle && deckBundle.decks.length > 0
+            ? deckBundle.decks
+            : [
+                {
+                  id: 'default',
+                  name: 'Main Deck',
+                  sortOrder: 0,
+                  cardCount: 0,
+                  createdAt: 0,
+                  updatedAt: 0,
+                },
+              ];
+
+        const restoredCards: PixelBlastImageItem[] =
+          deckBundle && Array.isArray(deckBundle.cards)
+            ? deckBundle.cards.map((c) => ({
+                id: c.id,
+                deckId: c.deckId || 'default',
+                title: c.title,
+                sourceLabel: c.sourceLabel,
+                sourceKind: c.sourceKind,
+                url: c.url,
+                thumbnailUrl: c.thumbnailUrl,
+                filename: c.filename,
+                ...(typeof c.width === 'number' ? { width: c.width } : {}),
+                ...(typeof c.height === 'number' ? { height: c.height } : {}),
+              }))
+            : [];
+
+        if (ws?.settings) {
+          const s = ws.settings;
+          if (s.pixelBlastRecords && typeof s.pixelBlastRecords === 'object') {
+            const rec = s.pixelBlastRecords as Partial<PixelBlastRecords>;
+            const synced = writePixelBlastRecords({
+              topScore: Math.max(0, Math.round(Number(rec.topScore) || 0)),
+              bestLevel: Math.max(1, Math.round(Number(rec.bestLevel) || 1)),
+              totalImagesRevealed: Math.max(
+                0,
+                Math.round(Number(rec.totalImagesRevealed) || 0)
+              ),
+              soundEnabled: typeof rec.soundEnabled === 'boolean' ? rec.soundEnabled : true,
+            });
+            setRecords(synced);
+          }
+
+          if (s.pixelBlastMusic && typeof s.pixelBlastMusic === 'object') {
+            const m = s.pixelBlastMusic as Partial<PixelBlastMusicPrefs>;
+            const validTrack = PIXEL_BLAST_MUSIC_TRACKS.some((t) => t.id === m.trackId)
+              ? (m.trackId as PixelBlastMusicTrackId)
+              : DEFAULT_PIXEL_BLAST_MUSIC_PREFS.trackId;
+            const rawVol = Number(m.volume);
+            const syncedMusic = writePixelBlastMusicPrefs({
+              enabled:
+                typeof m.enabled === 'boolean'
+                  ? m.enabled
+                  : DEFAULT_PIXEL_BLAST_MUSIC_PREFS.enabled,
+              trackId: validTrack,
+              volume: Number.isFinite(rawVol)
+                ? Math.min(1, Math.max(0, rawVol))
+                : DEFAULT_PIXEL_BLAST_MUSIC_PREFS.volume,
+            });
+            setMusicPrefs(syncedMusic);
+          }
+
+          const snap =
+            lastIncomingNonceRef.current === 0 && s.pixelBlastSession
+              ? sanitizePixelBlastSessionSnapshot(s.pixelBlastSession)
+              : null;
+
+          if (lastIncomingNonceRef.current === 0) {
+            const resolvedDeckId = resolveActiveDeckId(restoredDecks, snap?.activeDeckId);
+            setDecks(restoredDecks);
+            setActiveDeckId(resolvedDeckId);
+
+            const mergedDeck = [...restoredCards];
+            if (snap?.uploadedItems) {
+              const seenIds = new Set(mergedDeck.map((c) => c.id));
+              for (const legacyItem of snap.uploadedItems) {
+                if (!seenIds.has(legacyItem.id)) {
+                  mergedDeck.push({ ...legacyItem, deckId: resolvedDeckId });
+                  seenIds.add(legacyItem.id);
+                }
+              }
+            }
+            if (mergedDeck.length > 0) {
+              setUploadedItems(mergedDeck);
+            }
+
+            const activeDeckCards = filterCardsForDeck(mergedDeck, resolvedDeckId);
+
+            if (snap) {
+              setGridSize(snap.gridSize);
+              setKeepAspectRatio(snap.keepAspectRatio);
+              setOpponentMode(snap.opponentMode);
+              setRivalDifficulty(snap.rivalDifficulty);
+              setMode(snap.mode);
+
+              if (snap.hiddenExternalIds && snap.hiddenExternalIds.length > 0) {
+                setHiddenExternalIds(snap.hiddenExternalIds);
+              }
+              if (snap.captureOrderIds && snap.captureOrderIds.length > 0) {
+                setCaptureOrderIds(snap.captureOrderIds);
+              }
+              if (snap.trayOrderIds && snap.trayOrderIds.length > 0) {
+                setTrayOrderIds(snap.trayOrderIds);
+              }
+
+              const candidates: PixelBlastImageItem[] = [
+                ...activeDeckCards,
+                ...PIXEL_BLAST_CURATED_IMAGES,
+                ...extractedImages.map((img) => fromScrapedImage(img, 'capture', 'Capture Studio')),
+                ...trayImages.map((img) => fromScrapedImage(img, 'tray', 'Working Tray')),
+              ];
+              if (
+                snap.selectedImageId &&
+                candidates.some((item) => item.id === snap.selectedImageId)
+              ) {
+                setSelectedImageId(snap.selectedImageId);
+              } else if (activeDeckCards[0]) {
+                setSelectedImageId(activeDeckCards[0].id);
+              } else if (mergedDeck[0]) {
+                setSelectedImageId(mergedDeck[0].id);
+              }
+
+              if (snap.gameState) {
+                setGameState(snap.gameState);
+              }
+              if (snap.rivalState) {
+                setRivalState(snap.rivalState);
+              }
+              setRaceElapsedSec(snap.raceElapsedSec);
+              setRaceScores(snap.raceScores);
+            } else if (activeDeckCards[0]) {
+              setSelectedImageId(activeDeckCards[0].id);
+            } else if (restoredCards[0]) {
+              setSelectedImageId(restoredCards[0].id);
+            }
+          }
+        } else if (lastIncomingNonceRef.current === 0) {
+          const resolvedDeckId = resolveActiveDeckId(restoredDecks, 'default');
+          setDecks(restoredDecks);
+          setActiveDeckId(resolvedDeckId);
+          if (restoredCards.length > 0) {
+            setUploadedItems(restoredCards);
+            const activeDeckCards = filterCardsForDeck(restoredCards, resolvedDeckId);
+            setSelectedImageId((activeDeckCards[0] || restoredCards[0]).id);
+          }
+        }
+
+        hasHydratedSqliteRef.current = true;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          hasHydratedSqliteRef.current = true;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // Build available image pool
-  const captureItems = useMemo(
+  // Build available image pool (scoped by active deck + respecting custom card order and per-card deletions)
+  const rawCaptureItems = useMemo(
     () =>
       extractedImages
         .filter((img) => Boolean(img.fullUrl || img.thumbnailUrl))
@@ -367,7 +657,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     [extractedImages]
   );
 
-  const trayItems = useMemo(
+  const rawTrayItems = useMemo(
     () =>
       trayImages
         .filter((img) => Boolean(img.fullUrl || img.thumbnailUrl))
@@ -376,13 +666,42 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     [trayImages]
   );
 
+  const captureItems = useMemo(
+    () => applyCustomOrderAndExclusions(rawCaptureItems, captureOrderIds, hiddenExternalIds),
+    [rawCaptureItems, captureOrderIds, hiddenExternalIds]
+  );
+
+  const trayItems = useMemo(
+    () => applyCustomOrderAndExclusions(rawTrayItems, trayOrderIds, hiddenExternalIds),
+    [rawTrayItems, trayOrderIds, hiddenExternalIds]
+  );
+
+  const activeDeckUploadedItems = useMemo(
+    () => filterCardsForDeck(uploadedItems, activeDeckId),
+    [uploadedItems, activeDeckId]
+  );
+
+  const deckCardCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const card of uploadedItems) {
+      const dId = card.deckId || 'default';
+      counts.set(dId, (counts.get(dId) || 0) + 1);
+    }
+    return counts;
+  }, [uploadedItems]);
+
+  const activeDeckObj = useMemo(
+    () => decks.find((d) => d.id === activeDeckId) || decks[0] || null,
+    [decks, activeDeckId]
+  );
+
   const curatedPlusUploaded = useMemo(
     () => [
       ...(activeFolderItem ? [activeFolderItem] : []),
-      ...uploadedItems,
+      ...activeDeckUploadedItems,
       ...PIXEL_BLAST_CURATED_IMAGES,
     ],
-    [activeFolderItem, uploadedItems]
+    [activeFolderItem, activeDeckUploadedItems]
   );
 
   const activeDeckItems = useMemo(() => {
@@ -394,20 +713,72 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const allImages = useMemo(
     () => [
       ...(activeFolderItem ? [activeFolderItem] : []),
-      ...uploadedItems,
+      ...activeDeckUploadedItems,
       ...PIXEL_BLAST_CURATED_IMAGES,
       ...captureItems,
       ...trayItems,
     ],
-    [activeFolderItem, uploadedItems, captureItems, trayItems]
+    [activeFolderItem, activeDeckUploadedItems, captureItems, trayItems]
   );
 
-  const currentImage = useMemo(
+  const currentImage = useMemo<PixelBlastImageItem | null>(
     () =>
       allImages.find((item) => item.id === selectedImageId) ||
-      PIXEL_BLAST_CURATED_IMAGES[0],
+      allImages[0] ||
+      PIXEL_BLAST_CURATED_IMAGES[0] ||
+      null,
     [allImages, selectedImageId]
   );
+
+  const canMoveCurrentCardToOtherDeck = useMemo(
+    () =>
+      decks.length > 1 &&
+      Boolean(currentImage) &&
+      activeDeckUploadedItems.some((c) => c.id === currentImage?.id),
+    [decks.length, currentImage, activeDeckUploadedItems]
+  );
+
+  // Persist active Pixel Blast session (board, score, rival, settings, and active deck state) to SQLite
+  useEffect(() => {
+    if (!hasHydratedSqliteRef.current) return;
+    const snapshot = sanitizePixelBlastSessionSnapshot({
+      gridSize,
+      keepAspectRatio,
+      opponentMode,
+      rivalDifficulty,
+      mode,
+      selectedImageId,
+      activeDeckId,
+      uploadedItems: activeDeckUploadedItems.slice(0, 16),
+      hiddenExternalIds,
+      captureOrderIds,
+      trayOrderIds,
+      gameState,
+      rivalState,
+      raceElapsedSec,
+      raceScores,
+      savedAt: Date.now(),
+    });
+    if (snapshot) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.pixelBlastSession, snapshot, 300, 800);
+    }
+  }, [
+    gridSize,
+    keepAspectRatio,
+    opponentMode,
+    rivalDifficulty,
+    mode,
+    selectedImageId,
+    activeDeckId,
+    activeDeckUploadedItems,
+    hiddenExternalIds,
+    captureOrderIds,
+    trayOrderIds,
+    gameState,
+    rivalState,
+    raceElapsedSec,
+    raceScores,
+  ]);
 
   // Clean up lucky folder object URL on unmount
   useEffect(() => {
@@ -431,21 +802,25 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   useEffect(() => {
     if (!incomingImage || incomingImage.nonce === lastIncomingNonceRef.current) return;
     lastIncomingNonceRef.current = incomingImage.nonce;
+    const targetDeckId = activeDeckIdRef.current || 'default';
     const item = fromScrapedImage(
       incomingImage.item,
       'capture',
       incomingImage.sourceLabel || 'FrameVault Studio'
     );
-    const incomingId = `sent-${incomingImage.nonce}-${incomingImage.item.id}`;
+    const incomingId = `pbcard_sent_${incomingImage.nonce}_${Math.random().toString(36).slice(2, 7)}`;
     const mapped: PixelBlastImageItem = {
       ...item,
       id: incomingId,
+      deckId: targetDeckId,
       sourceKind: 'upload',
       sourceLabel: incomingImage.sourceLabel || 'FrameVault Studio',
     };
     setUploadedItems((prev) => {
-      const deduped = prev.filter((p) => p.url !== mapped.url);
-      return [mapped, ...deduped.slice(0, 15)];
+      const deduped = prev.filter(
+        (p) => !(p.url === mapped.url && (p.deckId || 'default') === targetDeckId)
+      );
+      return [mapped, ...deduped];
     });
     setSelectedImageId(mapped.id);
     setDeckTab('curated');
@@ -459,6 +834,71 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
       phase: 'TITLE',
     });
     onNotify?.(`Loaded "${mapped.title}" into Pixel Blast!`);
+
+    // Persist sent image into SQLite pixel_blast_cards scoped to targetDeckId
+    const rawUrl = mapped.url;
+    void (async () => {
+      let saved: Awaited<ReturnType<typeof savePixelBlastCardFilesToSqlite>> = null;
+      if (rawUrl.startsWith('blob:') || rawUrl.startsWith('/api/smb/') || rawUrl.startsWith('data:')) {
+        try {
+          const resp = await fetch(rawUrl);
+          if (resp.ok) {
+            const rawBlob = await resp.blob();
+            const prepared = await prepareImageBlobForSqlite(rawBlob, mapped.filename);
+            if (prepared) {
+              saved = await savePixelBlastCardFilesToSqlite(
+                [
+                  {
+                    id: mapped.id,
+                    deckId: targetDeckId,
+                    file: prepared.blob,
+                    title: mapped.title,
+                    sourceLabel: mapped.sourceLabel,
+                    sourceKind: 'upload',
+                    filename: prepared.filename,
+                    width: prepared.width ?? mapped.width,
+                    height: prepared.height ?? mapped.height,
+                  },
+                ],
+                targetDeckId
+              );
+            }
+          }
+        } catch {
+          // fallback below for data/http urls
+        }
+      }
+      if (!saved && (rawUrl.startsWith('http://') || rawUrl.startsWith('https://') || rawUrl.startsWith('data:'))) {
+        saved = await savePixelBlastUrlCardToSqlite({
+          id: mapped.id,
+          deckId: targetDeckId,
+          title: mapped.title,
+          sourceLabel: mapped.sourceLabel,
+          sourceKind: 'upload',
+          filename: mapped.filename,
+          url: rawUrl,
+          width: mapped.width,
+          height: mapped.height,
+        });
+      }
+      if (saved) {
+        const persisted = saved.find((c) => c.id === mapped.id);
+        if (persisted) {
+          setUploadedItems((prev) =>
+            prev.map((p) =>
+              p.id === mapped.id
+                ? {
+                    ...p,
+                    deckId: persisted.deckId,
+                    url: persisted.url,
+                    thumbnailUrl: persisted.thumbnailUrl,
+                  }
+                : p
+            )
+          );
+        }
+      }
+    })();
   }, [incomingImage, gridSize, mode, onNotify]);
 
   // Compute smart square-cell board geometry for the current image
@@ -466,11 +906,16 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     if (loadedImageDims && loadedImageDims.width > 0 && loadedImageDims.height > 0) {
       return loadedImageDims;
     }
-    if (currentImage.width && currentImage.height && currentImage.width > 0 && currentImage.height > 0) {
+    if (
+      currentImage?.width &&
+      currentImage?.height &&
+      currentImage.width > 0 &&
+      currentImage.height > 0
+    ) {
       return { width: currentImage.width, height: currentImage.height };
     }
     return { width: 1, height: 1 };
-  }, [loadedImageDims, currentImage.width, currentImage.height]);
+  }, [loadedImageDims, currentImage?.width, currentImage?.height]);
 
   const boardGeometry = useMemo(
     () =>
@@ -542,6 +987,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     setImageLoadFailed(false);
     setLoadedImageDims(null);
     loadedImageRef.current = null;
+    if (!currentImage?.url) return;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.referrerPolicy = 'no-referrer';
@@ -555,7 +1001,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
       setImageLoadFailed(true);
     };
     img.src = currentImage.url;
-  }, [currentImage.url]);
+  }, [currentImage?.url]);
 
   // Keep untouched boards automatically matched to the active image's smart aspect ratio
   useEffect(() => {
@@ -692,6 +1138,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const handleStartGame = useCallback(() => {
     particlesRef.current = [];
     setCalloutBanner(null);
+    setIsMusicPreviewing(false);
     const isRival = opponentModeRef.current === 'rival';
     const effectiveMode: PixelBlastMode = isRival ? 'relaxed' : mode;
     const fresh = createInitialGameState(gridSize, effectiveMode, Math.random, {
@@ -754,6 +1201,65 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     setRecords((prev) =>
       writePixelBlastRecords({ ...prev, soundEnabled: !prev.soundEnabled })
     );
+  }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    setMusicPrefs((prev) => {
+      const next = writePixelBlastMusicPrefs({ ...prev, enabled: !prev.enabled });
+      if (!next.enabled) setIsMusicPreviewing(false);
+      return next;
+    });
+  }, []);
+
+  const handleSelectMusicTrack = useCallback((trackId: PixelBlastMusicTrackId) => {
+    setMusicPrefs((prev) =>
+      writePixelBlastMusicPrefs({ ...prev, trackId, enabled: true })
+    );
+  }, []);
+
+  const handleMusicVolumeChange = useCallback((volume: number) => {
+    setMusicPrefs((prev) => writePixelBlastMusicPrefs({ ...prev, volume }));
+  }, []);
+
+  const handleToggleMusicPreview = useCallback(() => {
+    setIsMusicPreviewing((prev) => {
+      const next = !prev;
+      if (next) {
+        setMusicPrefs((m) =>
+          m.enabled ? m : writePixelBlastMusicPrefs({ ...m, enabled: true })
+        );
+      }
+      return next;
+    });
+  }, []);
+
+  const isMusicActive =
+    musicPrefs.enabled &&
+    ((gameState.phase === 'PLAYING' && !raceWinner) ||
+      (gameState.phase !== 'PLAYING' && isMusicPreviewing));
+
+  // Sync procedural soundtrack playback cleanly with active gameplay & preview state
+  useEffect(() => {
+    if (isMusicActive) {
+      pixelBlastMusic.start(musicPrefs.trackId, musicPrefs.volume);
+    } else {
+      pixelBlastMusic.stop();
+    }
+  }, [isMusicActive, musicPrefs.trackId, musicPrefs.volume]);
+
+  useEffect(() => {
+    pixelBlastMusic.setTrack(musicPrefs.trackId);
+  }, [musicPrefs.trackId]);
+
+  useEffect(() => {
+    pixelBlastMusic.setVolume(musicPrefs.volume);
+  }, [musicPrefs.volume]);
+
+  // Stop music cleanly on unmount
+  useEffect(() => {
+    return () => {
+      pixelBlastMusic.stop();
+    };
   }, []);
 
   const handleTriggerBlast = useCallback(() => {
@@ -831,9 +1337,9 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   }, [flashCallout, persistRecordsIfHigher, spawnBurstParticles]);
 
   const handleNextLevel = useCallback(() => {
-    const pool = activeDeckItems.length > 0 ? activeDeckItems : PIXEL_BLAST_CURATED_IMAGES;
-    const idx = pool.findIndex((item) => item.id === currentImage.id);
-    const nextImg = pool[(idx + 1) % pool.length];
+    const pool = activeDeckItems.length > 0 ? activeDeckItems : allImages;
+    const idx = pool.findIndex((item) => item.id === currentImage?.id);
+    const nextImg = pool.length > 0 ? pool[(idx + 1) % pool.length] : null;
     if (nextImg) setSelectedImageId(nextImg.id);
 
     const nextGeo = computeSmartBoardGeometry({
@@ -869,7 +1375,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     });
     flashCallout('Next Level · +3 Blasts', 'none');
     if (recordsRef.current.soundEnabled) pixelBlastAudio.playPlace();
-  }, [activeDeckItems, currentImage.id, flashCallout, gridSize, keepAspectRatio, persistRecordsIfHigher]);
+  }, [activeDeckItems, allImages, currentImage?.id, flashCallout, gridSize, keepAspectRatio, persistRecordsIfHigher]);
 
   const handlePlaceAtCell = useCallback(
     (row: number, col: number) => {
@@ -1364,20 +1870,34 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
 
   const handleUploadFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const file = files[0];
-    if (!file.type.startsWith('image/')) return;
-    const objectUrl = URL.createObjectURL(file);
-    const nextItem: PixelBlastImageItem = {
-      id: `upload-${Date.now()}`,
-      title: file.name.replace(/\.[^.]+$/, ''),
-      sourceLabel: 'Uploaded Image',
-      sourceKind: 'upload',
-      url: objectUrl,
-      thumbnailUrl: objectUrl,
-      filename: file.name,
-    };
-    setUploadedItems((prev) => [nextItem, ...prev.slice(0, 11)]);
-    setSelectedImageId(nextItem.id);
+    const validFiles = Array.from(files).filter((file) => file.type.startsWith('image/'));
+    if (validFiles.length === 0) return;
+    const targetDeckId = activeDeckIdRef.current || 'default';
+    const baseTime = Date.now();
+    const randSuffix = Math.random().toString(36).slice(2, 6);
+    const pendingEntries = validFiles.map((file, idx) => {
+      const objectUrl = URL.createObjectURL(file);
+      const id = `pbcard_${baseTime}_${idx}_${randSuffix}`;
+      const item: PixelBlastImageItem = {
+        id,
+        deckId: targetDeckId,
+        title: file.name.replace(/\.[^.]+$/, ''),
+        sourceLabel: 'Uploaded Image',
+        sourceKind: 'upload',
+        url: objectUrl,
+        thumbnailUrl: objectUrl,
+        filename: file.name,
+      };
+      return { file, item, objectUrl };
+    });
+
+    const newItems = pendingEntries.map((p) => p.item);
+    setUploadedItems((prev) => {
+      const otherDeckCards = prev.filter((c) => (c.deckId || 'default') !== targetDeckId);
+      const sameDeckCards = prev.filter((c) => (c.deckId || 'default') === targetDeckId);
+      return [...newItems, ...sameDeckCards.slice(0, 48 - newItems.length), ...otherDeckCards];
+    });
+    setSelectedImageId(newItems[0].id);
     setDeckTab('curated');
     particlesRef.current = [];
     setCalloutBanner(null);
@@ -1396,7 +1916,85 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
         ? createInitialGameState(gridSize, 'relaxed')
         : null
     );
-    onNotify?.(`Loaded "${nextItem.title}" into Pixel Blast!`);
+    onNotify?.(
+      newItems.length === 1
+        ? `Loaded "${newItems[0].title}" into ${activeDeckObj?.name || 'Image Deck'}!`
+        : `Added ${newItems.length} images to ${activeDeckObj?.name || 'Image Deck'}!`
+    );
+
+    // Persist uploaded image binaries to local SQLite scoped to targetDeckId
+    void (async () => {
+      const preparedEntries: Array<{
+        id: string;
+        deckId: string;
+        file: Blob;
+        title: string;
+        sourceLabel: string;
+        sourceKind: 'upload';
+        filename: string;
+        width?: number;
+        height?: number;
+        objectUrl: string;
+      }> = [];
+      for (const entry of pendingEntries) {
+        const prepared = await prepareImageBlobForSqlite(entry.file, entry.item.filename);
+        if (!prepared) continue;
+        preparedEntries.push({
+          id: entry.item.id,
+          deckId: targetDeckId,
+          file: prepared.blob,
+          title: entry.item.title,
+          sourceLabel: entry.item.sourceLabel,
+          sourceKind: 'upload',
+          filename: prepared.filename,
+          width: prepared.width,
+          height: prepared.height,
+          objectUrl: entry.objectUrl,
+        });
+      }
+      if (preparedEntries.length === 0) return;
+
+      const saved = await savePixelBlastCardFilesToSqlite(preparedEntries, targetDeckId);
+      if (!saved) return;
+
+      const savedById = new Map(saved.map((c) => [c.id, c]));
+      const activeIds = new Set(uploadedItemsRef.current.map((x) => x.id));
+
+      for (const p of preparedEntries) {
+        if (!activeIds.has(p.id) && savedById.has(p.id)) {
+          void deletePixelBlastCardFromSqlite(p.id);
+        }
+      }
+
+      setUploadedItems((prev) =>
+        prev.map((card) => {
+          const hit = savedById.get(card.id);
+          if (!hit) return card;
+          return {
+            ...card,
+            deckId: hit.deckId,
+            url: hit.url,
+            thumbnailUrl: hit.thumbnailUrl,
+            ...(typeof hit.width === 'number' ? { width: hit.width } : {}),
+            ...(typeof hit.height === 'number' ? { height: hit.height } : {}),
+          };
+        })
+      );
+
+      // Sync final SQLite sort order within targetDeckId in case user reordered while uploading
+      const deckOrderedIds = uploadedItemsRef.current
+        .filter((x) => (x.deckId || 'default') === targetDeckId)
+        .map((x) => x.id);
+      if (deckOrderedIds.length > 0) {
+        void reorderPixelBlastCardsInSqlite(deckOrderedIds, targetDeckId);
+      }
+
+      window.setTimeout(() => {
+        for (const p of preparedEntries) {
+          URL.revokeObjectURL(p.objectUrl);
+        }
+      }, 1500);
+    })();
   };
 
   const selectRandomFromFolder = useCallback(
@@ -1412,7 +2010,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
       luckyObjectUrlRef.current = objectUrl;
       const subfolder = formatRelativeSubfolderLabel(chosen);
       const item: PixelBlastImageItem = {
-        id: `folder-${Date.now()}-${nextIdx}`,
+        id: `pbcard_lucky_${Date.now()}_${nextIdx}`,
         title: stripImageExtension(chosen.name),
         sourceLabel: subfolder ? `${rootLabel} / ${subfolder}` : rootLabel,
         sourceKind: 'upload',
@@ -1475,7 +2073,13 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     setActiveFolderIndex(-1);
     setActiveFolderItem(null);
     if (wasFolderSelected) {
-      setSelectedImageId(PIXEL_BLAST_CURATED_IMAGES[0].id);
+      setSelectedImageId(
+        uploadedItems[0]?.id ||
+          captureItems[0]?.id ||
+          trayItems[0]?.id ||
+          PIXEL_BLAST_CURATED_IMAGES[0]?.id ||
+          ''
+      );
     }
     onNotify?.('Cleared selected folder.');
   };
@@ -1486,8 +2090,11 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
       return;
     }
     const pool = allImages.filter((item) => Boolean(item.url));
-    if (pool.length === 0) return;
-    const curIdx = pool.findIndex((item) => item.id === currentImage.id);
+    if (pool.length === 0) {
+      onNotify?.('Your Image Deck is empty. Upload a photo, choose a folder, or stage images from Capture/Tray.');
+      return;
+    }
+    const curIdx = pool.findIndex((item) => item.id === currentImage?.id);
     const nextIdx = pickRandomIndex(pool.length, curIdx);
     const chosen = pool[nextIdx] || pool[0];
     setSelectedImageId(chosen.id);
@@ -1512,11 +2119,303 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   };
 
   const handleDownloadCurrent = () => {
+    if (!currentImage?.url) return;
     const a = document.createElement('a');
     a.href = currentImage.url;
     a.download = currentImage.filename;
     a.click();
   };
+
+  const handleDeleteDeckCard = useCallback(
+    (item: PixelBlastImageItem) => {
+      if (activeFolderItem && item.id === activeFolderItem.id) {
+        if (luckyObjectUrlRef.current) {
+          URL.revokeObjectURL(luckyObjectUrlRef.current);
+          luckyObjectUrlRef.current = null;
+        }
+        setFolderFiles([]);
+        setFolderMeta(null);
+        setActiveFolderIndex(-1);
+        setActiveFolderItem(null);
+        if (selectedImageId === item.id) {
+          setSelectedImageId(
+            activeDeckUploadedItems[0]?.id || captureItems[0]?.id || trayItems[0]?.id || ''
+          );
+        }
+        onNotify?.(`Removed "${item.title}" from the Image Deck.`);
+        return;
+      }
+
+      if (deckTab === 'curated') {
+        const res = removeDeckCard(activeDeckUploadedItems, item.id, selectedImageId, [
+          ...(activeFolderItem ? [activeFolderItem] : []),
+          ...captureItems,
+          ...trayItems,
+        ]);
+        if (!res.removedItem) return;
+        if (res.removedItem.url.startsWith('blob:')) {
+          URL.revokeObjectURL(res.removedItem.url);
+        }
+        setUploadedItems((prev) => prev.filter((card) => card.id !== item.id));
+        if (res.nextSelectedId !== selectedImageId) {
+          setSelectedImageId(res.nextSelectedId);
+        }
+        void deletePixelBlastCardFromSqlite(item.id);
+        onNotify?.(`Deleted "${res.removedItem.title}" from ${activeDeckObj?.name || 'Image Deck'}.`);
+        return;
+      }
+
+      const externalList = deckTab === 'capture' ? captureItems : trayItems;
+      const fallback =
+        deckTab === 'capture'
+          ? [...curatedPlusUploaded, ...trayItems]
+          : [...curatedPlusUploaded, ...captureItems];
+      const res = removeDeckCard(externalList, item.id, selectedImageId, fallback);
+      setHiddenExternalIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+      if (deckTab === 'capture') {
+        setCaptureOrderIds(res.items.map((x) => x.id));
+      } else {
+        setTrayOrderIds(res.items.map((x) => x.id));
+      }
+      if (res.nextSelectedId !== selectedImageId) {
+        setSelectedImageId(res.nextSelectedId);
+      }
+      onNotify?.(`Removed "${item.title}" from ${deckTab === 'capture' ? 'Capture' : 'Tray'} deck.`);
+    },
+    [
+      activeDeckObj,
+      activeDeckUploadedItems,
+      activeFolderItem,
+      captureItems,
+      curatedPlusUploaded,
+      deckTab,
+      onNotify,
+      selectedImageId,
+      trayItems,
+    ]
+  );
+
+  const handleMoveDeckCard = useCallback(
+    (itemId: string, delta: -1 | 1) => {
+      if (activeFolderItem && itemId === activeFolderItem.id) return;
+      if (deckTab === 'curated') {
+        const res = moveDeckCardByDelta(activeDeckUploadedItems, itemId, delta);
+        if (!res.moved) return;
+        const otherCards = uploadedItems.filter((c) => (c.deckId || 'default') !== activeDeckId);
+        setUploadedItems([...res.items, ...otherCards]);
+        void reorderPixelBlastCardsInSqlite(
+          res.items.map((x) => x.id),
+          activeDeckId
+        );
+        return;
+      }
+      if (deckTab === 'capture') {
+        const res = moveDeckCardByDelta(captureItems, itemId, delta);
+        if (!res.moved) return;
+        setCaptureOrderIds(res.items.map((x) => x.id));
+        return;
+      }
+      const res = moveDeckCardByDelta(trayItems, itemId, delta);
+      if (!res.moved) return;
+      setTrayOrderIds(res.items.map((x) => x.id));
+    },
+    [
+      activeDeckId,
+      activeDeckUploadedItems,
+      activeFolderItem,
+      captureItems,
+      deckTab,
+      trayItems,
+      uploadedItems,
+    ]
+  );
+
+  const handleDropDeckCard = useCallback(
+    (sourceId: string, targetId: string) => {
+      if (!sourceId || !targetId || sourceId === targetId) return;
+      if (activeFolderItem && (sourceId === activeFolderItem.id || targetId === activeFolderItem.id)) {
+        return;
+      }
+      if (deckTab === 'curated') {
+        const res = moveDeckCardToTarget(activeDeckUploadedItems, sourceId, targetId);
+        if (!res.moved) return;
+        const otherCards = uploadedItems.filter((c) => (c.deckId || 'default') !== activeDeckId);
+        setUploadedItems([...res.items, ...otherCards]);
+        void reorderPixelBlastCardsInSqlite(
+          res.items.map((x) => x.id),
+          activeDeckId
+        );
+        return;
+      }
+      if (deckTab === 'capture') {
+        const res = moveDeckCardToTarget(captureItems, sourceId, targetId);
+        if (!res.moved) return;
+        setCaptureOrderIds(res.items.map((x) => x.id));
+        return;
+      }
+      const res = moveDeckCardToTarget(trayItems, sourceId, targetId);
+      if (!res.moved) return;
+      setTrayOrderIds(res.items.map((x) => x.id));
+    },
+    [
+      activeDeckId,
+      activeDeckUploadedItems,
+      activeFolderItem,
+      captureItems,
+      deckTab,
+      trayItems,
+      uploadedItems,
+    ]
+  );
+
+  const handleSelectDeck = useCallback(
+    (nextDeckId: string) => {
+      if (!nextDeckId || nextDeckId === activeDeckId) return;
+      setActiveDeckId(nextDeckId);
+      setDeckTab('curated');
+      setDeckActionMode('idle');
+      const nextCards = filterCardsForDeck(uploadedItems, nextDeckId);
+      const nextSel = pickSelectedImageForDeck(nextCards, '', [...captureItems, ...trayItems]);
+      setSelectedImageId(nextSel);
+      const deckName = decks.find((d) => d.id === nextDeckId)?.name || 'Image Deck';
+      onNotify?.(`Switched to "${deckName}" (${nextCards.length}).`);
+    },
+    [activeDeckId, captureItems, decks, onNotify, trayItems, uploadedItems]
+  );
+
+  const handleCreateDeckSubmit = useCallback(async () => {
+    const clean = deckNameDraft.trim();
+    if (!clean || deckActionBusy) return;
+    setDeckActionBusy(true);
+    try {
+      const res = await createPixelBlastDeckInSqlite(clean);
+      setDecks(res.decks);
+      setActiveDeckId(res.deck.id);
+      setDeckTab('curated');
+      setDeckActionMode('idle');
+      setDeckNameDraft('');
+      setSelectedImageId(pickSelectedImageForDeck([], '', [...captureItems, ...trayItems]));
+      onNotify?.(`Created deck "${res.deck.name}".`);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Could not create deck.');
+    } finally {
+      setDeckActionBusy(false);
+    }
+  }, [captureItems, deckActionBusy, deckNameDraft, onNotify, trayItems]);
+
+  const handleRenameDeckSubmit = useCallback(async () => {
+    const clean = deckNameDraft.trim();
+    if (!clean || !activeDeckObj || deckActionBusy) return;
+    setDeckActionBusy(true);
+    try {
+      const res = await renamePixelBlastDeckInSqlite(activeDeckObj.id, clean);
+      if (res.decks.length > 0) setDecks(res.decks);
+      setDeckActionMode('idle');
+      setDeckNameDraft('');
+      onNotify?.(`Renamed deck to "${res.deck.name}".`);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Could not rename deck.');
+    } finally {
+      setDeckActionBusy(false);
+    }
+  }, [activeDeckObj, deckActionBusy, deckNameDraft, onNotify]);
+
+  const handleConfirmDeleteDeck = useCallback(async () => {
+    if (!activeDeckObj || decks.length <= 1 || deckActionBusy) return;
+    const deletedId = activeDeckObj.id;
+    const deletedName = activeDeckObj.name;
+    setDeckActionBusy(true);
+    try {
+      const res = await deletePixelBlastDeckInSqlite(deletedId);
+      const prevDecks = decks;
+      const nextDecks = res.decks;
+      const nextDeckId = pickNextDeckAfterDelete(prevDecks, deletedId, nextDecks);
+      const remainingCards = uploadedItems.filter((c) => (c.deckId || 'default') !== deletedId);
+      uploadedItems
+        .filter((c) => (c.deckId || 'default') === deletedId && c.url.startsWith('blob:'))
+        .forEach((c) => URL.revokeObjectURL(c.url));
+      setDecks(nextDecks);
+      setUploadedItems(remainingCards);
+      setActiveDeckId(nextDeckId);
+      setDeckActionMode('idle');
+      const nextCards = filterCardsForDeck(remainingCards, nextDeckId);
+      setSelectedImageId(
+        pickSelectedImageForDeck(nextCards, selectedImageId, [...captureItems, ...trayItems])
+      );
+      onNotify?.(`Deleted deck "${deletedName}".`);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Could not delete deck.');
+    } finally {
+      setDeckActionBusy(false);
+    }
+  }, [
+    activeDeckObj,
+    captureItems,
+    deckActionBusy,
+    decks,
+    onNotify,
+    selectedImageId,
+    trayItems,
+    uploadedItems,
+  ]);
+
+  const handleMoveCardToDeck = useCallback(
+    async (cardId: string, targetDeckId: string) => {
+      if (!cardId || !targetDeckId || targetDeckId === activeDeckId) return;
+      const card = uploadedItems.find((c) => c.id === cardId);
+      if (!card) return;
+      const targetDeckName = decks.find((d) => d.id === targetDeckId)?.name || 'Target Deck';
+
+      const remainingInCurrent = activeDeckUploadedItems.filter((c) => c.id !== cardId);
+      const movedCard: PixelBlastImageItem = { ...card, deckId: targetDeckId };
+      const otherCards = uploadedItems.filter(
+        (c) => c.id !== cardId && (c.deckId || 'default') !== activeDeckId
+      );
+      setUploadedItems([movedCard, ...remainingInCurrent, ...otherCards]);
+      if (selectedImageId === cardId) {
+        setSelectedImageId(
+          pickSelectedImageForDeck(remainingInCurrent, '', [
+            ...(activeFolderItem ? [activeFolderItem] : []),
+            ...captureItems,
+            ...trayItems,
+          ])
+        );
+      }
+      onNotify?.(`Moved "${card.title}" to "${targetDeckName}".`);
+
+      const res = await movePixelBlastCardToDeckInSqlite(cardId, targetDeckId);
+      if (res) {
+        if (res.decks.length > 0) setDecks(res.decks);
+        if (res.cards.length > 0) {
+          setUploadedItems(
+            res.cards.map((c) => ({
+              id: c.id,
+              deckId: c.deckId,
+              title: c.title,
+              sourceLabel: c.sourceLabel,
+              sourceKind: c.sourceKind,
+              url: c.url,
+              thumbnailUrl: c.thumbnailUrl,
+              filename: c.filename,
+              ...(typeof c.width === 'number' ? { width: c.width } : {}),
+              ...(typeof c.height === 'number' ? { height: c.height } : {}),
+            }))
+          );
+        }
+      }
+    },
+    [
+      activeDeckId,
+      activeDeckUploadedItems,
+      activeFolderItem,
+      captureItems,
+      decks,
+      onNotify,
+      selectedImageId,
+      trayItems,
+      uploadedItems,
+    ]
+  );
 
   const reveal = useMemo(() => computeRevealProgress(gameState.board), [gameState.board]);
   const rivalReveal = useMemo(
@@ -1533,9 +2432,16 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const isFullView = viewMode === 'full';
   const showRivalCard = opponentMode === 'rival' && rivalState !== null;
 
+  const currentTrack = useMemo(
+    () => getMusicTrackById(musicPrefs.trackId),
+    [musicPrefs.trackId]
+  );
+
   return (
     <div
       data-testid="pixel-blast-studio"
+      data-music-playing={isMusicActive ? 'true' : 'false'}
+      data-music-track={musicPrefs.trackId}
       className={
         isFullView
           ? 'fixed inset-0 z-50 bg-[#08090C] flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden'
@@ -1597,6 +2503,22 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
 
             <button
               type="button"
+              data-testid="pb-music-toggle"
+              aria-pressed={musicPrefs.enabled}
+              onClick={handleToggleMusic}
+              title="Toggle royalty-free arcade music during gameplay"
+              className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                musicPrefs.enabled
+                  ? 'border-blue-500/50 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                  : 'border-[var(--fv-border)] hover:border-blue-500/50'
+              }`}
+            >
+              <Music className="w-3.5 h-3.5" />
+              <span>{musicPrefs.enabled ? 'Music On' : 'Music Off'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleToggleSound}
               aria-label={records.soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
               className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 cursor-pointer whitespace-nowrap"
@@ -1604,12 +2526,12 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
               {records.soundEnabled ? (
                 <>
                   <Volume2 className="w-3.5 h-3.5" />
-                  <span>Sound On</span>
+                  <span>SFX On</span>
                 </>
               ) : (
                 <>
                   <VolumeX className="w-3.5 h-3.5" />
-                  <span>Muted</span>
+                  <span>SFX Off</span>
                 </>
               )}
             </button>
@@ -1737,6 +2659,21 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                 >
                   {keepAspectRatio ? <Maximize2 className="w-3 h-3" /> : <Square className="w-3 h-3" />}
                   <span>{keepAspectRatio ? 'Fit' : '1:1'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="pb-music-toggle"
+                  aria-pressed={musicPrefs.enabled}
+                  onClick={handleToggleMusic}
+                  title="Toggle royalty-free arcade music"
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    musicPrefs.enabled
+                      ? 'border-blue-500/50 bg-blue-500/15 text-blue-300'
+                      : 'border-white/15 text-zinc-400 hover:border-blue-500/50'
+                  }`}
+                >
+                  <Music className="w-3 h-3" />
+                  <span>{musicPrefs.enabled ? 'Music' : 'Muted'}</span>
                 </button>
                 <button
                   type="button"
@@ -2214,7 +3151,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                   >
                     Next Image
                   </button>
-                  {raceWinner === 'player' && (
+                  {raceWinner === 'player' && currentImage && (
                     <button
                       type="button"
                       onClick={() => onSendToImageEditor([toScrapedImage(currentImage)])}
@@ -2238,7 +3175,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                     Level {gameState.level} Complete · 100% Revealed
                   </p>
                   <h2 className="font-display text-2xl font-bold text-white">
-                    {currentImage.title}
+                    {currentImage?.title || 'Mystery Grid'}
                   </h2>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2">
@@ -2249,20 +3186,24 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                   >
                     Next Level (+3 Blasts)
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onSendToImageEditor([toScrapedImage(currentImage)])}
-                    className="h-10 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Send to Editor
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadCurrent}
-                    className="h-10 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Download
-                  </button>
+                  {currentImage && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onSendToImageEditor([toScrapedImage(currentImage)])}
+                        className="h-10 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Send to Editor
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadCurrent}
+                        className="h-10 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Download
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -2310,7 +3251,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
 
           {imageLoadFailed && (
             <p className={`text-xs text-amber-400 ${isFullView ? 'px-4 pb-2 text-center' : ''}`}>
-              Could not load external image pixels for canvas preview (CORS). Curated or uploaded images work best.
+              Could not load external image pixels for canvas preview (CORS). Uploaded or local folder images work best.
             </p>
           )}
         </section>
@@ -2343,7 +3284,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
 
               <RivalBoardCanvas
                 rivalState={rivalState}
-                imageUrl={currentImage.url}
+                imageUrl={currentImage?.url || ''}
                 keepAspectRatio={keepAspectRatio}
                 clampedFrame={boardGeometry.clamped}
               />
@@ -2437,6 +3378,96 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
             </button>
           </section>
 
+          {/* Royalty-Free Arcade Soundtrack */}
+          <section
+            data-testid="pb-music-card"
+            className="fv-surface rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-sm font-bold flex items-center gap-1.5 text-[#111113] dark:text-[#F4F4F6]">
+                  <Music className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>Arcade Soundtrack</span>
+                </h2>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {currentTrack.licenseLabel} · {currentTrack.bpm} BPM
+                </p>
+              </div>
+              {gameState.phase !== 'PLAYING' ? (
+                <button
+                  type="button"
+                  data-testid="pb-music-preview-btn"
+                  onClick={handleToggleMusicPreview}
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors ${
+                    isMusicActive
+                      ? 'border-blue-500/50 bg-blue-600 text-white'
+                      : 'border-[var(--fv-border)] hover:border-blue-500/50 text-[#111113] dark:text-zinc-200'
+                  }`}
+                >
+                  {isMusicActive ? (
+                    <>
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>Preview</span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <span className="text-[11px] font-mono text-blue-600 dark:text-blue-400 font-semibold">
+                  {isMusicActive ? 'Playing' : 'Paused'}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {PIXEL_BLAST_MUSIC_TRACKS.map((track) => {
+                const selected = track.id === musicPrefs.trackId;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    data-testid={`pb-track-${track.id}`}
+                    onClick={() => handleSelectMusicTrack(track.id)}
+                    className={`px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer border ${
+                      selected
+                        ? 'border-blue-500 bg-blue-600/12 text-blue-700 dark:text-blue-300'
+                        : 'border-[var(--fv-border)] bg-transparent text-zinc-600 dark:text-zinc-300 hover:border-blue-500/40'
+                    }`}
+                  >
+                    <span className="block text-[11px] font-semibold truncate">
+                      {track.title}
+                    </span>
+                    <span className="block text-[10px] font-mono opacity-75">
+                      {track.bpm} BPM
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-0.5">
+              <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 shrink-0">
+                Vol
+              </span>
+              <input
+                type="range"
+                aria-label="Music volume"
+                min={0}
+                max={100}
+                value={Math.round(musicPrefs.volume * 100)}
+                onChange={(e) => handleMusicVolumeChange(Number(e.target.value) / 100)}
+                className="flex-1 accent-blue-600 cursor-pointer h-1.5"
+              />
+              <span className="w-8 text-right font-mono tabular-nums text-[11px] text-zinc-500 dark:text-zinc-400">
+                {Math.round(musicPrefs.volume * 100)}%
+              </span>
+            </div>
+          </section>
+
           {/* Image Source Deck */}
           <section className="fv-surface rounded-2xl p-5 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2468,6 +3499,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
+                multiple
                 className="hidden"
                 onChange={(e) => {
                   handleUploadFiles(e.target.files);
@@ -2526,10 +3558,178 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
               </div>
             )}
 
+            {/* Deck Switcher & Manager */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5">
+                <select
+                  data-testid="pb-deck-select"
+                  aria-label="Active Image Deck"
+                  value={activeDeckObj?.id || activeDeckId}
+                  onChange={(e) => handleSelectDeck(e.target.value)}
+                  className="h-8 flex-1 min-w-0 rounded-lg border border-[var(--fv-border)] bg-[#F7F7F5] dark:bg-[#09090B] px-2.5 text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:border-blue-500 cursor-pointer"
+                >
+                  {decks.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({deckCardCounts.get(d.id) || 0})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="pb-deck-new-btn"
+                  title="Create new deck"
+                  aria-label="Create new deck"
+                  onClick={() => {
+                    if (deckActionMode === 'create') {
+                      setDeckActionMode('idle');
+                    } else {
+                      setDeckNameDraft('');
+                      setDeckActionMode('create');
+                    }
+                  }}
+                  className={`h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer ${
+                    deckActionMode === 'create'
+                      ? 'border-blue-500 bg-blue-600/15 text-blue-600 dark:text-blue-400'
+                      : 'border-[var(--fv-border)] text-zinc-600 dark:text-zinc-300 hover:border-blue-500/50'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="pb-deck-rename-btn"
+                  title="Rename current deck"
+                  aria-label="Rename current deck"
+                  onClick={() => {
+                    if (deckActionMode === 'rename') {
+                      setDeckActionMode('idle');
+                    } else {
+                      setDeckNameDraft(activeDeckObj?.name || '');
+                      setDeckActionMode('rename');
+                    }
+                  }}
+                  className={`h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer ${
+                    deckActionMode === 'rename'
+                      ? 'border-blue-500 bg-blue-600/15 text-blue-600 dark:text-blue-400'
+                      : 'border-[var(--fv-border)] text-zinc-600 dark:text-zinc-300 hover:border-blue-500/50'
+                  }`}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="pb-deck-delete-deck-btn"
+                  title={
+                    decks.length <= 1
+                      ? 'Keep at least one deck'
+                      : `Delete "${activeDeckObj?.name || 'deck'}"`
+                  }
+                  aria-label="Delete current deck"
+                  disabled={decks.length <= 1}
+                  onClick={() =>
+                    setDeckActionMode((prev) =>
+                      prev === 'confirm-delete' ? 'idle' : 'confirm-delete'
+                    )
+                  }
+                  className={`h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-35 disabled:pointer-events-none ${
+                    deckActionMode === 'confirm-delete'
+                      ? 'border-rose-500 bg-rose-600/15 text-rose-500'
+                      : 'border-[var(--fv-border)] text-zinc-600 dark:text-zinc-300 hover:border-rose-500/50 hover:text-rose-500'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {(deckActionMode === 'create' || deckActionMode === 'rename') && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (deckActionMode === 'create') void handleCreateDeckSubmit();
+                    else void handleRenameDeckSubmit();
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={48}
+                    data-testid={
+                      deckActionMode === 'create' ? 'pb-deck-name-input' : 'pb-deck-rename-input'
+                    }
+                    value={deckNameDraft}
+                    onChange={(e) => setDeckNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setDeckActionMode('idle');
+                        setDeckNameDraft('');
+                      }
+                    }}
+                    placeholder={
+                      deckActionMode === 'create' ? 'New deck name...' : 'Rename deck...'
+                    }
+                    className="h-8 flex-1 min-w-0 rounded-lg border border-blue-500/60 bg-[#F7F7F5] dark:bg-[#09090B] px-2.5 text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    data-testid={
+                      deckActionMode === 'create'
+                        ? 'pb-deck-create-submit'
+                        : 'pb-deck-rename-submit'
+                    }
+                    disabled={!deckNameDraft.trim() || deckActionBusy}
+                    className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold disabled:opacity-45 cursor-pointer shrink-0"
+                  >
+                    {deckActionMode === 'create' ? 'Create' : 'Save'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeckActionMode('idle');
+                      setDeckNameDraft('');
+                    }}
+                    className="h-8 px-2 rounded-lg border border-[var(--fv-border)] text-xs font-medium text-zinc-600 dark:text-zinc-300 cursor-pointer shrink-0"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              )}
+
+              {deckActionMode === 'confirm-delete' && activeDeckObj && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-rose-500/40 bg-rose-500/10 text-xs">
+                  <span className="truncate text-rose-700 dark:text-rose-200 font-medium">
+                    Delete &ldquo;{activeDeckObj.name}&rdquo;
+                    {(deckCardCounts.get(activeDeckObj.id) || 0) > 0
+                      ? ` (${deckCardCounts.get(activeDeckObj.id)} cards)`
+                      : ''}
+                    ?
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="pb-deck-delete-confirm"
+                      disabled={deckActionBusy}
+                      onClick={() => void handleConfirmDeleteDeck()}
+                      className="h-6 px-2 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeckActionMode('idle')}
+                      className="h-6 px-2 rounded border border-[var(--fv-border)] text-[11px] text-zinc-700 dark:text-zinc-200 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EEEEEC] dark:bg-[#09090B] border border-[var(--fv-border)]">
               {(
                 [
-                  { id: 'curated', label: 'Curated' },
+                  { id: 'curated', label: `Deck (${curatedPlusUploaded.length})` },
                   { id: 'capture', label: `Capture (${captureItems.length})` },
                   { id: 'tray', label: `Tray (${trayItems.length})` },
                 ] as Array<{ id: ImageDeckTab; label: string }>
@@ -2550,68 +3750,218 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
             </div>
 
             {activeDeckItems.length === 0 ? (
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 py-5 text-center">
+              <p
+                data-testid="pb-deck-empty"
+                className="text-xs text-zinc-500 dark:text-zinc-400 py-5 text-center"
+              >
                 {deckTab === 'capture'
-                  ? 'No extracted images yet. Capture a gallery or pick Curated art.'
-                  : 'Your Working Tray is empty. Stage photos from any studio to play with them here.'}
+                  ? 'No extracted images yet. Capture a gallery or upload your own photo.'
+                  : deckTab === 'tray'
+                    ? 'Your Working Tray is empty. Stage photos from any studio to play with them here.'
+                    : 'Your Image Deck is empty. Upload a photo, choose a folder, or send images from Capture or Tray.'}
               </p>
             ) : (
-              <div className="grid grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-0.5">
-                {activeDeckItems.map((item) => {
-                  const selected = item.id === currentImage.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      title={item.title}
-                      onClick={() => {
-                        setSelectedImageId(item.id);
-                        particlesRef.current = [];
-                        setCalloutBanner(null);
-                        setRaceWinner(null);
-                        raceWinnerRef.current = null;
-                        setRaceElapsedSec(0);
-                        const keepPlaying = stateRef.current.phase === 'PLAYING';
-                        const effMode: PixelBlastMode =
-                          opponentModeRef.current === 'rival' ? 'relaxed' : mode;
-                        setGameState(
-                          keepPlaying
-                            ? createInitialGameState(gridSize, effMode)
-                            : { ...createInitialGameState(gridSize, effMode), phase: 'TITLE' }
-                        );
-                        setRivalState(
-                          keepPlaying && opponentModeRef.current === 'rival'
-                            ? createInitialGameState(gridSize, 'relaxed')
-                            : null
-                        );
-                        onNotify?.(`Mystery image set to "${item.title}".`);
-                      }}
-                      className={`relative aspect-square rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
-                        selected
-                          ? 'border-blue-600 ring-2 ring-blue-600/30'
-                          : 'border-transparent hover:border-blue-400/50'
-                      }`}
-                    >
-                      <img
-                        src={item.thumbnailUrl || item.url}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    </button>
-                  );
-                })}
+              <div className="space-y-1.5">
+                <div
+                  role="list"
+                  aria-label="Image Deck cards"
+                  className="grid grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-0.5"
+                >
+                  {activeDeckItems.map((item, idx) => {
+                    const selected = item.id === currentImage?.id;
+                    const isFolderCard = Boolean(activeFolderItem && item.id === activeFolderItem.id);
+                    const reorderOffset = deckTab === 'curated' && activeFolderItem ? 1 : 0;
+                    const canMoveLeft = !isFolderCard && idx > reorderOffset;
+                    const canMoveRight = !isFolderCard && idx < activeDeckItems.length - 1;
+                    const isDropTarget = dragOverCardId === item.id && draggedCardId !== item.id;
+                    const controlsVisibility = selected
+                      ? 'opacity-100'
+                      : 'opacity-85 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100';
+
+                    return (
+                      <div
+                        key={item.id}
+                        role="listitem"
+                        data-testid={`pb-deck-card-${idx}`}
+                        data-card-id={item.id}
+                        draggable={!isFolderCard}
+                        onDragStart={(e) => {
+                          if (isFolderCard) return;
+                          setDraggedCardId(item.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', item.id);
+                        }}
+                        onDragOver={(e) => {
+                          if (!draggedCardId || isFolderCard || draggedCardId === item.id) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverCardId !== item.id) setDragOverCardId(item.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverCardId === item.id) setDragOverCardId(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const sourceId = draggedCardId || e.dataTransfer.getData('text/plain');
+                          setDraggedCardId(null);
+                          setDragOverCardId(null);
+                          if (sourceId && sourceId !== item.id) {
+                            handleDropDeckCard(sourceId, item.id);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDraggedCardId(null);
+                          setDragOverCardId(null);
+                        }}
+                        className={`group relative aspect-square rounded-lg overflow-hidden border-2 transition-all ${
+                          isDropTarget
+                            ? 'border-sky-400 ring-2 ring-sky-400/40 scale-[1.03]'
+                            : selected
+                              ? 'border-blue-600 ring-2 ring-blue-600/30'
+                              : 'border-transparent hover:border-blue-400/50'
+                        } ${draggedCardId === item.id ? 'opacity-50' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          aria-label={`Select ${item.title}`}
+                          title={item.title}
+                          onClick={() => {
+                            setSelectedImageId(item.id);
+                            particlesRef.current = [];
+                            setCalloutBanner(null);
+                            setRaceWinner(null);
+                            raceWinnerRef.current = null;
+                            setRaceElapsedSec(0);
+                            const keepPlaying = stateRef.current.phase === 'PLAYING';
+                            const effMode: PixelBlastMode =
+                              opponentModeRef.current === 'rival' ? 'relaxed' : mode;
+                            setGameState(
+                              keepPlaying
+                                ? createInitialGameState(gridSize, effMode)
+                                : { ...createInitialGameState(gridSize, effMode), phase: 'TITLE' }
+                            );
+                            setRivalState(
+                              keepPlaying && opponentModeRef.current === 'rival'
+                                ? createInitialGameState(gridSize, 'relaxed')
+                                : null
+                            );
+                            onNotify?.(`Mystery image set to "${item.title}".`);
+                          }}
+                          className="w-full h-full block cursor-pointer"
+                        >
+                          <img
+                            src={item.thumbnailUrl || item.url}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover pointer-events-none"
+                          />
+                        </button>
+
+                        {/* Delete Card Button */}
+                        <button
+                          type="button"
+                          aria-label={`Delete ${item.title}`}
+                          title={`Remove ${item.title}`}
+                          data-testid={`pb-deck-delete-${idx}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteDeckCard(item);
+                          }}
+                          className={`absolute top-1 right-1 w-5 h-5 rounded-md bg-black/80 hover:bg-rose-600 text-white flex items-center justify-center shadow-sm transition-opacity cursor-pointer ${controlsVisibility}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+
+                        {/* Reorder Controls (Move Earlier / Later) */}
+                        {!isFolderCard && activeDeckItems.length - reorderOffset > 1 && (
+                          <div
+                            className={`absolute inset-x-0 bottom-0 h-5 bg-black/80 flex items-center justify-between px-0.5 transition-opacity ${controlsVisibility}`}
+                          >
+                            <button
+                              type="button"
+                              aria-label={`Move ${item.title} earlier`}
+                              title="Move left"
+                              data-testid={`pb-deck-left-${idx}`}
+                              disabled={!canMoveLeft}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMoveDeckCard(item.id, -1);
+                              }}
+                              className="w-5 h-4 rounded flex items-center justify-center text-white hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                            >
+                              <ChevronLeft className="w-3 h-3" />
+                            </button>
+                            <span className="text-[9px] font-mono text-zinc-300 select-none">
+                              {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Move ${item.title} later`}
+                              title="Move right"
+                              data-testid={`pb-deck-right-${idx}`}
+                              disabled={!canMoveRight}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleMoveDeckCard(item.id, 1);
+                              }}
+                              className="w-5 h-4 rounded flex items-center justify-center text-white hover:bg-white/20 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                            >
+                              <ChevronRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {activeDeckItems.length > 1 && (
+                  <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                    Drag cards or use arrows to reorder · × to delete
+                  </p>
+                )}
               </div>
             )}
 
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center justify-between gap-2 pt-1">
               <span className="truncate font-medium text-[#111113] dark:text-zinc-200">
-                {currentImage.title}
+                {currentImage ? currentImage.title : 'No image selected'}
               </span>
               <span className="shrink-0 font-mono tabular-nums">
                 {records.totalImagesRevealed} cleared
               </span>
             </div>
+
+            {canMoveCurrentCardToOtherDeck && currentImage && (
+              <div className="flex items-center gap-2 pt-0.5">
+                <label
+                  htmlFor="pb-card-move-deck-select"
+                  className="text-[11px] text-zinc-500 dark:text-zinc-400 shrink-0"
+                >
+                  Move card:
+                </label>
+                <select
+                  id="pb-card-move-deck-select"
+                  data-testid="pb-card-move-deck"
+                  value=""
+                  onChange={(e) => {
+                    const targetId = e.target.value;
+                    if (targetId) {
+                      void handleMoveCardToDeck(currentImage.id, targetId);
+                    }
+                  }}
+                  className="h-7 flex-1 min-w-0 rounded-lg border border-[var(--fv-border)] bg-[#F7F7F5] dark:bg-[#09090B] px-2 text-[11px] font-medium text-[#111113] dark:text-zinc-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+                >
+                  <option value="">Move to another deck...</option>
+                  {decks
+                    .filter((d) => d.id !== activeDeckId)
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({deckCardCounts.get(d.id) || 0})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
           </section>
 
           {/* Send to FrameVault Studios */}
@@ -2623,37 +3973,42 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => onSendToImageEditor([toScrapedImage(currentImage)])}
-                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 cursor-pointer"
+                disabled={!currentImage}
+                onClick={() => currentImage && onSendToImageEditor([toScrapedImage(currentImage)])}
+                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                 <span>Photo Editor</span>
               </button>
               <button
                 type="button"
-                onClick={() => onSendToImageGen(toScrapedImage(currentImage))}
-                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 cursor-pointer"
+                disabled={!currentImage}
+                onClick={() => currentImage && onSendToImageGen(toScrapedImage(currentImage))}
+                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
               >
                 <ImagePlus className="w-3.5 h-3.5 shrink-0" />
                 <span>AI Gen &amp; Edit</span>
               </button>
               <button
                 type="button"
-                onClick={() => onSendToGifMaker([toScrapedImage(currentImage)])}
-                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 cursor-pointer"
+                disabled={!currentImage}
+                onClick={() => currentImage && onSendToGifMaker([toScrapedImage(currentImage)])}
+                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
               >
                 <Film className="w-3.5 h-3.5 shrink-0" />
                 <span>GIF Maker</span>
               </button>
               <button
                 type="button"
+                disabled={!currentImage}
                 onClick={() =>
+                  currentImage &&
                   onStageInTray(
                     [toScrapedImage(currentImage)],
                     `Staged "${currentImage.title}" in Working Tray.`
                   )
                 }
-                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 cursor-pointer"
+                className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
                 <span>Add to Tray</span>
@@ -2661,8 +4016,9 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
             </div>
             <button
               type="button"
+              disabled={!currentImage}
               onClick={handleDownloadCurrent}
-              className="w-full h-9 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 cursor-pointer"
+              className="w-full h-9 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:border-blue-500/50 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
               <span>Download Artwork</span>

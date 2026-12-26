@@ -108,6 +108,14 @@ import {
   getStorageFootprintSummary,
   resetSettingsScope,
 } from '@/utils/settings/settingsConfigLogic';
+import {
+  DEFAULT_EXPORT_PRESETS,
+} from '@/utils/editor/batchExportPresets';
+import {
+  deleteWorkspaceSettingsFromSqlite,
+  saveWorkspaceSettingToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 import { LlmProviderPanel } from '@/components/assistant/LlmProviderPanel';
 import { LocalAccountCard } from '@/components/settings/LocalAccountCard';
 import type { WorkspaceTabId } from '@/components/layout/Header';
@@ -536,6 +544,23 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   const handleSelectiveReset = (scope: ResetSettingsScope) => {
     if (typeof window === 'undefined' || !window.localStorage) return;
     resetSettingsScope(window.localStorage, scope);
+    if (scope === 'presets' || scope === 'all') {
+      const defaultPresets = DEFAULT_EXPORT_PRESETS.map((p) => ({
+        ...p,
+        resize: { ...p.resize },
+      }));
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.batchExportPresets, defaultPresets, 0);
+      deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.activeExportPresetId]);
+    }
+    if (scope === 'history' || scope === 'all') {
+      deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.imageGenPromptHistory]);
+    }
+    if (scope === 'downloads' || scope === 'all') {
+      deleteWorkspaceSettingsFromSqlite([
+        SQLITE_KV_KEYS.pausedDirectSave,
+        SQLITE_KV_KEYS.pausedArchive,
+      ]);
+    }
     if (scope === 'theme' || scope === 'all') {
       onChangeThemeConfig({ ...DEFAULT_STUDIO_THEME_CONFIG });
     }
@@ -549,9 +574,14 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
       if (isSidebarCollapsed) onToggleSidebarCollapsed();
       if (!showCapturePreviews) onToggleCapturePreviews();
       onRelayUrlChange('');
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenUiMode, 'simple', 0);
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.sidebarCollapsed, false, 0);
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.showCapturePreviews, true, 0);
+      deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.relayUrl]);
       if (scope === 'all') {
         onInstagramSessionChange('');
         onInstagramMaxPostsChange(60);
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.instagramMaxPosts, 60, 0);
       }
     }
     setConfirmResetAll(false);
