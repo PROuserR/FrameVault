@@ -10,6 +10,8 @@ interface UseAppShortcutsOptions {
 }
 
 const TAB_BY_KEY: Record<string, WorkspaceTabId> = {
+  h: 'home',
+  H: 'home',
   '1': 'scraper',
   '2': 'gallery',
   '3': 'editor',

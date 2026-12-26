@@ -548,6 +548,43 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
       },
 
       // --- AI Vision & Face Sort ---
+      '/api/ai/visual-search': {
+        get: {
+          tags: ['AI Vision & Face Sort'],
+          summary: 'Inspect persisted SQLite visual similarity index stats and online embedding readiness',
+          parameters: [{ name: 'scope', in: 'query', required: false, schema: { type: 'string', default: 'local' } }],
+          responses: { '200': { description: 'Index counts, embedding model, and readiness.' } },
+        },
+        post: {
+          tags: ['AI Vision & Face Sort'],
+          summary: 'Index images and run natural-language visual search, style matching, subject search, or reference-image similarity',
+          requestBody: jsonBody({
+            type: 'object',
+            required: ['items'],
+            properties: {
+              action: { type: 'string', enum: ['index', 'search', 'similar'], default: 'search' },
+              scope: { type: 'string', default: 'local' },
+              query: { type: 'string' },
+              mode: { type: 'string', enum: ['semantic', 'style', 'subject', 'visual'], default: 'semantic' },
+              engine: { type: 'string', enum: ['hybrid', 'local'], default: 'hybrid' },
+              useAiRerank: { type: 'boolean', default: true },
+              referenceItemId: { type: 'string' },
+              referenceImageDataUrl: { type: 'string' },
+              referenceGalleryFileId: { type: 'string' },
+              minScore: { type: 'number', minimum: 0, maximum: 100 },
+              limit: { type: 'integer', minimum: 1, maximum: 100 },
+              items: { type: 'array', maxItems: 48, items: { type: 'object' } },
+            },
+          }),
+          responses: { '200': { description: 'Ranked visual matches, match reasons, dominant colors, and index stats.' } },
+        },
+        delete: {
+          tags: ['AI Vision & Face Sort'],
+          summary: 'Clear persisted visual search fingerprints and embeddings from SQLite',
+          parameters: [{ name: 'scope', in: 'query', required: false, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Deleted index entry count and updated stats.' } },
+        },
+      },
       '/api/ai/human-face-filter': {
         post: {
           tags: ['AI Vision & Face Sort'],
@@ -944,6 +981,24 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
           tags: ['Local Storage'],
           summary: 'Stream a persisted gallery folder file binary with Range support and sandboxed headers',
           responses: { '200': { description: 'File binary stream.' } },
+        },
+      },
+      '/api/storage/duplicates': {
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Detect exact byte-identical (SHA-256) and perceptual near-duplicate gallery images with quality-aware Best Copy recommendations',
+          requestBody: jsonBody({
+            type: 'object',
+            required: ['items'],
+            properties: {
+              scope: { type: 'string', default: 'local' },
+              mode: { type: 'string', enum: ['smart', 'exact-content', 'perceptual', 'size', 'name'], default: 'smart' },
+              sensitivity: { type: 'string', enum: ['strict', 'balanced', 'broad'], default: 'balanced' },
+              keepStrategy: { type: 'string', enum: ['best-quality', 'highest-res', 'newest', 'oldest', 'largest', 'smallest'], default: 'best-quality' },
+              items: { type: 'array', maxItems: 80, items: { type: 'object' } },
+            },
+          }),
+          responses: { '200': { description: 'Duplicate groups, match badges, recommended keepers, and reclaimable bytes.' } },
         },
       },
       '/api/storage/studio-assets': {

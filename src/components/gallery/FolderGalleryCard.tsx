@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Download, Film, ImageOff, Loader2, Maximize2, Music, Play, RotateCw, Star } from 'lucide-react';
+import { Check, Download, Film, ImageOff, Loader2, Maximize2, Music, Play, RotateCw, ScanSearch, Star } from 'lucide-react';
 import {
   FolderGalleryItem,
   formatMediaDuration,
@@ -20,6 +20,7 @@ import {
 import { useVideoPosterPreview } from '@/utils/media/videoPreviewCache';
 import { computeScrubTimeFromRatio } from '@/utils/media/videoPreviewLogic';
 import type { FaceScanResult } from '@/utils/scraper/scraperLogic';
+import type { VisualSearchMatch } from '@/utils/gallery/visualSearchLogic';
 
 interface FolderGalleryCardProps {
   item: FolderGalleryItem;
@@ -28,6 +29,8 @@ interface FolderGalleryCardProps {
   gridFitMode: 'cover' | 'contain';
   isSelected: boolean;
   faceScan?: FaceScanResult;
+  visualMatch?: VisualSearchMatch;
+  onFindSimilar?: (id: string) => void;
   onOpenLightbox: (id: string) => void;
   onToggleSelect: (id: string, e?: React.MouseEvent) => void;
   onToggleStar: (id: string) => void;
@@ -44,6 +47,8 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
     gridFitMode,
     isSelected,
     faceScan,
+    visualMatch,
+    onFindSimilar,
     onOpenLightbox,
     onToggleSelect,
     onToggleStar,
@@ -373,8 +378,24 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
             <Check className="w-3.5 h-3.5" />
           </button>
 
-          {/* Top-right download, rotate & favorite star controls */}
+          {/* Top-right find similar, download, rotate & favorite star controls */}
           <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
+            {onFindSimilar && !isMedia && (
+              <button
+                type="button"
+                data-testid={`find-similar-${item.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFindSimilar(item.id);
+                }}
+                aria-label={`Find images similar to ${item.filename}`}
+                title="Find visually similar images"
+                className="hidden sm:flex w-7 h-7 rounded-lg items-center justify-center bg-black/55 text-white/90 backdrop-blur-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-blue-600 focus-visible:opacity-100 transition-colors cursor-pointer"
+              >
+                <ScanSearch className="w-3.5 h-3.5" />
+              </button>
+            )}
+
             {onDownloadItem && (
               <button
                 type="button"
@@ -433,6 +454,24 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
               </span>
             </button>
           </div>
+
+          {/* Visual Similarity Match Score Badge */}
+          {visualMatch && (
+            <span
+              data-testid={`visual-match-badge-${item.id}`}
+              title={visualMatch.reason}
+              className={`pointer-events-none absolute bottom-2.5 left-2.5 z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-mono tabular-nums font-bold backdrop-blur-md border shadow-sm ${
+                visualMatch.score >= 72
+                  ? 'bg-emerald-600/90 border-emerald-300/40 text-white'
+                  : visualMatch.score >= 50
+                    ? 'bg-blue-600/90 border-blue-300/40 text-white'
+                    : 'bg-black/75 border-white/20 text-zinc-100'
+              }`}
+            >
+              <span>{visualMatch.score}%</span>
+              {visualMatch.aiVerified && <span className="font-sans font-medium opacity-90">AI</span>}
+            </span>
+          )}
 
           {/* Media Duration Pill (shows live scrub time while previewing) */}
           {isMedia && effectiveDuration > 0 && (
@@ -545,6 +584,24 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
                 </span>
               )}
             </div>
+            {visualMatch && (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[10px] text-blue-600 dark:text-blue-400 truncate font-medium">
+                  {visualMatch.reason}
+                </span>
+                {visualMatch.dominantColors.length > 0 && (
+                  <span className="inline-flex items-center gap-0.5 shrink-0" aria-hidden="true">
+                    {visualMatch.dominantColors.slice(0, 3).map((hex) => (
+                      <span
+                        key={hex}
+                        className="w-2.5 h-2.5 rounded-full border border-black/15 dark:border-white/25"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                )}
+              </div>
+            )}
             {Array.isArray(item.tags) && item.tags.length > 0 && (
               <div className="flex items-center gap-1 overflow-hidden pt-0.5">
                 {item.tags.slice(0, 2).map((tag) => (

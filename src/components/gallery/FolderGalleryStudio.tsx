@@ -40,6 +40,7 @@ import {
   FolderX,
   Gamepad2,
   Network,
+  ScanSearch,
 } from 'lucide-react';
 import {
   FolderGalleryItem,
@@ -131,6 +132,24 @@ import { useVirtualAlbums } from '@/hooks/useVirtualAlbums';
 import { MarqueeSelectionBox } from '@/components/gallery/MarqueeSelectionBox';
 import { GalleryReadyDownloadBanner, type ReadyGalleryDownload } from '@/components/gallery/GalleryReadyDownloadBanner';
 import { GallerySmartFilterBar } from '@/components/gallery/GallerySmartFilterBar';
+import {
+  GalleryVisualSearchBar,
+  type VisualReferencePreview,
+  type VisualSearchActiveSummary,
+} from '@/components/gallery/GalleryVisualSearchBar';
+import {
+  clearVisualSearchIndex,
+  extractGalleryFileIdFromUrl,
+  fetchVisualIndexStats,
+  prepareGalleryItemsForVisualSearch,
+  runVisualSearchRequest,
+} from '@/utils/gallery/visualSearchClient';
+import type {
+  VisualSearchEngine,
+  VisualSearchIndexStats,
+  VisualSearchMatch,
+  VisualSearchMode,
+} from '@/utils/gallery/visualSearchLogic';
 import { GalleryListTable } from '@/components/gallery/GalleryListTable';
 import { VirtualAlbumsBar } from '@/components/gallery/VirtualAlbumsPanel';
 import type { GalleryToolsTab } from '@/components/gallery/GalleryToolsModal';
@@ -299,6 +318,19 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     DEFAULT_SMART_FILTER_STATE
   );
   const [showSmartFilters, setShowSmartFilters] = useState<boolean>(false);
+  const [showVisualSearch, setShowVisualSearch] = useState<boolean>(false);
+  const [visualQuery, setVisualQuery] = useState<string>('');
+  const [visualMode, setVisualMode] = useState<VisualSearchMode>('semantic');
+  const [visualEngine, setVisualEngine] = useState<VisualSearchEngine>('hybrid');
+  const [visualMinScore, setVisualMinScore] = useState<number>(0);
+  const [visualReference, setVisualReference] = useState<VisualReferencePreview | null>(null);
+  const [visualMatches, setVisualMatches] = useState<VisualSearchMatch[] | null>(null);
+  const [visualSummary, setVisualSummary] = useState<VisualSearchActiveSummary | null>(null);
+  const [visualError, setVisualError] = useState<string | null>(null);
+  const [visualIndexStats, setVisualIndexStats] = useState<VisualSearchIndexStats | null>(null);
+  const [isVisualSearching, setIsVisualSearching] = useState<boolean>(false);
+  const [isVisualIndexing, setIsVisualIndexing] = useState<boolean>(false);
+  const visualSearchAbortRef = useRef<AbortController | null>(null);
   const [toolsModalTab, setToolsModalTab] = useState<GalleryToolsTab | null>(null);
   const [isCompareOpen, setIsCompareOpen] = useState<boolean>(false);
   const [isContactSheetOpen, setIsContactSheetOpen] = useState<boolean>(false);
@@ -1270,7 +1302,16 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
       onlyHumanFaces,
       faceScanMap,
     });
-    return sortFolderGalleryItems(filtered, sortField, sortDirection);
+    const visualFilteredAndSorted = visualMatches
+      ? (() => {
+          const matchRank = new Map<string, number>();
+          visualMatches.forEach((m, idx) => matchRank.set(m.id, idx));
+          return filtered
+            .filter((it) => matchRank.has(it.id))
+            .sort((a, b) => (matchRank.get(a.id) ?? 9999) - (matchRank.get(b.id) ?? 9999));
+        })()
+      : sortFolderGalleryItems(filtered, sortField, sortDirection);
+    return visualFilteredAndSorted;
   }, [
     items,
     itemsByFolderMap,
@@ -1290,9 +1331,216 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     smartFilters,
     onlyHumanFaces,
     faceScanMap,
+    visualMatches,
     sortField,
     sortDirection,
   ]);
+
+  const visualMatchById = useMemo(() => {
+    const map = new Map<string, VisualSearchMatch>();
+    if (visualMatches) {
+      for (const m of visualMatches) map.set(m.id, m);
+    }
+    return map;
+  }, [visualMatches]);
+
+  const totalPhotoCount = useMemo(
+    () => items.filter((it) => getGalleryMediaKind(it) === 'image').length,
+    [items]
+  );
+
+  useEffect(() => {
+    if (!showVisualSearch) return;
+    let cancelled = false;
+    void fetchVisualIndexStats('local').then((stats) => {
+      if (!cancelled && stats) setVisualIndexStats(stats);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showVisualSearch]);
+
+  useEffect(() => {
+    return () => {
+      visualSearchAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleClearVisualSearch = useCallback(() => {
+    visualSearchAbortRef.current?.abort();
+    setVisualQuery('');
+    setVisualReference(null);
+    setVisualMatches(null);
+    setVisualSummary(null);
+    setVisualError(null);
+  }, []);
+
+  const handleExecuteVisualSearch = useCallback(
+    async (override?: {
+      query?: string;
+      mode?: VisualSearchMode;
+      engine?: VisualSearchEngine;
+      reference?: VisualReferencePreview | null;
+      minScore?: number;
+    }) => {
+      const nextQuery = (override?.query !== undefined ? override.query : visualQuery).trim();
+      const nextMode = override?.mode ?? visualMode;
+      const nextEngine = override?.engine ?? visualEngine;
+      const nextRef = override?.reference !== undefined ? override.reference : visualReference;
+      const nextMinScore = override?.minScore ?? visualMinScore;
+
+      if (!nextQuery && !nextRef) {
+        setVisualError('Enter a description or choose a reference image to search.');
+        return;
+      }
+
+      const photoPool = itemsRef.current.filter((it) => getGalleryMediaKind(it) === 'image');
+      if (photoPool.length === 0) {
+        setVisualError('Load a folder with photos first to run visual search.');
+        return;
+      }
+
+      visualSearchAbortRef.current?.abort();
+      const controller = new AbortController();
+      visualSearchAbortRef.current = controller;
+
+      setIsVisualSearching(true);
+      setVisualError(null);
+      setShowVisualSearch(true);
+
+      try {
+        const prepared = await prepareGalleryItemsForVisualSearch(photoPool, 48);
+        if (controller.signal.aborted) return;
+
+        let referenceItemId: string | undefined;
+        let referenceGalleryFileId: string | undefined;
+        let referenceImageDataUrl: string | undefined;
+
+        if (nextRef) {
+          if (nextRef.kind === 'gallery' && nextRef.galleryItemId) {
+            referenceItemId = nextRef.galleryItemId;
+            const refItem = photoPool.find((it) => it.id === nextRef.galleryItemId);
+            referenceGalleryFileId = extractGalleryFileIdFromUrl(refItem?.previewUrl);
+          } else if (nextRef.uploadedDataUrl) {
+            referenceImageDataUrl = nextRef.uploadedDataUrl;
+          }
+        }
+
+        const res = await runVisualSearchRequest({
+          action: nextRef && !nextQuery ? 'similar' : 'search',
+          scope: 'local',
+          query: nextQuery,
+          mode: nextMode,
+          engine: nextEngine,
+          useAiRerank: nextEngine === 'hybrid' && nextMode !== 'visual',
+          minScore: nextMinScore,
+          referenceItemId,
+          referenceGalleryFileId,
+          referenceImageDataUrl,
+          items: prepared,
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted) return;
+        if (res.ok === false) {
+          setVisualError(res.error);
+          return;
+        }
+
+        setVisualMatches(res.data.matches);
+        setVisualIndexStats(res.data.indexStats);
+        setVisualSummary({
+          querySummary: res.data.querySummary,
+          matchCount: res.data.matches.length,
+          durationMs: res.data.durationMs,
+          engineUsed: res.data.engineUsed,
+          aiReranked: res.data.aiReranked,
+          newlyEmbeddedCount: res.data.newlyEmbeddedCount,
+          reusedFromCacheCount: res.data.reusedFromCacheCount,
+          warning: res.data.warning,
+        });
+        // Show ranked visual matches immediately in a flat grid without folder tiles above them
+        if (res.data.matches.length > 0 && browseMode === 'folders') {
+          setBrowseMode('flat');
+          setIncludeNestedInFolder(true);
+        }
+        onNotify?.(
+          `Found ${res.data.matches.length} visual ${res.data.matches.length === 1 ? 'match' : 'matches'}${res.data.aiReranked ? ' (AI verified)' : ''}.`
+        );
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        setVisualError(err instanceof Error ? err.message : 'Visual search failed. Please retry.');
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsVisualSearching(false);
+        }
+      }
+    },
+    [
+      visualQuery,
+      visualMode,
+      visualEngine,
+      visualReference,
+      visualMinScore,
+      browseMode,
+      includeNestedInFolder,
+      onNotify,
+    ]
+  );
+
+  const handleFindSimilarById = useCallback(
+    (id: string) => {
+      const target = itemsRef.current.find((it) => it.id === id);
+      if (!target || getGalleryMediaKind(target) !== 'image') return;
+      const ref: VisualReferencePreview = {
+        kind: 'gallery',
+        label: target.filename,
+        previewUrl: target.thumbnailUrl || target.previewUrl,
+        galleryItemId: target.id,
+      };
+      setShowVisualSearch(true);
+      setVisualReference(ref);
+      setVisualQuery('');
+      void handleExecuteVisualSearch({ reference: ref, query: '' });
+    },
+    [handleExecuteVisualSearch]
+  );
+
+  const handlePreIndexVisualSearch = useCallback(async () => {
+    const photoPool = itemsRef.current.filter((it) => getGalleryMediaKind(it) === 'image');
+    if (photoPool.length === 0) return;
+    setIsVisualIndexing(true);
+    setVisualError(null);
+    try {
+      const prepared = await prepareGalleryItemsForVisualSearch(photoPool, 48);
+      const res = await runVisualSearchRequest({
+        action: 'index',
+        scope: 'local',
+        mode: visualMode,
+        engine: visualEngine,
+        useAiRerank: false,
+        items: prepared,
+      });
+      if (res.ok === false) {
+        setVisualError(res.error);
+        return;
+      }
+      setVisualIndexStats(res.data.indexStats);
+      onNotify?.(res.data.querySummary);
+    } finally {
+      setIsVisualIndexing(false);
+    }
+  }, [visualMode, visualEngine, onNotify]);
+
+  const handleClearVisualIndex = useCallback(async () => {
+    const stats = await clearVisualSearchIndex('local');
+    if (stats) {
+      setVisualIndexStats(stats);
+      onNotify?.('Cleared cached visual search index.');
+    }
+  }, [onNotify]);
 
   const orderedVisibleIds = useMemo(
     () => visibleItems.map((it) => it.id),
@@ -1400,7 +1648,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     setSmartFilters(DEFAULT_SMART_FILTER_STATE);
     setOnlyHumanFaces(false);
     setActiveAlbumId(null);
-  }, []);
+    handleClearVisualSearch();
+  }, [handleClearVisualSearch]);
 
   const handleListColumnSort = useCallback(
     (clickedField: GallerySortField) => {
@@ -2185,6 +2434,26 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
 
                 <button
                   type="button"
+                  aria-expanded={showVisualSearch}
+                  data-testid="local-visual-search-toggle"
+                  onClick={() => setShowVisualSearch((prev) => !prev)}
+                  className={`h-8.5 inline-flex items-center gap-1.5 px-2.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    showVisualSearch || visualMatches !== null
+                      ? 'bg-blue-600 border-blue-600 text-white'
+                      : 'bg-[#F6F6F4] dark:bg-[#09090B] border-[#E2E2DF] dark:border-white/[0.08] text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60'
+                  }`}
+                >
+                  <ScanSearch className="w-3.5 h-3.5" />
+                  <span>Visual Search</span>
+                  {visualMatches !== null && (
+                    <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-white/20">
+                      {visualMatches.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
                   aria-expanded={showSmartFilters}
                   data-testid="local-smart-filters-toggle"
                   onClick={() => setShowSmartFilters((prev) => !prev)}
@@ -2203,7 +2472,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   )}
                 </button>
 
-                {activeFiltersApplied && (
+                {(activeFiltersApplied || visualMatches !== null) && (
                   <button
                     type="button"
                     onClick={handleResetFilters}
@@ -2347,6 +2616,38 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                 </div>
               </div>
             </div>
+
+            {showVisualSearch && (
+              <GalleryVisualSearchBar
+                query={visualQuery}
+                mode={visualMode}
+                engine={visualEngine}
+                minScore={visualMinScore}
+                reference={visualReference}
+                availableTags={availableTags.map((t) => t.tag)}
+                totalPhotoCount={totalPhotoCount}
+                isSearching={isVisualSearching}
+                isIndexing={isVisualIndexing}
+                error={visualError}
+                activeSummary={visualSummary}
+                indexStats={visualIndexStats}
+                onChangeQuery={setVisualQuery}
+                onChangeMode={setVisualMode}
+                onChangeEngine={setVisualEngine}
+                onChangeMinScore={(next) => {
+                  setVisualMinScore(next);
+                  if (visualMatches !== null) {
+                    void handleExecuteVisualSearch({ minScore: next });
+                  }
+                }}
+                onSetReference={setVisualReference}
+                onSubmitSearch={(override) => void handleExecuteVisualSearch(override)}
+                onIndexAll={() => void handlePreIndexVisualSearch()}
+                onClearIndex={() => void handleClearVisualIndex()}
+                onClearSearch={handleClearVisualSearch}
+                onClosePanel={() => setShowVisualSearch(false)}
+              />
+            )}
 
             {showSmartFilters && (
               <GallerySmartFilterBar
@@ -2721,6 +3022,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                       gridFitMode={gridFitMode}
                       isSelected={selectedIds.has(item.id)}
                       faceScan={faceScanMap[item.id]}
+                      visualMatch={visualMatchById.get(item.id)}
+                      onFindSimilar={handleFindSimilarById}
                       onOpenLightbox={setLightboxItemId}
                       onToggleSelect={handleToggleSelect}
                       onToggleStar={handleToggleStar}
@@ -2745,6 +3048,8 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                       gridFitMode={gridFitMode}
                       isSelected={selectedIds.has(item.id)}
                       faceScan={faceScanMap[item.id]}
+                      visualMatch={visualMatchById.get(item.id)}
+                      onFindSimilar={handleFindSimilarById}
                       onOpenLightbox={setLightboxItemId}
                       onToggleSelect={handleToggleSelect}
                       onToggleStar={handleToggleStar}
@@ -2877,6 +3182,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         onStageInTray={
           onStageInTray ? (it) => onStageInTray(toScrapedImages([it])) : undefined
         }
+        onFindSimilar={(it) => handleFindSimilarById(it.id)}
       />
 
       {toolsModalTab !== null && (
@@ -2890,6 +3196,10 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
           onSelectIds={(ids, summary) => {
             setSelectedIds(ids);
             onNotify?.(summary);
+          }}
+          onCompareIds={(ids) => {
+            setSelectedIds(ids);
+            setIsCompareOpen(true);
           }}
           onApplyRename={handleApplyBulkRename}
           onExportRenamedZip={(plan) => void handleExportSelectionZip(plan)}

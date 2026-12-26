@@ -111,7 +111,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
             <div className="h-14 px-4 flex items-center justify-between gap-2 border-b border-[var(--fv-border)] shrink-0">
               <button
                 type="button"
-                onClick={() => handleSelect('scraper')}
+                onClick={() => handleSelect('home')}
                 className="flex items-center gap-2.5 text-[#111113] dark:text-[#F4F4F6] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md min-w-0"
                 aria-label="FrameVault Home"
               >

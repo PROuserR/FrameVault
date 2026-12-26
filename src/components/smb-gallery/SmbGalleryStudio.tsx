@@ -2444,10 +2444,15 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           allItems={items}
           targetItems={actionTargets.length > 0 ? actionTargets : items}
           selectedCount={selectedIds.size}
+          scope="smb"
           onClose={() => setToolsModalTab(null)}
           onSelectIds={(ids, summary) => {
             setSelectedIds(ids);
             onNotify?.(summary);
+          }}
+          onCompareIds={(ids) => {
+            setSelectedIds(ids);
+            setIsCompareOpen(true);
           }}
           onApplyRename={handleApplyBulkRename}
           onExportRenamedZip={(plan) => void handleExportSelectionZip(plan)}

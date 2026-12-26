@@ -8,6 +8,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import {
+  Home,
   Globe,
   Images,
   SlidersHorizontal,
@@ -41,8 +42,17 @@ export interface StudioNavEntry {
   icon: React.FC<{ className?: string }>;
 }
 
-/** Canonical ordered studio rail items partitioned across Web Scrapper, Gallery, Tools, and Documentation. */
+/** Canonical ordered studio rail items partitioned across Overview, Web Scrapper, Image Viewer, Tools, Fun, Documentation, and Settings. */
 export const STUDIO_NAV_ITEMS: StudioNavEntry[] = [
+  {
+    id: 'home',
+    label: 'Overview',
+    compactLabel: 'Home',
+    subtitle: 'Vision, studios & workflows',
+    group: WORKSPACE_SIDEBAR_GROUP_BY_TAB.home,
+    shortcut: 'H',
+    icon: Home,
+  },
   {
     id: 'scraper',
     label: 'Capture Studio',
@@ -167,7 +177,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
       >
         <button
           type="button"
-          onClick={() => onSelectTab('scraper')}
+          onClick={() => onSelectTab('home')}
           className="flex items-center gap-2.5 text-[#111113] dark:text-[#F4F4F6] hover:opacity-85 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6CFF] rounded-md min-w-0"
           aria-label="FrameVault Home"
           title="FrameVault Home"

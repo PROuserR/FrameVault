@@ -40,7 +40,7 @@ import {
 import { Header, WorkspaceTabId } from '@/components/layout/Header';
 import { StudioSidebar } from '@/components/layout/StudioSidebar';
 import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
-import { BentoShowcase } from '@/components/scraper/BentoShowcase';
+import { FrameVaultMainPage } from '@/components/home/FrameVaultMainPage';
 import {
   ScraperControls,
   ExtractorMode,
@@ -165,7 +165,7 @@ const studioLoaders = {
 const prefetchedStudioChunks = new Set<WorkspaceTabId>();
 
 function prefetchStudioChunk(tab: WorkspaceTabId): void {
-  if (tab === 'scraper' || prefetchedStudioChunks.has(tab)) return;
+  if (tab === 'home' || tab === 'scraper' || prefetchedStudioChunks.has(tab)) return;
   prefetchedStudioChunks.add(tab);
   const loader = studioLoaders[tab];
   if (loader) {
@@ -237,8 +237,8 @@ export default function App() {
   );
   const theme = effectiveTheme.mode;
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('scraper');
-  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTabId>>(() => new Set(['scraper']));
+  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('home');
+  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTabId>>(() => new Set(['home']));
   const [hasOpenedCommandPalette, setHasOpenedCommandPalette] = useState<boolean>(false);
   const [trayImages, setTrayImages] = useState<ScrapedImage[]>([]);
   const [editorSeedImages, setEditorSeedImages] = useState<ScrapedImage[]>([]);
@@ -485,7 +485,7 @@ export default function App() {
       saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, nextTab, 80);
       try {
         const nextUrl = new URL(window.location.href);
-        if (nextTab === 'scraper') {
+        if (nextTab === 'home') {
           nextUrl.searchParams.delete('tab');
         } else {
           nextUrl.searchParams.set('tab', nextTab);
@@ -526,7 +526,7 @@ export default function App() {
     try {
       const params = new URLSearchParams(window.location.search);
       const resolved = resolveWorkspaceTabFromUrlParam(params.get('tab'));
-      if (resolved.tab !== 'scraper') {
+      if (resolved.tab !== 'home') {
         markTabVisited(resolved.tab);
         setActiveTab(resolved.tab);
         if (resolved.editorTool) {
@@ -559,7 +559,7 @@ export default function App() {
           setIsAssistantOpen(true);
         }
       } catch {
-        setActiveTab('scraper');
+        setActiveTab('home');
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -738,10 +738,10 @@ export default function App() {
       if (!hasExplicitTabParam) {
         const targetTab =
           restoredTab ||
-          (resolvedWizard.status === 'completed' && resolvedWizard.startingTab !== 'scraper'
+          (resolvedWizard.status === 'completed' && resolvedWizard.startingTab !== 'home'
             ? resolvedWizard.startingTab
             : null);
-        if (targetTab && targetTab !== 'scraper') {
+        if (targetTab && targetTab !== 'home') {
           markTabVisited(targetTab);
           setActiveTab(targetTab);
         }
@@ -1863,9 +1863,10 @@ export default function App() {
 
   const handleRunNatureSample = useCallback(() => {
     if (firstSamplePreset) {
+      handleSelectTab('scraper');
       void handleScrape(firstSamplePreset.url, firstSamplePreset.html, true, relayUrl);
     }
-  }, [firstSamplePreset, handleScrape, relayUrl]);
+  }, [firstSamplePreset, handleScrape, handleSelectTab, relayUrl]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1925,6 +1926,20 @@ export default function App() {
 
             {/* Studio Tab Panels — preserve visited state in memory while lazy-loading secondary studio chunks */}
             <div className="space-y-6">
+              {/* Tab 0: FrameVault Overview & Vision Main Page */}
+              <div
+                id="tabpanel-home"
+                role="tabpanel"
+                hidden={activeTab !== 'home'}
+                className={activeTab === 'home' ? 'space-y-6 animate-panel-enter' : 'hidden'}
+              >
+                <FrameVaultMainPage
+                  onSelectTab={handleSelectTab}
+                  onRunNatureSample={firstSamplePreset ? handleRunNatureSample : undefined}
+                />
+              </div>
+
+              {/* Tab 1: Capture Studio */}
               <div
                 id="tabpanel-scraper"
                 role="tabpanel"
@@ -2036,22 +2051,6 @@ export default function App() {
                     </div>
                   )}
 
-                {/* Asymmetric Bento Studio Hub — visible before first extraction or discovery */}
-                {!isLoading &&
-                  !isDiscoveringNested &&
-                  !nestedCrawlProgress.isCrawling &&
-                  !nestedDiscovery &&
-                  activeCaptureMode !== 'links' &&
-                  linkQueueItems.length === 0 &&
-                  images.length === 0 && (
-                    <BentoShowcase
-                      onSelectTab={handleSelectTab}
-                      onOpenAssistant={handleOpenAssistant}
-                      onRunNatureSample={firstSamplePreset ? handleRunNatureSample : undefined}
-                      onOpenInstagramMode={handleOpenInstagramMode}
-                      onOpenHarvesterMode={handleOpenHarvesterMode}
-                    />
-                  )}
 
                 {images.length > 0 && (
                   <GalleryView
