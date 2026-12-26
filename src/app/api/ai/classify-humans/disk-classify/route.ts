@@ -1,6 +1,8 @@
+import fs from 'fs';
 import path from 'path';
 import { NextRequest } from 'next/server';
-import { scanDirectoryImages, isWithinRoot } from '@/server/directoryImageService';
+import { scanDirectoryImages, isNonSymlinkWithinRoot } from '@/server/directoryImageService';
+import { createSafeNdjsonSender } from '@/server/rateLimiter';
 import {
   analyzeHumanImageBatch,
   clusterHumanProfilesOffline,
@@ -22,18 +24,14 @@ export async function POST(req: NextRequest) {
   const mode: FolderNamingMode =
     folderNamingMode === 'descriptive' ? 'descriptive' : 'indexed';
 
-  const encoder = new TextEncoder();
-
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (payload: Record<string, unknown>) => {
-        controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
-      };
+      const { send, close, isClosed } = createSafeNdjsonSender(controller, req.signal);
 
       try {
         if (!sourceDir || typeof sourceDir !== 'string' || !sourceDir.trim()) {
           send({ type: 'error', error: 'Directory path is required.', status: 400 });
-          controller.close();
+          close();
           return;
         }
 
@@ -49,7 +47,7 @@ export async function POST(req: NextRequest) {
             error: `No supported images found inside ${resolvedRoot}.`,
             status: 400,
           });
-          controller.close();
+          close();
           return;
         }
 
@@ -75,10 +73,17 @@ export async function POST(req: NextRequest) {
         let processedCount = 0;
 
         for (const batch of batches) {
+          if (isClosed()) break;
           const payloadImages = [];
           for (const item of batch) {
             const absPath = path.resolve(resolvedRoot, item.relativePath);
-            if (!isWithinRoot(resolvedRoot, absPath)) continue;
+            if (!isNonSymlinkWithinRoot(resolvedRoot, absPath)) continue;
+            try {
+              const stat = fs.lstatSync(absPath);
+              if (stat.isSymbolicLink() || !stat.isFile()) continue;
+            } catch {
+              continue;
+            }
             payloadImages.push({
               imageId: item.imageId,
               filename: item.filename,
@@ -98,28 +103,30 @@ export async function POST(req: NextRequest) {
           });
         }
 
-        send({
-          type: 'progress',
-          stage: 'clustering',
-          processed: indexedItems.length,
-          total: indexedItems.length,
-        });
+        if (!isClosed()) {
+          send({
+            type: 'progress',
+            stage: 'clustering',
+            processed: indexedItems.length,
+            total: indexedItems.length,
+          });
 
-        const { clusters, manifest } = await clusterHumanProfilesOffline(allProfiles, mode);
+          const { clusters, manifest } = await clusterHumanProfilesOffline(allProfiles, mode);
 
-        send({
-          type: 'done',
-          resolvedSourceDir: resolvedRoot,
-          images: indexedItems,
-          profiles: allProfiles,
-          clusters,
-          manifest,
-        });
+          send({
+            type: 'done',
+            resolvedSourceDir: resolvedRoot,
+            images: indexedItems,
+            profiles: allProfiles,
+            clusters,
+            manifest,
+          });
+        }
       } catch (err: unknown) {
         const mapped = mapClassifierError(err);
         send({ type: 'error', error: mapped.message, status: mapped.status });
       } finally {
-        controller.close();
+        close();
       }
     },
   });
@@ -128,6 +135,7 @@ export async function POST(req: NextRequest) {
     status: 200,
     headers: {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-cache, no-transform',
     },
   });

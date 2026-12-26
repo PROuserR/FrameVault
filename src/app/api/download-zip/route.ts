@@ -25,6 +25,7 @@ import {
 } from '@/utils/scraper/downloader';
 import { formatSha256SumsText, type ChecksumEntry } from '@/utils/core/checksumUtils';
 import { verifyZipArchiveIntegrity } from '@/utils/scraper/downloadIntegrity';
+import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -107,6 +108,8 @@ export async function GET(req: NextRequest) {
           'X-Archive-Format': meta.format,
           'X-Archive-Count': meta.fileCount.toString(),
           ...(meta.archiveSha256 ? { 'X-Archive-Sha256': meta.archiveSha256 } : {}),
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': SANDBOX_MEDIA_CSP,
           'Cache-Control': 'no-store',
         },
       });
@@ -123,6 +126,8 @@ export async function GET(req: NextRequest) {
       'X-Archive-Format': meta.format,
       'X-Archive-Count': meta.fileCount.toString(),
       ...(meta.archiveSha256 ? { 'X-Archive-Sha256': meta.archiveSha256 } : {}),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': SANDBOX_MEDIA_CSP,
       'Cache-Control': 'no-store',
     },
   });
@@ -161,12 +166,15 @@ async function parseArchiveRequestPayload(req: NextRequest): Promise<ParsedArchi
         body = {};
       }
     }
+    const MAX_PRELOADED_BLOB_BYTES = 25 * 1024 * 1024;
     for (const [key, val] of formData.entries()) {
       const match = /^cached_(\d+)$/.exec(key);
       if (match && typeof val !== 'string' && typeof (val as Blob).arrayBuffer === 'function') {
+        const blob = val as Blob;
+        if (blob.size > MAX_PRELOADED_BLOB_BYTES) continue;
         const idx = parseInt(match[1], 10);
-        const buf = Buffer.from(await (val as Blob).arrayBuffer());
-        if (buf.length > 0) {
+        const buf = Buffer.from(await blob.arrayBuffer());
+        if (buf.length > 0 && buf.length <= MAX_PRELOADED_BLOB_BYTES) {
           preloadedBuffers.set(idx, buf);
         }
       }
@@ -199,6 +207,9 @@ export async function POST(req: NextRequest) {
 
     if (!Array.isArray(images) || images.length === 0) {
       return NextResponse.json({ error: 'No images provided for archive packaging' }, { status: 400 });
+    }
+    if (images.length > 500) {
+      return NextResponse.json({ error: 'Maximum 500 images per archive request.' }, { status: 400 });
     }
 
     const archiveFormat = normalizeArchiveFormat(requestedFormat);
@@ -490,6 +501,8 @@ export async function POST(req: NextRequest) {
           'X-Archive-Count': validEntries.length.toString(),
           'X-Archive-Missing': failedItems.length.toString(),
           'X-Archive-Sha256': archiveSha256,
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': SANDBOX_MEDIA_CSP,
           'Cache-Control': 'no-store',
         },
       });

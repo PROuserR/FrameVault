@@ -8,6 +8,7 @@ import {
 } from '@/server/imageProcessService';
 import { buildCompressedArchive, type ArchiveEntry } from '@/server/archiveBuilder';
 import { sanitizeDownloadFilename } from '@/server/fetchHelpers';
+import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -135,6 +136,8 @@ export async function POST(req: NextRequest) {
           'Content-Length': String(built.buffer.byteLength),
           'Content-Disposition': 'attachment; filename="framevault_processed_batch.zip"',
           'X-Processed-Count': String(archiveEntries.length),
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': SANDBOX_MEDIA_CSP,
           'Cache-Control': 'no-store',
         },
       });

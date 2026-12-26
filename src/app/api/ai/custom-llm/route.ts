@@ -1,5 +1,4 @@
 import dns from 'node:dns/promises';
-import net from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   buildOllamaChatPayload,
@@ -9,29 +8,19 @@ import {
   validateLlmEndpointUrl,
 } from '@/utils/assistant/customLlmConfig';
 import type { OpenAiChatMessage } from '@/utils/assistant/gemmaCaptionLogic';
+import {
+  NetworkSecurityError,
+  isPrivateOrReservedIpAddress,
+  readResponseTextWithLimit,
+} from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function isPrivateIpAddress(ip: string): boolean {
-  const clean = ip.replace(/^::ffff:/i, '');
-  if (net.isIPv4(clean)) {
-    return isPrivateOrLinkLocalHostname(clean);
-  }
-  if (net.isIPv6(clean)) {
-    const lower = clean.toLowerCase();
-    return (
-      lower === '::1' ||
-      lower === '::' ||
-      lower.startsWith('fc') ||
-      lower.startsWith('fd') ||
-      lower.startsWith('fe80:')
-    );
-  }
-  return false;
-}
+const MAX_MODELS_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_ERROR_RESPONSE_BYTES = 64 * 1024;
 
-async function assertServerProxyAllowed(parsed: URL): Promise<void> {
+async function assertServerProxyAllowed(parsed: URL): Promise<boolean> {
   const allowLocal = process.env.ALLOW_LOCAL_LLM_PROXY === 'true';
   const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
 
@@ -46,7 +35,7 @@ async function assertServerProxyAllowed(parsed: URL): Promise<void> {
   }
 
   if (allowLocal) {
-    return;
+    return true;
   }
 
   if (isPrivateOrLinkLocalHostname(hostname)) {
@@ -55,21 +44,44 @@ async function assertServerProxyAllowed(parsed: URL): Promise<void> {
     );
   }
 
+  let resolved: Array<{ address: string }>;
   try {
-    const resolved = await dns.lookup(hostname, { all: true });
-    for (const addr of resolved) {
-      if (isPrivateIpAddress(addr.address)) {
-        throw new Error(
-          'Resolved host points to a private or loopback IP. Switch Connection Routing to "Browser Direct (Offline)" for local networks.'
-        );
-      }
-    }
-  } catch (err: any) {
-    if (err?.message?.includes('private') || err?.message?.includes('loopback')) {
-      throw err;
-    }
-    // If DNS lookup fails temporarily, let fetch surface the concrete network error
+    resolved = await dns.lookup(hostname, { all: true });
+  } catch {
+    throw new Error(`Could not resolve LLM host "${parsed.hostname}".`);
   }
+
+  if (!Array.isArray(resolved) || resolved.length === 0) {
+    throw new Error(`Could not resolve LLM host "${parsed.hostname}".`);
+  }
+
+  for (const addr of resolved) {
+    if (isPrivateOrReservedIpAddress(addr.address)) {
+      throw new Error(
+        'Resolved host points to a private or loopback IP. Switch Connection Routing to "Browser Direct (Offline)" for local networks.'
+      );
+    }
+  }
+
+  return false;
+}
+
+async function fetchUpstreamLlm(
+  url: string,
+  init: RequestInit,
+  allowLocal: boolean
+): Promise<Response> {
+  const resp = await fetch(url, {
+    ...init,
+    redirect: allowLocal ? 'follow' : 'manual',
+  });
+  if (!allowLocal && resp.status >= 300 && resp.status < 400) {
+    try {
+      await resp.body?.cancel();
+    } catch {}
+    throw new NetworkSecurityError('Upstream LLM redirects are blocked by server proxy policy.', 403);
+  }
+  return resp;
 }
 
 function buildOptionalServerAuthHeaders(): Record<string, string> {
@@ -93,8 +105,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
+    let allowLocal = false;
     try {
-      await assertServerProxyAllowed(validation.parsed);
+      allowLocal = await assertServerProxyAllowed(validation.parsed);
     } catch (policyErr: any) {
       return NextResponse.json(
         { error: policyErr?.message || 'Endpoint blocked by server proxy policy.' },
@@ -108,17 +121,21 @@ export async function POST(req: NextRequest) {
     if (action === 'models') {
       const targetUrl =
         provider === 'ollama' ? `${baseUrl}/api/tags` : `${baseUrl}/models`;
-      const upstream = await fetch(targetUrl, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          ...optionalAuth,
+      const upstream = await fetchUpstreamLlm(
+        targetUrl,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            ...optionalAuth,
+          },
+          signal: req.signal ?? AbortSignal.timeout(12_000),
         },
-        signal: req.signal ?? AbortSignal.timeout(12_000),
-      });
+        allowLocal
+      );
 
-      const rawText = await upstream.text();
       if (!upstream.ok) {
+        const rawText = await readResponseTextWithLimit(upstream, MAX_ERROR_RESPONSE_BYTES).catch(() => '');
         return NextResponse.json(
           {
             error: `Upstream LLM returned HTTP ${upstream.status}: ${rawText.slice(0, 240) || upstream.statusText}`,
@@ -127,6 +144,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const rawText = await readResponseTextWithLimit(upstream, MAX_MODELS_RESPONSE_BYTES);
       try {
         const parsedJson = JSON.parse(rawText);
         return NextResponse.json(parsedJson);
@@ -173,18 +191,22 @@ export async function POST(req: NextRequest) {
             stream,
           });
 
-    const upstream = await fetch(targetUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...optionalAuth,
+    const upstream = await fetchUpstreamLlm(
+      targetUrl,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...optionalAuth,
+        },
+        body: JSON.stringify(payload),
+        signal: req.signal ?? AbortSignal.timeout(180_000),
       },
-      body: JSON.stringify(payload),
-      signal: req.signal ?? AbortSignal.timeout(180_000),
-    });
+      allowLocal
+    );
 
     if (!upstream.ok) {
-      const errText = await upstream.text().catch(() => '');
+      const errText = await readResponseTextWithLimit(upstream, MAX_ERROR_RESPONSE_BYTES).catch(() => '');
       return NextResponse.json(
         {
           error: `Upstream LLM error (HTTP ${upstream.status}): ${errText.slice(0, 320) || upstream.statusText}`,
@@ -205,10 +227,14 @@ export async function POST(req: NextRequest) {
       status: 200,
       headers: {
         'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-cache, no-transform',
       },
     });
   } catch (err: any) {
+    if (err instanceof NetworkSecurityError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json(
       { error: err?.message || 'Failed to connect to custom LLM endpoint.' },
       { status: 502 }

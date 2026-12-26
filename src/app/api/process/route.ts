@@ -11,6 +11,7 @@ import {
   parseProcessRequestOptions,
   processImageBuffer,
 } from '@/server/imageProcessService';
+import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -152,6 +153,8 @@ export async function POST(req: NextRequest) {
         'X-Image-Height': result.height.toString(),
         'X-Image-Format': result.format,
         'X-Image-Preset': result.appliedPreset,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': SANDBOX_MEDIA_CSP,
         'Cache-Control': 'no-store',
       },
     });

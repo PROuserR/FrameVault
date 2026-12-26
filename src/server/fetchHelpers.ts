@@ -18,6 +18,13 @@ import {
   buildPicazorPhotonFallbackUrl,
 } from '@/utils/scraper/picazorExtractor.ts';
 import { isPrivateOrLinkLocalHostname } from '@/utils/assistant/customLlmConfig.ts';
+import {
+  DEFAULT_MAX_HTML_BYTES,
+  assertSafePublicUrlWithDns,
+  readResponseBytesWithLimit,
+  readResponseTextWithLimit,
+  safePublicFetch,
+} from './networkSecurity.ts';
 
 export const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
@@ -62,6 +69,7 @@ export function isSafePublicExternalUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
     return !isPrivateOrLinkLocalHostname(parsed.hostname);
   } catch {
     return false;
@@ -165,13 +173,13 @@ export async function fetchHtmlViaNonUkRelay(
       if (attempt > 0) {
         headers['x-no-cache'] = 'true';
       }
-      const resp = await fetch(relayEndpoint, {
+      const resp = await safePublicFetch(relayEndpoint, {
         headers,
-        signal: AbortSignal.timeout(timeoutMs),
+        timeoutMs,
       });
       lastStatus = resp.status;
       lastText = resp.statusText;
-      const body = await resp.text();
+      const body = await readResponseTextWithLimit(resp, DEFAULT_MAX_HTML_BYTES);
       if (resp.ok && body && body.includes('<') && !isGeoBlockedHtml(body, rawTargetUrl)) {
         return {
           ok: true,
@@ -290,15 +298,15 @@ export async function fetchDetailPageHtmlSmart(
           html: '',
         };
       }
-      const resp = await fetch(target, {
+      const resp = await safePublicFetch(target, {
         headers: {
           'User-Agent': DEFAULT_USER_AGENT,
           Accept: HTML_ACCEPT_HEADER,
           'Accept-Language': 'en-US,en;q=0.8',
         },
-        signal: AbortSignal.timeout(timeoutMs),
+        timeoutMs,
       });
-      const html = await resp.text();
+      const html = await readResponseTextWithLimit(resp, DEFAULT_MAX_HTML_BYTES);
       const resolvedUrl = cleanRelay ? rawTargetUrl : resp.url || rawTargetUrl;
 
       if (!cleanRelay && isGeoBlockedHtml(html, resolvedUrl)) {
@@ -316,10 +324,12 @@ export async function fetchDetailPageHtmlSmart(
       ) {
         const tryGettyCandidate = async (candidateUrl: string): Promise<HtmlFetchResult | null> => {
           try {
+            await assertSafePublicUrlWithDns(candidateUrl);
             const originReferer = `${new URL(candidateUrl).origin}/`;
             const gotRes = await gotScraping({
               url: candidateUrl,
               method: 'GET',
+              followRedirect: false,
               throwHttpErrors: false,
               timeout: { request: Math.min(timeoutMs, 12000) },
               retry: { limit: 1 },
@@ -333,6 +343,7 @@ export async function fetchDetailPageHtmlSmart(
             });
             const body = typeof gotRes.body === 'string' ? gotRes.body : String(gotRes.body ?? '');
             const finalCandUrl = gotRes.url || candidateUrl;
+            if (body.length > DEFAULT_MAX_HTML_BYTES) return null;
             if (
               body &&
               gotRes.statusCode >= 200 &&
@@ -484,22 +495,22 @@ export async function fetchImageWithRefererFallback(
   referer: string,
   timeoutMs = 8500
 ): Promise<globalThis.Response> {
-  const response = await fetch(imageUrl, {
+  const response = await safePublicFetch(imageUrl, {
     headers: {
       'User-Agent': DEFAULT_USER_AGENT,
       Accept: IMAGE_ACCEPT_HEADER,
       Referer: referer,
     },
-    signal: AbortSignal.timeout(timeoutMs),
+    timeoutMs,
   });
 
   if (!response.ok && (response.status === 403 || response.status === 401)) {
-    const noRefResponse = await fetch(imageUrl, {
+    const noRefResponse = await safePublicFetch(imageUrl, {
       headers: {
         'User-Agent': DEFAULT_USER_AGENT,
         Accept: IMAGE_ACCEPT_HEADER,
       },
-      signal: AbortSignal.timeout(Math.min(timeoutMs, 6000)),
+      timeoutMs: Math.min(timeoutMs, 6000),
     });
     if (noRefResponse.ok) {
       return noRefResponse;
@@ -509,12 +520,12 @@ export async function fetchImageWithRefererFallback(
     if (isPicazorUrl(imageUrl)) {
       const photonUrl = buildPicazorPhotonFallbackUrl(imageUrl);
       if (photonUrl) {
-        return fetch(photonUrl, {
+        return safePublicFetch(photonUrl, {
           headers: {
             'User-Agent': DEFAULT_USER_AGENT,
             Accept: IMAGE_ACCEPT_HEADER,
           },
-          signal: AbortSignal.timeout(timeoutMs),
+          timeoutMs,
         });
       }
     }
@@ -687,7 +698,7 @@ export async function fetchValidImageBuffer(
             retryDelayMs = parseRetryAfterMs(resp.headers) ?? retryDelayMs;
           } else {
             const contentType = resp.headers.get('content-type') || 'application/octet-stream';
-            const buf = Buffer.from(await resp.arrayBuffer());
+            const buf = await readResponseBytesWithLimit(resp, IMAGE_CACHE_MAX_SINGLE_FILE_BYTES);
             const truncCheck = hasTruncatedContentLength(resp.headers, buf.byteLength);
             if (truncCheck.truncated) {
               shouldRetry = true;

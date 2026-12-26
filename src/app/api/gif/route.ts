@@ -8,6 +8,7 @@ import {
   resolveGifInputFrameBuffers,
 } from '@/server/gifService';
 import { ImageProcessError, MAX_PROCESS_IMAGE_BYTES } from '@/server/imageProcessService';
+import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -72,6 +73,12 @@ export async function POST(req: NextRequest) {
       const fileEntries = formData.getAll('files');
       const fallbackSingle = formData.get('file');
       const allEntries = fileEntries.length > 0 ? fileEntries : fallbackSingle ? [fallbackSingle] : [];
+      if (allEntries.length > MAX_GIF_INPUT_FRAMES) {
+        return NextResponse.json(
+          { error: `Maximum ${MAX_GIF_INPUT_FRAMES} input frames allowed per GIF.` },
+          { status: 400 }
+        );
+      }
       for (const entry of allEntries) {
         if (typeof entry === 'string') continue;
         if (entry.size > MAX_PROCESS_IMAGE_BYTES) {
@@ -123,6 +130,8 @@ export async function POST(req: NextRequest) {
         'X-Gif-Height': result.height.toString(),
         'X-Gif-Steps': result.sequenceStepCount.toString(),
         'X-Gif-Duration-Ms': result.durationMs.toString(),
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': SANDBOX_MEDIA_CSP,
         'Cache-Control': 'no-store',
       },
     });

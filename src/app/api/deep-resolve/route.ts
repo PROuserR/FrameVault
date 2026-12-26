@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { extractBestImageFromDetailPage } from '@/utils/scraper/htmlExtractor';
 import {
   isGeoBlockedHtml,
+  isSafePublicExternalUrl,
   fetchDetailPageHtmlSmart,
 } from '@/server/fetchHelpers';
 import { resolveVirtualPresetHtml } from '@/server/galleryScraperService';
@@ -13,11 +14,18 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const { linkedPageUrl, relayUrl } = body || {};
-    if (!linkedPageUrl) {
+    if (!linkedPageUrl || typeof linkedPageUrl !== 'string') {
       return NextResponse.json({ error: 'Missing linkedPageUrl parameter' }, { status: 400 });
+    }
+    const cleanRelayUrl = typeof relayUrl === 'string' ? relayUrl.trim() : '';
+    if (cleanRelayUrl && !isSafePublicExternalUrl(cleanRelayUrl)) {
+      return NextResponse.json({ error: 'Invalid or private relay URL.' }, { status: 400 });
     }
 
     const virtualMatch = resolveVirtualPresetHtml(linkedPageUrl);
+    if (!virtualMatch && !isSafePublicExternalUrl(linkedPageUrl)) {
+      return NextResponse.json({ error: 'Invalid or private detail page URL.' }, { status: 400 });
+    }
     const subResp = virtualMatch
       ? { ok: true, status: 200, statusText: 'OK', url: virtualMatch.url, html: virtualMatch.html }
       : await fetchDetailPageHtmlSmart(linkedPageUrl, {

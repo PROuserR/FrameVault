@@ -6,9 +6,21 @@ import {
   explainUnsafeExternalUrl,
   isSafePublicExternalUrl,
 } from '@/server/fetchHelpers';
+import {
+  DEFAULT_MAX_HTML_BYTES,
+  NetworkSecurityError,
+  readResponseTextWithLimit,
+  safePublicFetch,
+} from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+function sanitizeCsvCell(raw: unknown): string {
+  const s = String(raw ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
 
 async function handleLinks(req: NextRequest) {
   try {
@@ -43,12 +55,12 @@ async function handleLinks(req: NextRequest) {
         if (/imagefap\.com\/pictures\//i.test(liveFetchUrl) && !liveFetchUrl.includes('view=')) {
           liveFetchUrl += (liveFetchUrl.includes('?') ? '&' : '?') + 'view=2';
         }
-        const resp = await fetch(liveFetchUrl, {
+        const resp = await safePublicFetch(liveFetchUrl, {
           headers: { 'User-Agent': DEFAULT_USER_AGENT, Accept: 'text/html,*/*' },
-          signal: AbortSignal.timeout(12000),
+          timeoutMs: 12000,
         });
         if (resp.ok) {
-          const html = await resp.text();
+          const html = await readResponseTextWithLimit(resp, DEFAULT_MAX_HTML_BYTES);
           images = extractImagesFromHtml(html, resp.url || liveFetchUrl).images;
         }
       }
@@ -61,8 +73,10 @@ async function handleLinks(req: NextRequest) {
       );
     }
 
+    const boundedImages = images.slice(0, 2000);
+
     if (format === 'txt' || format === 'text') {
-      const content = images
+      const content = boundedImages
         .map((img) => img.fullUrl || img.url)
         .filter(Boolean)
         .join('\n');
@@ -71,6 +85,7 @@ async function handleLinks(req: NextRequest) {
         headers: {
           'Content-Type': 'text/plain; charset=utf-8',
           'Content-Disposition': 'attachment; filename="full_image_links.txt"',
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     }
@@ -78,9 +93,9 @@ async function handleLinks(req: NextRequest) {
     if (format === 'csv') {
       const rows = [
         'Index,Filename,DirectMasterUrl,WebpageUrl',
-        ...images.map(
+        ...boundedImages.map(
           (img, i) =>
-            `${i + 1},"${(img.filename || '').replace(/"/g, '""')}","${(img.fullUrl || img.url || '').replace(/"/g, '""')}","${(img.linkedPageUrl || '').replace(/"/g, '""')}"`
+            `${i + 1},${sanitizeCsvCell(img.filename || '')},${sanitizeCsvCell(img.fullUrl || img.url || '')},${sanitizeCsvCell(img.linkedPageUrl || '')}`
         ),
       ];
       return new Response(rows.join('\n'), {
@@ -88,17 +103,18 @@ async function handleLinks(req: NextRequest) {
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="full_image_links.csv"',
+          'X-Content-Type-Options': 'nosniff',
         },
       });
     }
 
     return NextResponse.json({
-      total: images.length,
-      directLinks: images.map((img) => img.fullUrl || img.url).filter(Boolean),
-      webpageLinks: images
+      total: boundedImages.length,
+      directLinks: boundedImages.map((img) => img.fullUrl || img.url).filter(Boolean),
+      webpageLinks: boundedImages
         .map((img) => img.linkedPageUrl || img.fullUrl || img.url)
         .filter(Boolean),
-      images: images.map((img, i) => ({
+      images: boundedImages.map((img, i) => ({
         index: i + 1,
         filename: img.filename,
         directMasterUrl: img.fullUrl || img.url,
@@ -110,6 +126,9 @@ async function handleLinks(req: NextRequest) {
       })),
     });
   } catch (err: any) {
+    if (err instanceof NetworkSecurityError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json(
       { error: `Failed to export links: ${err?.message || 'Unknown error'}` },
       { status: 500 }

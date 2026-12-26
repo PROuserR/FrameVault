@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { NextRequest, NextResponse } from 'next/server';
+import { sanitizeArchiveRelativePath } from '@/server/archiveBuilder';
 import {
   buildCaptionsCsv,
   buildCaptionsJson,
@@ -16,17 +17,24 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const items: CaptionedImageResult[] = Array.isArray(body?.items) ? body.items : [];
+    const rawItems: CaptionedImageResult[] = Array.isArray(body?.items) ? body.items : [];
     const sourceLabel = String(body?.sourceLabel || 'Selected Images');
     const style: CaptionStyle =
       body?.style === 'concise' || body?.style === 'structured' || body?.style === 'alt_text'
         ? body.style
         : 'detailed';
 
-    if (items.length === 0) {
+    if (rawItems.length === 0) {
       return NextResponse.json({ error: 'No captioned items to export.' }, { status: 400 });
     }
+    if (rawItems.length > 500) {
+      return NextResponse.json(
+        { error: 'Maximum 500 captioned items per ZIP export.' },
+        { status: 400 }
+      );
+    }
 
+    const items = rawItems;
     const zip = new JSZip();
     const meta = { model: 'Gemma 4 E2B (Open-Source Local)', sourceLabel, style };
 
@@ -37,8 +45,10 @@ export async function POST(req: NextRequest) {
     const sidecarsFolder = zip.folder('sidecars');
     if (sidecarsFolder) {
       for (const item of items) {
-        if (item.error) continue;
-        const sidecarName = buildSidecarCaptionFilename(item.relativePath || item.filename);
+        if (!item || item.error) continue;
+        const sidecarName = sanitizeArchiveRelativePath(
+          buildSidecarCaptionFilename(item.relativePath || item.filename || 'caption')
+        );
         sidecarsFolder.file(sidecarName, buildSidecarTextContent(item));
       }
     }
@@ -49,6 +59,8 @@ export async function POST(req: NextRequest) {
       headers: {
         'Content-Type': 'application/zip',
         'Content-Disposition': `attachment; filename="gemma4_captions_${Date.now()}.zip"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
       },
     });
   } catch (err: any) {

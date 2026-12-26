@@ -14,6 +14,12 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    if (items.length > 500) {
+      return NextResponse.json(
+        { error: 'Maximum 500 images per directory processing batch.' },
+        { status: 400 }
+      );
+    }
 
     const result = await processDirectoryImages({
       sourceDir,

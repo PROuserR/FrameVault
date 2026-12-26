@@ -4,9 +4,14 @@
  */
 
 import dns from 'node:dns/promises';
-import net from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
 import { isPrivateOrLinkLocalHostname } from '@/utils/assistant/customLlmConfig';
+import {
+  DEFAULT_MAX_IMAGE_BYTES,
+  NetworkSecurityError,
+  isPrivateOrReservedIpAddress,
+  readResponseBytesWithLimit,
+} from '@/server/networkSecurity';
 import {
   buildA1111Payload,
   buildComfyPromptPayload,
@@ -26,25 +31,7 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function isPrivateIpAddress(ip: string): boolean {
-  const clean = ip.replace(/^::ffff:/i, '');
-  if (net.isIPv4(clean)) {
-    return isPrivateOrLinkLocalHostname(clean);
-  }
-  if (net.isIPv6(clean)) {
-    const lower = clean.toLowerCase();
-    return (
-      lower === '::1' ||
-      lower === '::' ||
-      lower.startsWith('fc') ||
-      lower.startsWith('fd') ||
-      lower.startsWith('fe80:')
-    );
-  }
-  return false;
-}
-
-async function assertServerProxyAllowed(parsed: URL): Promise<void> {
+async function assertServerProxyAllowed(parsed: URL): Promise<boolean> {
   const allowLocal = process.env.ALLOW_LOCAL_LLM_PROXY === 'true';
   const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
 
@@ -58,7 +45,7 @@ async function assertServerProxyAllowed(parsed: URL): Promise<void> {
   }
 
   if (allowLocal) {
-    return;
+    return true;
   }
 
   if (isPrivateOrLinkLocalHostname(hostname)) {
@@ -67,20 +54,44 @@ async function assertServerProxyAllowed(parsed: URL): Promise<void> {
     );
   }
 
+  let resolved: Array<{ address: string }>;
   try {
-    const resolved = await dns.lookup(hostname, { all: true });
-    for (const addr of resolved) {
-      if (isPrivateIpAddress(addr.address)) {
-        throw new Error(
-          'Resolved host points to a private or loopback IP. Use "Browser Direct (Offline)" for local networks.'
-        );
-      }
-    }
-  } catch (err: any) {
-    if (err?.message?.includes('private') || err?.message?.includes('loopback')) {
-      throw err;
+    resolved = await dns.lookup(hostname, { all: true });
+  } catch {
+    throw new Error(`Could not resolve image generation host "${parsed.hostname}".`);
+  }
+
+  if (!Array.isArray(resolved) || resolved.length === 0) {
+    throw new Error(`Could not resolve image generation host "${parsed.hostname}".`);
+  }
+
+  for (const addr of resolved) {
+    if (isPrivateOrReservedIpAddress(addr.address)) {
+      throw new Error(
+        'Resolved host points to a private or loopback IP. Use "Browser Direct (Offline)" for local networks.'
+      );
     }
   }
+
+  return false;
+}
+
+async function fetchImageGenUpstream(
+  url: string,
+  init: RequestInit,
+  allowLocal: boolean
+): Promise<Response> {
+  const resp = await fetch(url, {
+    ...init,
+    redirect: allowLocal ? 'follow' : 'manual',
+  });
+  if (!allowLocal && resp.status >= 300 && resp.status < 400) {
+    try {
+      await resp.body?.cancel();
+    } catch {}
+    throw new NetworkSecurityError('Upstream redirects are blocked by server proxy policy.', 403);
+  }
+  return resp;
 }
 
 function buildOptionalServerAuthHeaders(): Record<string, string> {
@@ -115,8 +126,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
+    let allowLocal = false;
     try {
-      await assertServerProxyAllowed(validation.parsed);
+      allowLocal = await assertServerProxyAllowed(validation.parsed);
     } catch (policyErr: any) {
       return NextResponse.json(
         { error: policyErr?.message || 'Endpoint blocked by server proxy policy.' },
@@ -124,21 +136,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const upstreamFetch = (url: string, init: RequestInit) =>
+      fetchImageGenUpstream(url, init, allowLocal);
+
     const baseUrl = validation.normalizedUrl;
     const optionalAuth = buildOptionalServerAuthHeaders();
 
     if (action === 'models') {
       if (backend === 'a1111') {
         const [modelsResp, samplersResp, schedulersResp] = await Promise.all([
-          fetch(`${baseUrl}/sdapi/v1/sd-models`, {
+          upstreamFetch(`${baseUrl}/sdapi/v1/sd-models`, {
             headers: { Accept: 'application/json', ...optionalAuth },
             signal: req.signal ?? AbortSignal.timeout(10_000),
           }),
-          fetch(`${baseUrl}/sdapi/v1/samplers`, {
+          upstreamFetch(`${baseUrl}/sdapi/v1/samplers`, {
             headers: { Accept: 'application/json', ...optionalAuth },
             signal: req.signal ?? AbortSignal.timeout(10_000),
           }).catch(() => null),
-          fetch(`${baseUrl}/sdapi/v1/schedulers`, {
+          upstreamFetch(`${baseUrl}/sdapi/v1/schedulers`, {
             headers: { Accept: 'application/json', ...optionalAuth },
             signal: req.signal ?? AbortSignal.timeout(10_000),
           }).catch(() => null),
@@ -165,7 +180,7 @@ export async function POST(req: NextRequest) {
       if (backend === 'comfyui') {
         const probeResults = await Promise.all(
           COMFY_PROBE_NODE_NAMES.map(async (nodeName, idx) => {
-            const resp = await fetch(`${baseUrl}/object_info/${nodeName}`, {
+            const resp = await upstreamFetch(`${baseUrl}/object_info/${nodeName}`, {
               headers: { Accept: 'application/json', ...optionalAuth },
               signal: req.signal ?? AbortSignal.timeout(idx === 0 ? 10_000 : 6_000),
             }).catch(() => null);
@@ -207,7 +222,7 @@ export async function POST(req: NextRequest) {
       // openai-images or custom-rest
       const targetUrl =
         backend === 'openai-images' ? `${baseUrl}/models` : `${baseUrl}/models`;
-      const modelsResp = await fetch(targetUrl, {
+      const modelsResp = await upstreamFetch(targetUrl, {
         headers: { Accept: 'application/json', ...optionalAuth },
         signal: req.signal ?? AbortSignal.timeout(10_000),
       });
@@ -226,7 +241,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'a1111-progress' && backend === 'a1111') {
-      const resp = await fetch(`${baseUrl}/sdapi/v1/progress?skip_current_image=true`, {
+      const resp = await upstreamFetch(`${baseUrl}/sdapi/v1/progress?skip_current_image=true`, {
         headers: { Accept: 'application/json', ...optionalAuth },
         signal: req.signal ?? AbortSignal.timeout(5_000),
       });
@@ -247,11 +262,14 @@ export async function POST(req: NextRequest) {
       const mime = mimeMatch ? mimeMatch[1] : 'image/png';
       const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png';
       const bytes = Buffer.from(b64, 'base64');
+      if (bytes.byteLength === 0 || bytes.byteLength > DEFAULT_MAX_IMAGE_BYTES) {
+        return NextResponse.json({ error: 'Init image exceeds 25 MB upload limit.' }, { status: 413 });
+      }
       const form = new FormData();
       form.append('image', new Blob([bytes], { type: mime }), `uip-init-${Date.now()}.${ext}`);
       form.append('overwrite', 'true');
 
-      const uploadResp = await fetch(`${baseUrl}/upload/image`, {
+      const uploadResp = await upstreamFetch(`${baseUrl}/upload/image`, {
         method: 'POST',
         headers: { ...optionalAuth },
         body: form,
@@ -281,7 +299,7 @@ export async function POST(req: NextRequest) {
           : timeoutSignal;
 
       if (action === 'comfy-history') {
-        const histResp = await fetch(`${baseUrl}/history/${encodeURIComponent(promptId)}`, {
+        const histResp = await upstreamFetch(`${baseUrl}/history/${encodeURIComponent(promptId)}`, {
           headers: { Accept: 'application/json', ...optionalAuth },
           signal,
         });
@@ -296,11 +314,11 @@ export async function POST(req: NextRequest) {
       }
 
       const [histResp, queueResp] = await Promise.all([
-        fetch(`${baseUrl}/history/${encodeURIComponent(promptId)}`, {
+        upstreamFetch(`${baseUrl}/history/${encodeURIComponent(promptId)}`, {
           headers: { Accept: 'application/json', ...optionalAuth },
           signal,
         }),
-        fetch(`${baseUrl}/queue`, {
+        upstreamFetch(`${baseUrl}/queue`, {
           headers: { Accept: 'application/json', ...optionalAuth },
           signal,
         }).catch(() => null),
@@ -325,11 +343,17 @@ export async function POST(req: NextRequest) {
       const filename = String(body?.filename || '').trim();
       const subfolder = String(body?.subfolder || '').trim();
       const type = String(body?.type || 'output').trim();
-      if (!filename) {
-        return NextResponse.json({ error: 'Filename is required.' }, { status: 400 });
+      if (!filename || filename.includes('..') || /[\\/]/.test(filename)) {
+        return NextResponse.json({ error: 'Invalid ComfyUI filename.' }, { status: 400 });
+      }
+      if (subfolder.includes('..') || /[\\]/.test(subfolder)) {
+        return NextResponse.json({ error: 'Invalid ComfyUI subfolder.' }, { status: 400 });
+      }
+      if (type !== 'output' && type !== 'input' && type !== 'temp') {
+        return NextResponse.json({ error: 'Invalid ComfyUI output folder type.' }, { status: 400 });
       }
       const qs = new URLSearchParams({ filename, subfolder, type });
-      const viewResp = await fetch(`${baseUrl}/view?${qs.toString()}`, {
+      const viewResp = await upstreamFetch(`${baseUrl}/view?${qs.toString()}`, {
         headers: { ...optionalAuth },
         signal: req.signal ?? AbortSignal.timeout(30_000),
       });
@@ -340,8 +364,8 @@ export async function POST(req: NextRequest) {
         );
       }
       const contentType = viewResp.headers.get('content-type') || 'image/png';
-      const arrBuf = await viewResp.arrayBuffer();
-      const b64 = Buffer.from(arrBuf).toString('base64');
+      const buf = await readResponseBytesWithLimit(viewResp, DEFAULT_MAX_IMAGE_BYTES);
+      const b64 = buf.toString('base64');
       return NextResponse.json({
         dataUrl: `data:${contentType.split(';')[0]};base64,${b64}`,
       });
@@ -358,7 +382,7 @@ export async function POST(req: NextRequest) {
       const isImg2Img = params.mode === 'img2img' && Boolean(params.initImageDataUrl);
       const endpoint = isImg2Img ? `${baseUrl}/sdapi/v1/img2img` : `${baseUrl}/sdapi/v1/txt2img`;
       const payload = buildA1111Payload(params, model);
-      const resp = await fetch(endpoint, {
+      const resp = await upstreamFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...optionalAuth },
         body: JSON.stringify(payload),
@@ -399,7 +423,7 @@ export async function POST(req: NextRequest) {
               .filter(Boolean)
           : undefined,
       });
-      const resp = await fetch(`${baseUrl}/prompt`, {
+      const resp = await upstreamFetch(`${baseUrl}/prompt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...optionalAuth },
         body: JSON.stringify({
@@ -426,7 +450,7 @@ export async function POST(req: NextRequest) {
 
     if (backend === 'openai-images') {
       const payload = buildOpenAiImagesPayload(params, model);
-      const resp = await fetch(`${baseUrl}/images/generations`, {
+      const resp = await upstreamFetch(`${baseUrl}/images/generations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...optionalAuth },
         body: JSON.stringify(payload),
@@ -449,7 +473,7 @@ export async function POST(req: NextRequest) {
     const customPath = sanitizeCustomEndpointPath(String(body?.customEndpointPath || '/generate'));
     const targetUrl = `${baseUrl}${customPath}`;
     const payload = buildCustomRestPayload(params, model);
-    const resp = await fetch(targetUrl, {
+    const resp = await upstreamFetch(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...optionalAuth },
       body: JSON.stringify(payload),
@@ -468,8 +492,8 @@ export async function POST(req: NextRequest) {
 
     const contentType = (resp.headers.get('content-type') || '').toLowerCase();
     if (contentType.startsWith('image/')) {
-      const buf = await resp.arrayBuffer();
-      const b64 = Buffer.from(buf).toString('base64');
+      const buf = await readResponseBytesWithLimit(resp, DEFAULT_MAX_IMAGE_BYTES);
+      const b64 = buf.toString('base64');
       return NextResponse.json({
         images: [`data:${contentType.split(';')[0]};base64,${b64}`],
         seed: payload.seed,
@@ -479,6 +503,9 @@ export async function POST(req: NextRequest) {
     const json = await resp.json();
     return NextResponse.json(json);
   } catch (err: any) {
+    if (err instanceof NetworkSecurityError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json(
       { error: err?.message || 'Failed to connect to local image generation backend.' },
       { status: 502 }

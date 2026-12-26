@@ -39,6 +39,11 @@ import {
   type HumanFaceScanDecision,
 } from './humanFaceFilterService.ts';
 import { DEFAULT_USER_AGENT, IMAGE_ACCEPT_HEADER } from './fetchHelpers.ts';
+import {
+  NetworkSecurityError,
+  readResponseBytesWithLimit,
+  safePublicFetch,
+} from './networkSecurity.ts';
 
 /** Maximum accepted remote or uploaded input payload size (25 MB). */
 export const MAX_PROCESS_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -327,15 +332,22 @@ export function parseProcessRequestOptions(raw: Record<string, any> = {}): Proce
  */
 export async function fetchPublicImageBuffer(rawUrl: string): Promise<Buffer> {
   const safeUrl = assertSafePublicHttpUrl(rawUrl);
-  const resp = await fetch(safeUrl.href, {
-    headers: {
-      'User-Agent': DEFAULT_USER_AGENT,
-      Accept: IMAGE_ACCEPT_HEADER,
-      Referer: `${safeUrl.origin}/`,
-    },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(15000),
-  });
+  let resp: Response;
+  try {
+    resp = await safePublicFetch(safeUrl.href, {
+      headers: {
+        'User-Agent': DEFAULT_USER_AGENT,
+        Accept: IMAGE_ACCEPT_HEADER,
+        Referer: `${safeUrl.origin}/`,
+      },
+      timeoutMs: 15000,
+    });
+  } catch (err) {
+    if (err instanceof NetworkSecurityError) {
+      throw new ImageProcessError(err.message, err.status);
+    }
+    throw err;
+  }
 
   if (resp.url) {
     assertSafePublicHttpUrl(resp.url);
@@ -345,18 +357,18 @@ export async function fetchPublicImageBuffer(rawUrl: string): Promise<Buffer> {
     throw new ImageProcessError(`Upstream image host returned HTTP ${resp.status}.`, 502);
   }
 
-  const lenHeader = Number(resp.headers.get('content-length') || 0);
-  if (lenHeader > MAX_PROCESS_IMAGE_BYTES) {
-    throw new ImageProcessError('Remote image exceeds the 25 MB processing limit.', 413);
+  let buf: Buffer;
+  try {
+    buf = await readResponseBytesWithLimit(resp, MAX_PROCESS_IMAGE_BYTES);
+  } catch (err) {
+    if (err instanceof NetworkSecurityError) {
+      throw new ImageProcessError('Remote image exceeds the 25 MB processing limit.', 413);
+    }
+    throw err;
   }
 
-  const arrayBuf = await resp.arrayBuffer();
-  const buf = Buffer.from(arrayBuf);
   if (buf.byteLength === 0) {
     throw new ImageProcessError('Remote image response was empty.', 422);
-  }
-  if (buf.byteLength > MAX_PROCESS_IMAGE_BYTES) {
-    throw new ImageProcessError('Remote image exceeds the 25 MB processing limit.', 413);
   }
   return buf;
 }
@@ -455,7 +467,7 @@ export async function processImageBuffer(
   let baseSharp: Sharp;
   let orientedMeta: Metadata;
   try {
-    baseSharp = sharp(inputBuffer, { animated: false }).rotate();
+    baseSharp = sharp(inputBuffer, { animated: false, limitInputPixels: 100_000_000 }).rotate();
     orientedMeta = await baseSharp.clone().metadata();
   } catch {
     throw new ImageProcessError('Unsupported or corrupted image payload.', 422);

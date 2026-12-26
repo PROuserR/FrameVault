@@ -13,7 +13,8 @@ import {
   resolveUniqueFilenames,
   sanitizeFolderName,
 } from '@/utils/face-sort/humanClassifierLogic.ts';
-import { isWithinRoot } from './directoryImageService.ts';
+import { sanitizeArchiveRelativePath } from './archiveBuilder.ts';
+import { isNonSymlinkWithinRoot, isWithinRoot } from './directoryImageService.ts';
 import {
   getPythonClassifierWorker,
   OfflineClassifierError,
@@ -156,7 +157,7 @@ export async function clusterHumanProfilesOffline(
 export async function buildDiskImageThumbnail(
   absolutePath: string
 ): Promise<{ mimeType: string; base64Data: string }> {
-  const buf = await sharp(absolutePath, { animated: false })
+  const buf = await sharp(absolutePath, { animated: false, limitInputPixels: 100_000_000 })
     .rotate()
     .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 80, mozjpeg: true })
@@ -212,9 +213,15 @@ export async function writeClassifiedDiskFolders(params: {
 
     for (const item of deduped) {
       const srcPath = path.resolve(resolvedSourceDir, item.relPath);
-      if (!isWithinRoot(resolvedSourceDir, srcPath) || !fs.existsSync(srcPath)) continue;
+      if (
+        !isNonSymlinkWithinRoot(resolvedSourceDir, srcPath) ||
+        !fs.existsSync(srcPath) ||
+        !fs.lstatSync(srcPath).isFile()
+      ) {
+        continue;
+      }
       const destPath = path.resolve(folderDir, item.safeFilename);
-      if (!isWithinRoot(folderDir, destPath)) continue;
+      if (!isNonSymlinkWithinRoot(folderDir, destPath)) continue;
       fs.copyFileSync(srcPath, destPath);
       writtenFilesCount++;
     }
@@ -260,9 +267,16 @@ export async function buildClassifiedDiskZip(params: {
 
     for (const item of deduped) {
       const srcPath = path.resolve(resolvedSourceDir, item.relPath);
-      if (!isWithinRoot(resolvedSourceDir, srcPath) || !fs.existsSync(srcPath)) continue;
+      if (
+        !isNonSymlinkWithinRoot(resolvedSourceDir, srcPath) ||
+        !fs.existsSync(srcPath) ||
+        !fs.lstatSync(srcPath).isFile()
+      ) {
+        continue;
+      }
       const data = fs.readFileSync(srcPath);
-      zip.file(`${safeFolder}/${item.safeFilename}`, data);
+      const entryPath = sanitizeArchiveRelativePath(`${safeFolder}/${item.safeFilename}`);
+      zip.file(entryPath, data);
     }
   }
 

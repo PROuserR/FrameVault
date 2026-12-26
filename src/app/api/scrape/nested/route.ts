@@ -8,7 +8,7 @@ import {
   type DiscoveredGallery,
   type NestedGalleryRunInput,
 } from '@/utils/scraper/nestedGalleryLogic';
-import { isGeoBlockedHtml } from '@/server/fetchHelpers';
+import { isGeoBlockedHtml, isSafePublicExternalUrl } from '@/server/fetchHelpers';
 import { normalizeGalleryFetchUrl } from '@/server/scrapeRouteHelpers';
 import {
   fetchHtmlWithFallback,
@@ -37,6 +37,11 @@ export async function POST(req: NextRequest) {
       maxGalleries = 25,
       selectedGalleries,
     } = body || {};
+
+    const cleanRelayUrl = typeof relayUrl === 'string' ? relayUrl.trim() : '';
+    if (cleanRelayUrl && !isSafePublicExternalUrl(cleanRelayUrl)) {
+      return NextResponse.json({ error: 'Invalid or private relay URL.' }, { status: 400 });
+    }
 
     const targetUrl = String(url || '').trim();
     if (!targetUrl && (!Array.isArray(selectedGalleries) || selectedGalleries.length === 0)) {

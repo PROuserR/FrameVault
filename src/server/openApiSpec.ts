@@ -49,6 +49,8 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
       { name: 'SMB Gallery', description: 'LAN SMB/CIFS device discovery, share enumeration, directory browsing, and file streaming' },
       { name: 'AI Vision & Face Sort', description: 'Gemini vision, face filtering, InsightFace clustering, Gemma captioning/chat, and custom LLM proxy' },
       { name: 'AI Generation & Workflows', description: 'Online Gemini & local Diffusion image synthesis, prompt enhancement, and automated gallery workflows' },
+      { name: 'Auth & Profiles', description: 'Local SQLite user accounts, Bearer sessions, and synced user preferences' },
+      { name: 'Local Storage', description: 'Persistent SQLite workspace state, virtual albums, gallery file store, backups, and Pixel Blast decks' },
     ],
     paths: {
       '/api/health': {
@@ -770,6 +772,224 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
             },
           }),
           responses: { '200': { description: 'Enhanced prompt, negative prompt, matched styleIds, and variations.' } },
+        },
+      },
+
+      // --- Auth & Profiles ---
+      '/api/auth/register': {
+        post: {
+          tags: ['Auth & Profiles'],
+          summary: 'Register a local SQLite account and issue a Bearer session token',
+          responses: { '201': { description: 'Created user and session token.' } },
+        },
+      },
+      '/api/auth/login': {
+        post: {
+          tags: ['Auth & Profiles'],
+          summary: 'Sign in with local SQLite credentials and issue a Bearer session token',
+          responses: { '200': { description: 'Authenticated user and session token.' } },
+        },
+      },
+      '/api/auth/logout': {
+        post: {
+          tags: ['Auth & Profiles'],
+          summary: 'Revoke the active Bearer session token',
+          responses: { '200': { description: 'Session revoked.' } },
+        },
+      },
+      '/api/auth/me': {
+        get: {
+          tags: ['Auth & Profiles'],
+          summary: 'Verify the active Bearer token and return the current user profile summary',
+          responses: { '200': { description: 'Current authenticated user or null.' } },
+        },
+      },
+      '/api/profile/sync': {
+        get: {
+          tags: ['Auth & Profiles'],
+          summary: 'Read saved profile settings, presets, and metadata for the signed-in user',
+          responses: { '200': { description: 'Saved user profile payload.' } },
+        },
+        put: {
+          tags: ['Auth & Profiles'],
+          summary: 'Persist profile settings, presets, and metadata for the signed-in user',
+          responses: { '200': { description: 'Updated user profile payload.' } },
+        },
+      },
+
+      // --- Local Storage ---
+      '/api/storage/state': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Read persisted SQLite workspace settings, gallery metadata, albums, and storage stats',
+          responses: { '200': { description: 'Persisted workspace snapshot.' } },
+        },
+        put: {
+          tags: ['Local Storage'],
+          summary: 'Update one or more SQLite workspace setting keys',
+          responses: { '200': { description: 'Updated setting state.' } },
+        },
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Bulk update SQLite workspace setting keys',
+          responses: { '200': { description: 'Updated setting state.' } },
+        },
+        delete: {
+          tags: ['Local Storage'],
+          summary: 'Delete a SQLite workspace setting key',
+          responses: { '200': { description: 'Key deletion status.' } },
+        },
+      },
+      '/api/storage/search': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Search persisted workspace albums, tagged media, and saved settings',
+          responses: { '200': { description: 'Matching SQLite workspace records.' } },
+        },
+      },
+      '/api/storage/backup': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Export full workspace SQLite backup payload as JSON',
+          responses: { '200': { description: 'Workspace JSON backup.' } },
+        },
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Restore a previously exported workspace SQLite backup JSON payload',
+          responses: { '200': { description: 'Restore summary.' } },
+        },
+      },
+      '/api/storage/albums': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'List all virtual workspace albums',
+          responses: { '200': { description: 'Virtual albums list.' } },
+        },
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Create a new virtual workspace album',
+          responses: { '201': { description: 'Created virtual album.' } },
+        },
+      },
+      '/api/storage/albums/[id]': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Retrieve a virtual album and its item metadata',
+          responses: { '200': { description: 'Virtual album details.' } },
+        },
+        patch: {
+          tags: ['Local Storage'],
+          summary: 'Rename or update virtual album metadata',
+          responses: { '200': { description: 'Updated virtual album.' } },
+        },
+        delete: {
+          tags: ['Local Storage'],
+          summary: 'Delete a virtual album and cascade-remove its item links',
+          responses: { '200': { description: 'Deletion confirmation.' } },
+        },
+      },
+      '/api/storage/albums/[id]/items': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'List media items assigned to a virtual album',
+          responses: { '200': { description: 'Album items list.' } },
+        },
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Add media items to a virtual album',
+          responses: { '200': { description: 'Updated album with added items.' } },
+        },
+        delete: {
+          tags: ['Local Storage'],
+          summary: 'Remove media items from a virtual album',
+          responses: { '200': { description: 'Updated album after removals.' } },
+        },
+      },
+      '/api/storage/gallery-meta': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Read starred/rating/tags gallery metadata entries',
+          responses: { '200': { description: 'Gallery metadata map.' } },
+        },
+        put: {
+          tags: ['Local Storage'],
+          summary: 'Upsert gallery metadata entries into SQLite',
+          responses: { '200': { description: 'Upserted entry count.' } },
+        },
+        delete: {
+          tags: ['Local Storage'],
+          summary: 'Delete a gallery metadata entry by metaKey',
+          responses: { '200': { description: 'Deletion status.' } },
+        },
+      },
+      '/api/storage/gallery-files': {
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Upload or persist local gallery folder media binaries into SQLite',
+          responses: { '200': { description: 'Persisted file descriptors and URLs.' } },
+        },
+        delete: {
+          tags: ['Local Storage'],
+          summary: 'Clear persisted local gallery folder files from SQLite',
+          responses: { '200': { description: 'Deleted row count.' } },
+        },
+      },
+      '/api/storage/gallery-files/[id]': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Stream a persisted gallery folder file binary with Range support and sandboxed headers',
+          responses: { '200': { description: 'File binary stream.' } },
+        },
+      },
+      '/api/storage/pixel-blast-decks': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'List saved Pixel Blast image decks',
+          responses: { '200': { description: 'Pixel Blast decks list.' } },
+        },
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Create a new Pixel Blast image deck',
+          responses: { '201': { description: 'Created Pixel Blast deck.' } },
+        },
+        patch: {
+          tags: ['Local Storage'],
+          summary: 'Rename or reorder Pixel Blast image decks',
+          responses: { '200': { description: 'Updated Pixel Blast decks.' } },
+        },
+        delete: {
+          tags: ['Local Storage'],
+          summary: 'Delete a Pixel Blast deck by id',
+          responses: { '200': { description: 'Deletion confirmation and remaining decks.' } },
+        },
+      },
+      '/api/storage/pixel-blast-cards': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'List persisted Pixel Blast cards optionally filtered by deckId',
+          responses: { '200': { description: 'Saved Pixel Blast card metadata.' } },
+        },
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Upload or save Pixel Blast deck cards into SQLite',
+          responses: { '200': { description: 'Saved Pixel Blast card metadata.' } },
+        },
+        patch: {
+          tags: ['Local Storage'],
+          summary: 'Reorder Pixel Blast cards or move a card between decks',
+          responses: { '200': { description: 'Updated card order or deck assignment.' } },
+        },
+        delete: {
+          tags: ['Local Storage'],
+          summary: 'Delete a Pixel Blast card or clear cards in a deck',
+          responses: { '200': { description: 'Deletion confirmation.' } },
+        },
+      },
+      '/api/storage/pixel-blast-cards/[id]': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Serve persisted Pixel Blast card image bytes from SQLite',
+          responses: { '200': { description: 'Binary image stream.' } },
         },
       },
     },

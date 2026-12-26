@@ -8,6 +8,14 @@ import {
   isSafePublicExternalUrl,
   sanitizeDownloadFilename,
 } from '@/server/fetchHelpers';
+import {
+  NetworkSecurityError,
+  SANDBOX_MEDIA_CSP,
+  assertSafePublicUrlWithDns,
+  readResponseBytesWithLimit,
+  resolveSafeServedMediaType,
+  safePublicFetch,
+} from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -87,39 +95,17 @@ async function fetchExternalBytes(
   }
 
   try {
-    const resp = await fetch(fetchTarget, {
+    const resp = await safePublicFetch(fetchTarget, {
       headers,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
+      timeoutMs,
     });
 
     if (resp.ok) {
-      const lenHeader = Number(resp.headers.get('content-length') || '0');
-      if (lenHeader > MAX_LINK_DOWNLOAD_BYTES) {
-        return {
-          ok: false,
-          status: 413,
-          contentType: resp.headers.get('content-type') || 'application/octet-stream',
-          contentDisposition: resp.headers.get('content-disposition'),
-          finalUrl: resp.url || targetUrl,
-          error: 'File exceeds the 100 MB proxy limit.',
-        };
-      }
-      const ab = await resp.arrayBuffer();
-      if (ab.byteLength > MAX_LINK_DOWNLOAD_BYTES) {
-        return {
-          ok: false,
-          status: 413,
-          contentType: resp.headers.get('content-type') || 'application/octet-stream',
-          contentDisposition: resp.headers.get('content-disposition'),
-          finalUrl: resp.url || targetUrl,
-          error: 'File exceeds the 100 MB proxy limit.',
-        };
-      }
+      const buf = await readResponseBytesWithLimit(resp, MAX_LINK_DOWNLOAD_BYTES);
       return {
         ok: true,
         status: resp.status,
-        buf: Buffer.from(ab),
+        buf,
         contentType: resp.headers.get('content-type') || 'application/octet-stream',
         contentDisposition: resp.headers.get('content-disposition'),
         finalUrl: resp.url || targetUrl,
@@ -136,14 +122,26 @@ async function fetchExternalBytes(
         error: `Remote server returned HTTP ${resp.status}`,
       };
     }
-  } catch {
-    // Fall through to gotScraping
+  } catch (err: unknown) {
+    if (err instanceof NetworkSecurityError) {
+      return {
+        ok: false,
+        status: err.status,
+        contentType: 'application/octet-stream',
+        contentDisposition: null,
+        finalUrl: targetUrl,
+        error: err.message,
+      };
+    }
+    // Fall through to gotScraping for transport/bot-challenge cases
   }
 
   try {
+    await assertSafePublicUrlWithDns(fetchTarget);
     const gotResp = await gotScraping({
       url: fetchTarget,
       responseType: 'buffer',
+      followRedirect: false,
       headers: originReferer ? { Referer: originReferer } : undefined,
       timeout: { request: timeoutMs },
       throwHttpErrors: false,
@@ -181,6 +179,16 @@ async function fetchExternalBytes(
       error: `Remote server returned HTTP ${gotResp.statusCode || 502}`,
     };
   } catch (err: unknown) {
+    if (err instanceof NetworkSecurityError) {
+      return {
+        ok: false,
+        status: err.status,
+        contentType: 'application/octet-stream',
+        contentDisposition: null,
+        finalUrl: targetUrl,
+        error: err.message,
+      };
+    }
     return {
       ok: false,
       status: 502,
@@ -250,20 +258,25 @@ export async function GET(req: NextRequest) {
       fetched.finalUrl || rawUrl
     );
     const finalFilename = appendExtensionIfMissing(baseFilename, fetched.contentType);
+    const safeMedia = resolveSafeServedMediaType(fetched.contentType, fetched.buf, finalFilename);
 
     return new Response(new Uint8Array(fetched.buf), {
       status: 200,
       headers: {
-        'Content-Type': fetched.contentType || 'application/octet-stream',
+        'Content-Type': safeMedia.contentType,
         'Content-Disposition': `attachment; filename="${finalFilename}"`,
         'Content-Length': fetched.buf.byteLength.toString(),
         'X-Resolved-Filename': encodeURIComponent(finalFilename),
         'X-Resolved-Via': resolvedVia,
         'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': SANDBOX_MEDIA_CSP,
         'Cache-Control': 'no-store',
       },
     });
   } catch (err: unknown) {
+    if (err instanceof NetworkSecurityError) {
+      return new Response(err.message, { status: err.status });
+    }
     const message = err instanceof Error ? err.message : 'Unknown download error';
     return new Response(`Link download error: ${message}`, { status: 502 });
   }

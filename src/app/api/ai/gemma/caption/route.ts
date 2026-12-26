@@ -5,6 +5,7 @@ import {
   mapGemmaError,
 } from '@/server/gemmaChatService';
 import { getGemmaServerManager } from '@/server/gemmaServerManager';
+import { createSafeNdjsonSender } from '@/server/rateLimiter';
 import { CaptionedImageResult, CaptionStyle } from '@/utils/assistant/gemmaCaptionLogic';
 
 export const runtime = 'nodejs';
@@ -22,18 +23,14 @@ export async function POST(req: NextRequest) {
   const { images = [], style = 'detailed', customPrompt = '' } = body || {};
   const captionStyle = normalizeStyle(style);
 
-  const encoder = new TextEncoder();
-
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (payload: Record<string, unknown>) => {
-        controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
-      };
+      const { send, close, isClosed } = createSafeNdjsonSender(controller, req.signal);
 
       try {
         if (!Array.isArray(images) || images.length === 0) {
           send({ type: 'error', error: 'Select at least one image to caption.', status: 400 });
-          controller.close();
+          close();
           return;
         }
 
@@ -48,7 +45,7 @@ export async function POST(req: NextRequest) {
 
         const results: CaptionedImageResult[] = [];
         for (let i = 0; i < safeItems.length; i++) {
-          if (req.signal?.aborted) break;
+          if (isClosed()) break;
           const item = safeItems[i] || {};
           const id = String(item.id || `img_${i + 1}`);
           const filename = String(item.filename || `image_${i + 1}.jpg`);
@@ -122,12 +119,14 @@ export async function POST(req: NextRequest) {
           send({ type: 'item', index: i, total: safeItems.length, result: captioned });
         }
 
-        send({ type: 'done', results });
+        if (!isClosed()) {
+          send({ type: 'done', results });
+        }
       } catch (err) {
         const mapped = mapGemmaError(err);
         send({ type: 'error', error: mapped.message, status: mapped.status });
       } finally {
-        controller.close();
+        close();
       }
     },
   });
@@ -136,6 +135,7 @@ export async function POST(req: NextRequest) {
     status: 200,
     headers: {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-cache, no-transform',
     },
   });

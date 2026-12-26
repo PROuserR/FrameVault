@@ -17,8 +17,15 @@ export async function GET() {
       '.venv',
       'venv',
       '__pycache__',
+      'data',
+      'models',
+      'tmp',
+      '.env',
+      '.env.local',
+      '.env.production',
+      '.env.development',
     ]);
-    const excludedRelPaths = new Set(['python/models']);
+    const excludedRelPaths = new Set(['python/models', 'data']);
     addDirectoryToZip(process.cwd(), zip, excluded, excludedRelPaths);
 
     const zipBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
@@ -27,6 +34,8 @@ export async function GET() {
       headers: {
         'Content-Type': 'application/zip',
         'Content-Disposition': 'attachment; filename="ultimate_image_processor_codebase.zip"',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
       },
     });
   } catch (err: any) {

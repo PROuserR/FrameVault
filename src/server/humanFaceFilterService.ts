@@ -207,7 +207,7 @@ export async function normalizeBufferForFaceVision(
   }
 
   try {
-    const instance = sharp(rawBuffer, { animated: false });
+    const instance = sharp(rawBuffer, { animated: false, limitInputPixels: 100_000_000 });
     const meta = await instance.metadata().catch(() => null);
 
     // 1x1 tracking pixels or tiny < 16px UI badges cannot contain a visible human face

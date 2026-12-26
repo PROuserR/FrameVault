@@ -68,9 +68,51 @@ export function isSupportedImageFilename(filename: string): boolean {
   return SUPPORTED_IMAGE_EXTENSIONS.has(ext);
 }
 
+function resolveRealOrLexical(targetPath: string): string {
+  const abs = path.resolve(targetPath);
+  if (fs.existsSync(abs)) {
+    try {
+      return fs.realpathSync(abs);
+    } catch {
+      return abs;
+    }
+  }
+  const suffixSegments: string[] = [];
+  let probe = abs;
+  while (true) {
+    if (fs.existsSync(probe)) {
+      try {
+        const realAncestor = fs.realpathSync(probe);
+        return path.resolve(realAncestor, ...suffixSegments);
+      } catch {
+        return abs;
+      }
+    }
+    const parent = path.dirname(probe);
+    if (parent === probe) {
+      return abs;
+    }
+    suffixSegments.unshift(path.basename(probe));
+    probe = parent;
+  }
+}
+
+export function isNonSymlinkWithinRoot(rootDir: string, candidatePath: string): boolean {
+  if (!isWithinRoot(rootDir, candidatePath)) {
+    return false;
+  }
+  try {
+    const stat = fs.lstatSync(candidatePath);
+    if (stat.isSymbolicLink()) return false;
+  } catch {
+    // Missing path is allowed to be checked by caller
+  }
+  return true;
+}
+
 export function isWithinRoot(rootDir: string, candidatePath: string): boolean {
-  const resolvedRoot = path.resolve(rootDir);
-  const resolvedTarget = path.resolve(candidatePath);
+  const resolvedRoot = resolveRealOrLexical(rootDir);
+  const resolvedTarget = resolveRealOrLexical(candidatePath);
   const rel = path.relative(resolvedRoot, resolvedTarget);
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
@@ -105,9 +147,10 @@ export async function scanDirectoryImages(
 
     for (const entry of entries) {
       if (candidateFiles.length >= limit) break;
-      if (entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
 
       const fullPath = path.join(currentDir, entry.name);
+      if (!isWithinRoot(resolvedRoot, fullPath)) continue;
       if (entry.isDirectory()) {
         if (recursive && !SKIPPED_DIR_NAMES.has(entry.name)) {
           walk(fullPath);
@@ -123,8 +166,9 @@ export async function scanDirectoryImages(
   const images: ScannedDirectoryImage[] = [];
   for (const fullPath of candidateFiles) {
     try {
-      const stat = fs.statSync(fullPath);
-      const metadata = await sharp(fullPath).metadata();
+      const stat = fs.lstatSync(fullPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) continue;
+      const metadata = await sharp(fullPath, { animated: false, limitInputPixels: 100_000_000 }).metadata();
       const isRotatedExif =
         metadata.orientation && [5, 6, 7, 8].includes(metadata.orientation);
       const rawW = metadata.width || 0;
@@ -160,7 +204,7 @@ export async function processSingleServerImage(
     output: OutputConfig;
   }
 ): Promise<{ buffer: Buffer; width: number; height: number; format: string }> {
-  const baseSharp = sharp(inputPath, { animated: false }).rotate();
+  const baseSharp = sharp(inputPath, { animated: false, limitInputPixels: 100_000_000 }).rotate();
   const orientedMeta = await baseSharp.clone().metadata();
   const isRotatedExif =
     orientedMeta.orientation && [5, 6, 7, 8].includes(orientedMeta.orientation);
@@ -268,11 +312,20 @@ export async function processDirectoryImages(params: {
   const processed: DirectoryProcessResultItem[] = [];
   const errors: { relativePath: string; error: string }[] = [];
 
-  for (const item of params.items) {
+  for (const item of params.items.slice(0, 500)) {
+    const relPathStr = typeof item?.relativePath === 'string' ? item.relativePath : '';
+    if (!relPathStr) {
+      errors.push({ relativePath: '', error: 'Missing relativePath' });
+      continue;
+    }
     try {
-      const inputPath = path.resolve(resolvedSourceDir, item.relativePath);
-      if (!isWithinRoot(resolvedSourceDir, inputPath) || !fs.existsSync(inputPath)) {
-        errors.push({ relativePath: item.relativePath, error: 'File outside directory or missing' });
+      const inputPath = path.resolve(resolvedSourceDir, relPathStr);
+      if (
+        !isNonSymlinkWithinRoot(resolvedSourceDir, inputPath) ||
+        !fs.existsSync(inputPath) ||
+        fs.lstatSync(inputPath).isSymbolicLink()
+      ) {
+        errors.push({ relativePath: relPathStr, error: 'File outside directory or missing' });
         continue;
       }
 
@@ -284,10 +337,10 @@ export async function processDirectoryImages(params: {
         output: params.output,
       });
 
-      const outRel = buildOutputFilename(item.relativePath, params.output);
+      const outRel = buildOutputFilename(relPathStr, params.output);
       const outPath = path.resolve(resolvedOutputDir, outRel);
-      if (!isWithinRoot(resolvedOutputDir, outPath)) {
-        errors.push({ relativePath: item.relativePath, error: 'Invalid output relative path' });
+      if (!isNonSymlinkWithinRoot(resolvedOutputDir, outPath)) {
+        errors.push({ relativePath: relPathStr, error: 'Invalid output relative path' });
         continue;
       }
 
@@ -295,7 +348,7 @@ export async function processDirectoryImages(params: {
       fs.writeFileSync(outPath, result.buffer);
 
       processed.push({
-        relativePath: item.relativePath,
+        relativePath: relPathStr,
         outputRelativePath: outRel,
         outputPath: outPath,
         width: result.width,

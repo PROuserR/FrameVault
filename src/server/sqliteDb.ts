@@ -294,6 +294,7 @@ export function createSqliteStore(dbPath: string): SqliteStore {
   }
 
   const db = new DatabaseSync(resolvedPath);
+  db.exec('PRAGMA busy_timeout = 5000;');
   if (!isMemory) {
     db.exec('PRAGMA journal_mode = WAL;');
     db.exec('PRAGMA synchronous = NORMAL;');

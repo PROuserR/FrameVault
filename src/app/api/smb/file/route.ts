@@ -6,6 +6,7 @@ import {
   readSmbShareImage,
 } from '@/server/smbService';
 import { sanitizeContentDispositionFallback } from '@/utils/smb/smbDownloadLogic';
+import { SANDBOX_MEDIA_CSP, resolveSafeServedMediaType } from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,6 +50,7 @@ export async function GET(req: NextRequest) {
           ETag: result.etag,
           'Cache-Control': 'private, max-age=300',
           'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': SANDBOX_MEDIA_CSP,
         },
       });
     }
@@ -84,20 +86,31 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const safeMedia = resolveSafeServedMediaType(
+      streamed.contentType,
+      undefined,
+      streamed.filename
+    );
+    const forceAttachment = download || !streamed.isMedia || safeMedia.forceAttachment;
+    const servedContentType = safeMedia.forceAttachment
+      ? safeMedia.contentType
+      : streamed.contentType;
+
     const headers: Record<string, string> = {
-      'Content-Type': streamed.contentType,
+      'Content-Type': servedContentType,
       'Content-Length': streamed.contentLength.toString(),
       ETag: streamed.etag,
       'Cache-Control': 'private, max-age=120',
       'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': SANDBOX_MEDIA_CSP,
     };
-    if (!download && streamed.isMedia) {
+    if (!forceAttachment && streamed.isMedia) {
       headers['Accept-Ranges'] = 'bytes';
     }
     if (streamed.isPartial) {
       headers['Content-Range'] = `bytes ${streamed.rangeStart}-${streamed.rangeEnd}/${streamed.totalSize}`;
     }
-    if (download || !streamed.isMedia) {
+    if (forceAttachment) {
       const safeFallback = sanitizeContentDispositionFallback(streamed.filename);
       const encodedName = encodeURIComponent(streamed.filename);
       headers['Content-Disposition'] = `attachment; filename="${safeFallback}"; filename*=UTF-8''${encodedName}`;

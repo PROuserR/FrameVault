@@ -43,7 +43,7 @@ export interface StagedArchiveMetadata {
   createdAt: number;
 }
 
-function sanitizeArchiveRelativePath(rawPath: string): string {
+export function sanitizeArchiveRelativePath(rawPath: string): string {
   const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
   const parts = normalized
     .split('/')

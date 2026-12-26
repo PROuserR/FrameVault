@@ -12,6 +12,7 @@ import {
   runGeminiVisionChatTurn,
 } from '@/server/geminiOnlineService';
 import { fetchRemoteImageAsDataUrl } from '@/server/gemmaChatService';
+import { createSafeNdjsonSender } from '@/server/rateLimiter';
 import { ONLINE_GEMINI_VISION_MODELS } from '@/utils/assistant/customLlmConfig';
 import {
   CaptionedImageResult,
@@ -42,17 +43,13 @@ export async function POST(req: NextRequest) {
   const action = String(body?.action || 'chat');
   const model = resolveAllowedVisionModel(body?.model);
 
-  const encoder = new TextEncoder();
-
   if (action === 'caption') {
     const { images = [], style = 'detailed', customPrompt = '' } = body || {};
     const captionStyle = normalizeStyle(style);
 
     const stream = new ReadableStream({
       async start(controller) {
-        const send = (payload: Record<string, unknown>) => {
-          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
-        };
+        const { send, close, isClosed } = createSafeNdjsonSender(controller, req.signal);
 
         try {
           if (!isGeminiApiKeyConfigured()) {
@@ -62,13 +59,13 @@ export async function POST(req: NextRequest) {
                 'Online AI requires GEMINI_API_KEY. Please configure or select an API key in Settings > Secrets.',
               status: 400,
             });
-            controller.close();
+            close();
             return;
           }
 
           if (!Array.isArray(images) || images.length === 0) {
             send({ type: 'error', error: 'Select at least one image to caption.', status: 400 });
-            controller.close();
+            close();
             return;
           }
 
@@ -81,7 +78,7 @@ export async function POST(req: NextRequest) {
 
           const results: CaptionedImageResult[] = [];
           for (let i = 0; i < safeItems.length; i++) {
-            if (req.signal?.aborted) break;
+            if (isClosed()) break;
             const item = safeItems[i] || {};
             const id = String(item.id || `img_${i + 1}`);
             const filename = String(item.filename || `image_${i + 1}.jpg`);
@@ -159,12 +156,14 @@ export async function POST(req: NextRequest) {
             send({ type: 'item', index: i, total: safeItems.length, result: captioned });
           }
 
-          send({ type: 'done', results });
+          if (!isClosed()) {
+            send({ type: 'done', results });
+          }
         } catch (err) {
           const mapped = mapGeminiOnlineError(err);
           send({ type: 'error', error: mapped.message, status: mapped.status });
         } finally {
-          controller.close();
+          close();
         }
       },
     });
@@ -173,6 +172,7 @@ export async function POST(req: NextRequest) {
       status: 200,
       headers: {
         'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-cache, no-transform',
       },
     });
@@ -183,9 +183,7 @@ export async function POST(req: NextRequest) {
 
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (payload: Record<string, unknown>) => {
-        controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
-      };
+      const { send, close, isClosed } = createSafeNdjsonSender(controller, req.signal);
 
       try {
         const cleanText = String(userText || '').trim();
@@ -197,7 +195,7 @@ export async function POST(req: NextRequest) {
             error: 'Please enter a message or attach at least one image.',
             status: 400,
           });
-          controller.close();
+          close();
           return;
         }
 
@@ -205,6 +203,7 @@ export async function POST(req: NextRequest) {
 
         const resolvedImages: GemmaImageAttachment[] = [];
         for (let idx = 0; idx < incomingImages.length; idx++) {
+          if (isClosed()) break;
           const item = incomingImages[idx] || {};
           const filename = String(item.filename || `image_${idx + 1}.jpg`);
           const id = String(item.id || `att_${idx + 1}`);
@@ -226,6 +225,7 @@ export async function POST(req: NextRequest) {
                 (t: any) =>
                   t && (t.role === 'user' || t.role === 'assistant') && typeof t.text === 'string'
               )
+              .slice(-40)
               .map((t: any) => ({
                 role: t.role,
                 text: t.text,
@@ -252,17 +252,19 @@ export async function POST(req: NextRequest) {
           },
         });
 
-        send({
-          type: 'done',
-          reply: result.reply,
-          durationMs: result.durationMs,
-          model: result.model,
-        });
+        if (!isClosed()) {
+          send({
+            type: 'done',
+            reply: result.reply,
+            durationMs: result.durationMs,
+            model: result.model,
+          });
+        }
       } catch (err) {
         const mapped = mapGeminiOnlineError(err);
         send({ type: 'error', error: mapped.message, status: mapped.status });
       } finally {
-        controller.close();
+        close();
       }
     },
   });
@@ -271,6 +273,7 @@ export async function POST(req: NextRequest) {
     status: 200,
     headers: {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-cache, no-transform',
     },
   });

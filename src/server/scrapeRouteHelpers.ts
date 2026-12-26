@@ -667,6 +667,25 @@ export async function resolveDiscoveredGalleriesIntermediateLinks(
   return deduped;
 }
 
+export function isSensitiveProjectExportEntry(name: string, relPath: string): boolean {
+  const lowerName = name.toLowerCase();
+  const lowerRel = relPath.toLowerCase().replace(/\\/g, '/');
+  if (lowerName.startsWith('.playwright')) return true;
+  if (lowerName.startsWith('.env') && lowerName !== '.env.example') return true;
+  if (
+    lowerName.endsWith('.sqlite') ||
+    lowerName.endsWith('.sqlite-wal') ||
+    lowerName.endsWith('.sqlite-shm') ||
+    lowerName.endsWith('.db') ||
+    lowerName.endsWith('.db-wal') ||
+    lowerName.endsWith('.db-shm')
+  ) {
+    return true;
+  }
+  if (lowerRel === 'data' || lowerRel.startsWith('data/')) return true;
+  return false;
+}
+
 export function addDirectoryToZip(
   currentDir: string,
   zipFolder: JSZip,
@@ -676,15 +695,17 @@ export function addDirectoryToZip(
 ): void {
   const items = fs.readdirSync(currentDir);
   for (const item of items) {
-    if (excluded && (excluded.has(item) || item.startsWith('.playwright'))) continue;
+    if (excluded && excluded.has(item)) continue;
     const relPath = relPrefix ? `${relPrefix}/${item}` : item;
+    if (isSensitiveProjectExportEntry(item, relPath)) continue;
     if (excludedRelPaths && excludedRelPaths.has(relPath)) continue;
     const fullPath = path.join(currentDir, item);
-    const stat = fs.statSync(fullPath);
+    const stat = fs.lstatSync(fullPath);
+    if (stat.isSymbolicLink()) continue;
     if (stat.isDirectory()) {
       const nextFolder = zipFolder.folder(item);
       if (nextFolder) addDirectoryToZip(fullPath, nextFolder, excluded, excludedRelPaths, relPath);
-    } else {
+    } else if (stat.isFile()) {
       zipFolder.file(item, fs.readFileSync(fullPath));
     }
   }

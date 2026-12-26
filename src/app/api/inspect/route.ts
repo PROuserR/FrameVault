@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
 
     let meta: Metadata;
     try {
-      meta = await sharp(inputBuffer, { animated: true }).metadata();
+      meta = await sharp(inputBuffer, { animated: true, limitInputPixels: 100_000_000 }).metadata();
     } catch {
       return NextResponse.json(
         { error: 'Unsupported or corrupted image payload.' },

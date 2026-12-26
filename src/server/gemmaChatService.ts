@@ -12,6 +12,11 @@ import {
   stripModelThoughtBlocks,
 } from '@/utils/assistant/gemmaCaptionLogic.ts';
 import { GemmaRuntimeError, getGemmaServerManager } from './gemmaServerManager.ts';
+import {
+  DEFAULT_MAX_IMAGE_BYTES,
+  readResponseBytesWithLimit,
+  safePublicFetch,
+} from './networkSecurity.ts';
 
 export const GEMMA_MODEL_LABEL = 'Gemma 4 E2B (Open-Source Local Q4_K_M)';
 
@@ -30,7 +35,7 @@ export async function normalizeBufferToJpegDataUrl(
   input: Buffer,
   maxEdge = 640
 ): Promise<string> {
-  const jpegBuffer = await sharp(input, { animated: false })
+  const jpegBuffer = await sharp(input, { animated: false, limitInputPixels: 100_000_000 })
     .rotate()
     .resize({
       width: maxEdge,
@@ -80,15 +85,15 @@ export async function fetchRemoteImageAsDataUrl(
     headers.Referer = referer;
   }
 
-  const resp = await fetch(remoteUrl, {
+  const resp = await safePublicFetch(remoteUrl, {
     headers,
-    signal: AbortSignal.timeout(15000),
+    timeoutMs: 15000,
   });
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status} fetching ${remoteUrl}`);
   }
-  const arrayBuf = await resp.arrayBuffer();
-  return normalizeBufferToJpegDataUrl(Buffer.from(arrayBuf), maxEdge);
+  const buf = await readResponseBytesWithLimit(resp, DEFAULT_MAX_IMAGE_BYTES);
+  return normalizeBufferToJpegDataUrl(buf, maxEdge);
 }
 
 export async function runLocalGemmaCompletion(

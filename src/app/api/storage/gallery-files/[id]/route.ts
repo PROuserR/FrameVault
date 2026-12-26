@@ -4,6 +4,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { SANDBOX_MEDIA_CSP, resolveSafeServedMediaType } from '@/server/networkSecurity';
 import { getSqliteStore } from '@/server/sqliteDb';
 import { isValidGalleryFolderFileId } from '@/server/storageValidation';
 
@@ -35,10 +36,13 @@ export async function GET(
     const safeFilename = record.filename.replace(/["\\\r\n]/g, '_').slice(0, 140) || 'file';
     const fullBuffer = Buffer.from(record.bytes);
     const totalLength = fullBuffer.byteLength;
-    const disposition = record.isInlineSafe ? 'inline' : 'attachment';
+    const safeMedia = resolveSafeServedMediaType(record.mimeType, fullBuffer, safeFilename);
+    const allowInline = record.isInlineSafe && !safeMedia.forceAttachment;
+    const disposition = allowInline ? 'inline' : 'attachment';
+    const servedContentType = safeMedia.forceAttachment ? safeMedia.contentType : record.mimeType;
 
     const rangeHeader = req.headers.get('range');
-    if (rangeHeader && record.isInlineSafe) {
+    if (rangeHeader && allowInline) {
       const match = rangeHeader.trim().match(/^bytes=(\d*)-(\d*)$/i);
       if (match) {
         const startRaw = match[1];
@@ -62,12 +66,13 @@ export async function GET(
           return new NextResponse(slice, {
             status: 206,
             headers: {
-              'Content-Type': record.mimeType,
+              'Content-Type': servedContentType,
               'Content-Length': String(slice.byteLength),
               'Content-Range': `bytes ${start}-${end}/${totalLength}`,
               'Accept-Ranges': 'bytes',
               'Content-Disposition': `${disposition}; filename="${safeFilename}"`,
               'X-Content-Type-Options': 'nosniff',
+              'Content-Security-Policy': SANDBOX_MEDIA_CSP,
               'Cache-Control': 'private, max-age=86400',
             },
           });
@@ -84,11 +89,12 @@ export async function GET(
     return new NextResponse(fullBuffer, {
       status: 200,
       headers: {
-        'Content-Type': record.mimeType,
+        'Content-Type': servedContentType,
         'Content-Length': String(totalLength),
         'Accept-Ranges': 'bytes',
         'Content-Disposition': `${disposition}; filename="${safeFilename}"`,
         'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': SANDBOX_MEDIA_CSP,
         'Cache-Control': 'private, max-age=86400',
       },
     });

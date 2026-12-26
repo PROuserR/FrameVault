@@ -23,6 +23,12 @@ import {
   type HtmlFetchResult,
 } from './fetchHelpers';
 import {
+  DEFAULT_MAX_HTML_BYTES,
+  assertSafePublicUrlWithDns,
+  readResponseTextWithLimit,
+  safePublicFetch,
+} from './networkSecurity';
+import {
   discoverChildGalleryLinks,
   extractLinkedAlbumUrlFromItemPage,
   isIntermediateItemPageUrl,
@@ -187,10 +193,12 @@ export async function fetchHtmlWithFallback(
       if (!cleanRelay && isGettyImagesUrl(rawTargetUrl)) {
         const tryGettyGotScraping = async (candidateUrl: string): Promise<HtmlFetchResult | null> => {
           try {
+            await assertSafePublicUrlWithDns(candidateUrl);
             const originReferer = `${new URL(candidateUrl).origin}/`;
             const gotRes = await gotScraping({
               url: candidateUrl,
               method: 'GET',
+              followRedirect: false,
               throwHttpErrors: false,
               timeout: { request: Math.min(timeoutMs, 14000) },
               retry: { limit: 1 },
@@ -205,6 +213,7 @@ export async function fetchHtmlWithFallback(
             const gotBody =
               typeof gotRes.body === 'string' ? gotRes.body : String(gotRes.body ?? '');
             const finalCandUrl = gotRes.url || candidateUrl;
+            if (gotBody.length > DEFAULT_MAX_HTML_BYTES) return null;
             if (
               gotBody &&
               gotRes.statusCode >= 200 &&
@@ -239,17 +248,17 @@ export async function fetchHtmlWithFallback(
         }
       }
 
-      const fetchResponse = await fetch(proxiedUrl, {
+      const fetchResponse = await safePublicFetch(proxiedUrl, {
         headers: {
           'User-Agent': DEFAULT_USER_AGENT,
           Accept: HTML_ACCEPT_HEADER,
           'Accept-Language': 'en-US,en;q=0.8',
         },
-        signal: AbortSignal.timeout(timeoutMs),
+        timeoutMs,
       });
 
       const resolvedUrl = cleanRelay ? rawTargetUrl : fetchResponse.url || rawTargetUrl;
-      const html = await fetchResponse.text();
+      const html = await readResponseTextWithLimit(fetchResponse, DEFAULT_MAX_HTML_BYTES);
 
       // If UK geo-block detected and no custom relay was provided, auto-retry via non-UK relay
       if (isGeoBlockedHtml(html, resolvedUrl)) {
@@ -285,9 +294,11 @@ export async function fetchHtmlWithFallback(
             originReferer = `${new URL(rawTargetUrl).origin}/`;
           } catch {}
 
+          await assertSafePublicUrlWithDns(proxiedUrl);
           const gotRes = await gotScraping({
             url: proxiedUrl,
             method: 'GET',
+            followRedirect: false,
             throwHttpErrors: false,
             timeout: { request: Math.min(timeoutMs, 12000) },
             retry: { limit: 1 },
@@ -301,6 +312,9 @@ export async function fetchHtmlWithFallback(
           });
           const gotBody =
             typeof gotRes.body === 'string' ? gotRes.body : String(gotRes.body ?? '');
+          if (gotBody.length > DEFAULT_MAX_HTML_BYTES) {
+            throw new Error('Remote page exceeds size limit.');
+          }
           if (gotBody && isGeoBlockedHtml(gotBody, gotRes.url)) {
             if (!cleanRelay) {
               const relayRes = await fetchHtmlViaNonUkRelay(

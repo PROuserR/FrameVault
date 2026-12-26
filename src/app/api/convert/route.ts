@@ -18,6 +18,7 @@ import {
   buildConvertedFilename,
   IMAGE_CONVERTER_FORMATS,
 } from '@/utils/editor/imageConverterLogic';
+import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -136,6 +137,8 @@ export async function POST(req: NextRequest) {
         'X-Source-Width': String(result.sourceWidth),
         'X-Source-Height': String(result.sourceHeight),
         'X-Image-Format': result.format,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': SANDBOX_MEDIA_CSP,
         'Cache-Control': 'no-store',
       },
     });

@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { NextRequest } from 'next/server';
-import { isWithinRoot, scanDirectoryImages } from '@/server/directoryImageService';
+import { isNonSymlinkWithinRoot, scanDirectoryImages } from '@/server/directoryImageService';
+import { createSafeNdjsonSender } from '@/server/rateLimiter';
 import {
   captionSingleImageWithGemma,
   mapGemmaError,
@@ -37,18 +38,15 @@ export async function POST(req: NextRequest) {
   } = body || {};
 
   const captionStyle = normalizeStyle(style);
-  const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (payload: Record<string, unknown>) => {
-        controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
-      };
+      const { send, close, isClosed } = createSafeNdjsonSender(controller, req.signal);
 
       try {
         if (!sourceDir || typeof sourceDir !== 'string' || !sourceDir.trim()) {
           send({ type: 'error', error: 'Directory path is required.', status: 400 });
-          controller.close();
+          close();
           return;
         }
 
@@ -64,7 +62,7 @@ export async function POST(req: NextRequest) {
             error: `No supported images found inside ${resolvedRoot}.`,
             status: 400,
           });
-          controller.close();
+          close();
           return;
         }
 
@@ -97,7 +95,7 @@ export async function POST(req: NextRequest) {
         let sidecarsWritten = 0;
 
         for (let i = 0; i < indexedItems.length; i++) {
-          if (req.signal?.aborted) break;
+          if (isClosed()) break;
           const item = indexedItems[i];
 
           send({
@@ -108,7 +106,15 @@ export async function POST(req: NextRequest) {
           });
 
           const absPath = path.resolve(/*turbopackIgnore: true*/ resolvedRoot, item.relativePath);
-          if (!isWithinRoot(resolvedRoot, absPath) || !fs.existsSync(/*turbopackIgnore: true*/ absPath)) {
+          let isRegular = false;
+          try {
+            const stat = fs.lstatSync(/*turbopackIgnore: true*/ absPath);
+            isRegular = !stat.isSymbolicLink() && stat.isFile();
+          } catch {
+            isRegular = false;
+          }
+
+          if (!isNonSymlinkWithinRoot(resolvedRoot, absPath) || !isRegular) {
             const errItem: CaptionedImageResult = {
               id: item.id,
               filename: item.filename,
@@ -141,7 +147,7 @@ export async function POST(req: NextRequest) {
           if (writeSidecars && !captioned.error) {
             const sidecarRel = buildSidecarCaptionFilename(item.relativePath);
             const sidecarAbs = path.resolve(/*turbopackIgnore: true*/ resolvedRoot, sidecarRel);
-            if (isWithinRoot(resolvedRoot, sidecarAbs)) {
+            if (isNonSymlinkWithinRoot(resolvedRoot, sidecarAbs)) {
               fs.writeFileSync(sidecarAbs, buildSidecarTextContent(captioned), 'utf8');
               sidecarsWritten++;
             }
@@ -151,17 +157,19 @@ export async function POST(req: NextRequest) {
           send({ type: 'item', index: i, total: indexedItems.length, result: captioned });
         }
 
-        send({
-          type: 'done',
-          resolvedSourceDir: resolvedRoot,
-          results,
-          sidecarsWritten,
-        });
+        if (!isClosed()) {
+          send({
+            type: 'done',
+            resolvedSourceDir: resolvedRoot,
+            results,
+            sidecarsWritten,
+          });
+        }
       } catch (err) {
         const mapped = mapGemmaError(err);
         send({ type: 'error', error: mapped.message, status: mapped.status });
       } finally {
-        controller.close();
+        close();
       }
     },
   });
@@ -170,6 +178,7 @@ export async function POST(req: NextRequest) {
     status: 200,
     headers: {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-cache, no-transform',
     },
   });

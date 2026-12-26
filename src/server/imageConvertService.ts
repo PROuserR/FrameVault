@@ -115,7 +115,7 @@ export async function convertImageBufferWithSharp(
     throw new ImageProcessError('Input image payload is empty.', 400);
   }
 
-  let base = sharp(inputBuffer, { animated: false }).rotate();
+  let base = sharp(inputBuffer, { animated: false, limitInputPixels: 100_000_000 }).rotate();
   let metadata;
   try {
     metadata = await base.metadata();

@@ -194,7 +194,9 @@ export async function createAnimatedGifFromBuffers(
   // Probe first frame dimensions for `aspectPreset === 'original'`
   let firstMeta: Metadata;
   try {
-    firstMeta = await sharp(frameBuffers[0], { animated: false }).rotate().metadata();
+    firstMeta = await sharp(frameBuffers[0], { animated: false, limitInputPixels: 100_000_000 })
+      .rotate()
+      .metadata();
   } catch {
     throw new ImageProcessError('Unable to decode the first image frame.', 422);
   }
@@ -216,7 +218,10 @@ export async function createAnimatedGifFromBuffers(
 
   for (let i = 0; i < frameBuffers.length; i++) {
     try {
-      const { data } = await sharp(frameBuffers[i], { animated: false })
+      const { data } = await sharp(frameBuffers[i], {
+        animated: false,
+        limitInputPixels: 100_000_000,
+      })
         .rotate()
         .resize(dims.width, dims.height, {
           fit: options.fitMode === 'cover' ? 'cover' : 'contain',

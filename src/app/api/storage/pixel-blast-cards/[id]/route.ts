@@ -4,6 +4,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { SANDBOX_MEDIA_CSP, resolveSafeServedMediaType } from '@/server/networkSecurity';
 import { getSqliteStore } from '@/server/sqliteDb';
 import { isValidPixelBlastCardId } from '@/server/storageValidation';
 
@@ -33,14 +34,17 @@ export async function GET(
 
     const safeFilename = record.filename.replace(/["\\\r\n]/g, '_').slice(0, 120) || 'image.jpg';
     const buffer = Buffer.from(record.bytes);
+    const safeMedia = resolveSafeServedMediaType(record.mimeType, buffer, safeFilename);
+    const disposition = safeMedia.forceAttachment ? 'attachment' : 'inline';
 
     return new NextResponse(buffer, {
       status: 200,
       headers: {
-        'Content-Type': record.mimeType,
+        'Content-Type': safeMedia.forceAttachment ? safeMedia.contentType : record.mimeType,
         'Content-Length': String(buffer.byteLength),
-        'Content-Disposition': `inline; filename="${safeFilename}"`,
+        'Content-Disposition': `${disposition}; filename="${safeFilename}"`,
         'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': SANDBOX_MEDIA_CSP,
         'Cache-Control': 'private, max-age=86400',
       },
     });

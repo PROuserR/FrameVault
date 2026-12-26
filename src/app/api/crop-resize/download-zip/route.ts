@@ -2,7 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import JSZip from 'jszip';
 import { NextRequest, NextResponse } from 'next/server';
-import { isWithinRoot, processSingleServerImage } from '@/server/directoryImageService';
+import { sanitizeArchiveRelativePath } from '@/server/archiveBuilder';
+import { isNonSymlinkWithinRoot, processSingleServerImage } from '@/server/directoryImageService';
 import { buildOutputFilename } from '@/utils/editor/imageTransformLogic';
 
 export const runtime = 'nodejs';
@@ -18,16 +19,35 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    if (items.length > 250) {
+      return NextResponse.json(
+        { error: 'Maximum 250 images per ZIP download request.' },
+        { status: 400 }
+      );
+    }
 
     const resolvedSourceDir = path.resolve(String(sourceDir));
     const zip = new JSZip();
     let addedCount = 0;
 
     for (const item of items) {
-      const inputPath = path.resolve(resolvedSourceDir, item.relativePath);
-      if (!isWithinRoot(resolvedSourceDir, inputPath) || !fs.existsSync(inputPath)) {
+      if (!item || typeof item.relativePath !== 'string' || !item.relativePath.trim()) {
         continue;
       }
+      const inputPath = path.resolve(resolvedSourceDir, item.relativePath);
+      if (!isNonSymlinkWithinRoot(resolvedSourceDir, inputPath)) {
+        continue;
+      }
+      let stat: fs.Stats;
+      try {
+        stat = fs.lstatSync(inputPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        continue;
+      }
+
       const result = await processSingleServerImage(inputPath, {
         cropEnabled: item.cropEnabled,
         cropRect: item.cropRect,
@@ -35,7 +55,7 @@ export async function POST(req: NextRequest) {
         resize,
         output,
       });
-      const outRel = buildOutputFilename(item.relativePath, output);
+      const outRel = sanitizeArchiveRelativePath(buildOutputFilename(item.relativePath, output));
       zip.file(outRel, result.buffer);
       addedCount++;
     }
@@ -51,6 +71,8 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/zip',
         'Content-Length': zipBuf.length.toString(),
         'Content-Disposition': `attachment; filename="cropped_resized_${Date.now()}.zip"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
       },
     });
   } catch (err: any) {
