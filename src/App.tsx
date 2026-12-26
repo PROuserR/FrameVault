@@ -27,9 +27,19 @@ import {
   sanitizeTabIdForSqlite,
   type PersistableCaptureMode,
 } from '@/utils/core/workspacePersistenceLogic';
-import { replaceGalleryMetadataCache } from '@/utils/gallery/galleryMetadataStore';
+import {
+  GALLERY_META_CHANGED_EVENT,
+  replaceGalleryMetadataCache,
+} from '@/utils/gallery/galleryMetadataStore';
+import {
+  fetchCurrentLocalSession,
+  LOCAL_PROFILE_APPLIED_EVENT,
+  scheduleAutoProfileSync,
+  type AppliedLocalProfileDetail,
+} from '@/utils/settings/localAccountClient';
 import { Header, WorkspaceTabId } from '@/components/layout/Header';
 import { StudioSidebar } from '@/components/layout/StudioSidebar';
+import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
 import { BentoShowcase } from '@/components/scraper/BentoShowcase';
 import {
   ScraperControls,
@@ -89,6 +99,7 @@ import {
 } from '@/utils/image-gen/localImageGenConfig';
 import {
   IMAGE_GEN_PROMPT_HISTORY_STORAGE_KEY,
+  IMAGE_GEN_UI_MODE_EVENT,
   MAX_PROMPT_HISTORY_ENTRIES,
   writeImageGenUiMode,
   writeSidebarCollapsedPreference,
@@ -233,6 +244,10 @@ export default function App() {
   const [editorSeedImages, setEditorSeedImages] = useState<ScrapedImage[]>([]);
   const [editorRequestedTool, setEditorRequestedTool] = useState<UnifiedEditorTool | null>(null);
   const [galleryRequestedSource, setGalleryRequestedSource] = useState<'local' | 'smb' | null>(null);
+  const [requestedSettingsSection, setRequestedSettingsSection] = useState<{
+    id: 'settings-section-account' | 'settings-section-backup';
+    nonce: number;
+  } | null>(null);
   const handleClearEditorRequestedTool = useCallback(() => setEditorRequestedTool(null), []);
   const [gifSeedImages, setGifSeedImages] = useState<ScrapedImage[]>([]);
   const [classifierSeedImages, setClassifierSeedImages] = useState<ScrapedImage[]>([]);
@@ -295,6 +310,7 @@ export default function App() {
   const [checksumModalState, setChecksumModalState] = useState<ChecksumModalState | null>(null);
   const [showCapturePreviews, setShowCapturePreviews] = useState<boolean>(true);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const [triageMap, setTriageMap] = useState<TriageMap>({});
   const [ratingMap, setRatingMap] = useState<RatingMap>({});
 
@@ -305,6 +321,7 @@ export default function App() {
   const skipNextTraySaveRef = useRef<boolean>(false);
   const skipNextCaptureSaveRef = useRef<boolean>(false);
   const skipNextIgMaxSaveRef = useRef<boolean>(false);
+  const skipFirstAutoSyncRef = useRef<boolean>(true);
 
   const quickHandoffRef = useRef<{
     toEditor: (items: ScrapedImage[]) => void;
@@ -481,6 +498,27 @@ export default function App() {
       }
     },
     [markTabVisited]
+  );
+
+  const handleOpenSettingsSection = useCallback(
+    (sectionId: 'settings-section-account' | 'settings-section-backup') => {
+      setRequestedSettingsSection({ id: sectionId, nonce: Date.now() });
+      handleSelectTab('settings');
+      let attempts = 0;
+      const tryScroll = () => {
+        const el = document.getElementById(sectionId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+        attempts += 1;
+        if (attempts < 12) {
+          window.setTimeout(tryScroll, 60);
+        }
+      };
+      window.requestAnimationFrame(tryScroll);
+    },
+    [handleSelectTab]
   );
 
   // Resolve persisted/system theme and initial URL ?tab= on client mount
@@ -724,8 +762,43 @@ export default function App() {
     const onExportPresetsChanged = (ev: Event) => {
       const detail = (ev as CustomEvent<BatchExportPresetsEventDetail>).detail;
       setActiveExportPreset(detail?.activePreset ?? null);
+      if (sqliteWorkspaceHydratedRef.current) {
+        scheduleAutoProfileSync();
+      }
     };
+    const onImageGenUiModeChanged = () => {
+      if (sqliteWorkspaceHydratedRef.current) {
+        scheduleAutoProfileSync();
+      }
+    };
+    const onGalleryMetaChanged = () => {
+      if (sqliteWorkspaceHydratedRef.current) {
+        scheduleAutoProfileSync();
+      }
+    };
+    const onLocalProfileApplied = (ev: Event) => {
+      const detail = (ev as CustomEvent<AppliedLocalProfileDetail>).detail;
+      if (detail?.themeConfig) {
+        setThemeConfig(sanitizeStudioThemeConfig(detail.themeConfig));
+      }
+      if (typeof detail?.sidebarCollapsed === 'boolean') {
+        setIsSidebarCollapsed(detail.sidebarCollapsed);
+      }
+      if (typeof detail?.showCapturePreviews === 'boolean') {
+        setShowCapturePreviews(detail.showCapturePreviews);
+      }
+      if (typeof detail?.relayUrl === 'string') {
+        setRelayUrl(detail.relayUrl);
+      }
+      setActiveExportPreset(getActiveExportPreset());
+    };
+
     window.addEventListener(BATCH_EXPORT_PRESETS_EVENT, onExportPresetsChanged);
+    window.addEventListener(IMAGE_GEN_UI_MODE_EVENT, onImageGenUiModeChanged);
+    window.addEventListener(GALLERY_META_CHANGED_EVENT, onGalleryMetaChanged);
+    window.addEventListener(LOCAL_PROFILE_APPLIED_EVENT, onLocalProfileApplied);
+
+    void fetchCurrentLocalSession();
 
     // Restore any paused downloads saved from earlier session
     restorePausedDownloads();
@@ -734,6 +807,9 @@ export default function App() {
       cancelled = true;
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener(BATCH_EXPORT_PRESETS_EVENT, onExportPresetsChanged);
+      window.removeEventListener(IMAGE_GEN_UI_MODE_EVENT, onImageGenUiModeChanged);
+      window.removeEventListener(GALLERY_META_CHANGED_EVENT, onGalleryMetaChanged);
+      window.removeEventListener(LOCAL_PROFILE_APPLIED_EVENT, onLocalProfileApplied);
     };
   }, [markTabVisited, restorePausedDownloads]);
 
@@ -800,6 +876,16 @@ export default function App() {
     }
     saveWorkspaceSettingToSqlite('themeConfig', themeConfig);
   }, [themeConfig, effectiveTheme, themeHydrated]);
+
+  // Auto-sync signed-in local account profile after interactive preference changes
+  useEffect(() => {
+    if (!sqliteWorkspaceHydratedRef.current || !themeHydrated) return;
+    if (skipFirstAutoSyncRef.current) {
+      skipFirstAutoSyncRef.current = false;
+      return;
+    }
+    scheduleAutoProfileSync();
+  }, [themeConfig, isSidebarCollapsed, showCapturePreviews, relayUrl, themeHydrated]);
 
   const handleToggleCommandPalette = useCallback(() => {
     setHasOpenedCommandPalette(true);
@@ -1794,6 +1880,22 @@ export default function App() {
           collapsed={isSidebarCollapsed}
           onToggleCollapse={handleToggleSidebarCollapse}
           themeName={effectiveTheme.preset.name}
+          onOpenSettingsSection={handleOpenSettingsSection}
+          onNotify={showToast}
+        />
+
+        {/* Mobile / Compact Tablet Grouped Studio Drawer */}
+        <MobileNavDrawer
+          isOpen={isMobileNavOpen}
+          onClose={() => setIsMobileNavOpen(false)}
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          onPrefetchTab={prefetchStudioChunk}
+          onOpenCommandPalette={handleOpenCommandPalette}
+          extractedCount={images.length}
+          themeName={effectiveTheme.preset.name}
+          onOpenSettingsSection={handleOpenSettingsSection}
+          onNotify={showToast}
         />
 
         {/* Right Fluid Workspace Column */}
@@ -1803,8 +1905,9 @@ export default function App() {
             onToggleTheme={handleToggleTheme}
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
-            onPrefetchTab={prefetchStudioChunk}
             onOpenCommandPalette={handleOpenCommandPalette}
+            onOpenMobileMenu={() => setIsMobileNavOpen(true)}
+            isMobileMenuOpen={isMobileNavOpen}
           />
 
           <main className="fv-main-workspace flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
@@ -2154,6 +2257,7 @@ export default function App() {
                     isExportingZip={isExportingZip}
                     onSelectTab={handleSelectTab}
                     onOpenSetupWizard={handleOpenSetupWizard}
+                    requestedSectionTarget={requestedSettingsSection}
                     onNotify={showToast}
                   />
                 )}

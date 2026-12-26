@@ -21,8 +21,9 @@ import {
   Settings,
   Gamepad2,
 } from 'lucide-react';
-import { WorkspaceTabId } from '@/components/layout/Header';
+import type { WorkspaceTabId } from '@/utils/editor/unifiedEditorLogic';
 import { FrameVaultLogo } from '@/components/layout/FrameVaultLogo';
+import { SidebarAccountFooter } from '@/components/layout/SidebarAccountFooter';
 import {
   SIDEBAR_PARTITION_GROUPS,
   SidebarPartitionGroup,
@@ -134,6 +135,8 @@ interface StudioSidebarProps {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   themeName?: string;
+  onOpenSettingsSection?: (sectionId: 'settings-section-account' | 'settings-section-backup') => void;
+  onNotify?: (message: string) => void;
 }
 
 export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
@@ -145,6 +148,8 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
   collapsed = false,
   onToggleCollapse,
   themeName = 'Obsidian Atelier',
+  onOpenSettingsSection,
+  onNotify,
 }) => {
   return (
     <aside
@@ -340,23 +345,19 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
         })}
       </nav>
 
-      {/* Minimal Footer Summary */}
-      <div
-        className={`py-3 border-t border-[var(--fv-border)] text-[11px] text-[#64646D] dark:text-[#7A7C88] flex items-center ${
-          collapsed ? 'justify-center px-2' : 'justify-between px-4'
-        }`}
-      >
-        {collapsed ? (
-          <span className="font-mono tabular-nums" title={`${STUDIO_NAV_ITEMS.length} FrameVault studios`}>
-            {extractedCount > 0 ? extractedCount : `${STUDIO_NAV_ITEMS.length}`}
-          </span>
-        ) : (
-          <>
-            <span className="truncate">{themeName}</span>
-            <span className="font-mono tabular-nums shrink-0">{STUDIO_NAV_ITEMS.length} studios</span>
-          </>
-        )}
-      </div>
+      {/* Active Local Profile Chip + Compact Footer Meta */}
+      <SidebarAccountFooter
+        collapsed={collapsed}
+        onOpenSettingsSection={onOpenSettingsSection}
+        onNotify={onNotify}
+      />
+
+      {!collapsed && (
+        <div className="py-2 px-4 border-t border-[var(--fv-border)] text-[10px] text-[#64646D] dark:text-[#7A7C88] flex items-center justify-between">
+          <span className="truncate">{themeName}</span>
+          <span className="font-mono tabular-nums shrink-0">{STUDIO_NAV_ITEMS.length} studios</span>
+        </div>
+      )}
     </aside>
   );
 });

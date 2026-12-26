@@ -29,6 +29,13 @@ import { addDirectoryToZip, isSensitiveProjectExportEntry } from './scrapeRouteH
 import { sanitizeArchiveRelativePath } from './archiveBuilder.ts';
 import { buildCaptionsCsv, type CaptionedImageResult } from '@/utils/assistant/gemmaCaptionLogic.ts';
 import { createSqliteStore } from './sqliteDb.ts';
+import {
+  SESSION_COOKIE_NAME,
+  buildSessionCookieAttributes,
+  extractSessionCookieToken,
+  extractSessionTokenFromRequest,
+  generateSessionToken,
+} from './authLogic.ts';
 
 test('assertSafePublicUrlWithDns rejects loopback, private IPs, credentials, hex/mapped IPv6, and private DNS resolutions', async () => {
   assert.equal(isPrivateOrReservedIpAddress('::ffff:127.0.0.1'), true);
@@ -281,4 +288,42 @@ test('SQLite store configures busy_timeout pragma for concurrent access resilien
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('authLogic extracts validated session tokens from Bearer/cookie and builds environment-safe cookie flags', () => {
+  const tokenA = generateSessionToken();
+  const tokenB = generateSessionToken();
+
+  assert.equal(
+    extractSessionCookieToken(`theme=dark; ${SESSION_COOKIE_NAME}=${encodeURIComponent(tokenA)}; foo=bar`),
+    tokenA
+  );
+  assert.equal(extractSessionCookieToken(`${SESSION_COOKIE_NAME}=too-short`), null);
+  assert.equal(extractSessionCookieToken(`${SESSION_COOKIE_NAME}=<bad%20token>`), null);
+
+  const reqCookieOnly = new Request('http://localhost:3000/api/auth/me', {
+    headers: { cookie: `${SESSION_COOKIE_NAME}=${tokenA}` },
+  });
+  assert.equal(extractSessionTokenFromRequest(reqCookieOnly), tokenA);
+
+  const reqBoth = new Request('http://localhost:3000/api/auth/me', {
+    headers: {
+      authorization: `Bearer ${tokenB}`,
+      cookie: `${SESSION_COOKIE_NAME}=${tokenA}`,
+    },
+  });
+  assert.equal(extractSessionTokenFromRequest(reqBoth), tokenB);
+
+  const localAttrs = buildSessionCookieAttributes(reqCookieOnly);
+  assert.equal(localAttrs.httpOnly, true);
+  assert.equal(localAttrs.sameSite, 'lax');
+  assert.equal(localAttrs.secure, false);
+
+  const httpsReq = new Request('http://internal/api/auth/login', {
+    headers: { 'x-forwarded-proto': 'https' },
+  });
+  const httpsAttrs = buildSessionCookieAttributes(httpsReq);
+  assert.equal(httpsAttrs.httpOnly, true);
+  assert.equal(httpsAttrs.sameSite, 'none');
+  assert.equal(httpsAttrs.secure, true);
 });

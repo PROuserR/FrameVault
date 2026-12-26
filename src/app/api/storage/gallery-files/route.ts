@@ -16,6 +16,24 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
+ * GET /api/storage/gallery-files
+ * Returns lightweight SQLite media cache usage (file count and total bytes) for Local Gallery.
+ */
+export async function GET() {
+  try {
+    const store = getSqliteStore();
+    const stats = store.getGalleryFolderCacheStats();
+    return NextResponse.json(stats, {
+      status: 200,
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  } catch (err) {
+    console.error('[storage/gallery-files] GET failed:', err);
+    return NextResponse.json({ error: 'Unable to read gallery cache stats.' }, { status: 500 });
+  }
+}
+
+/**
  * POST /api/storage/gallery-files
  * Persists uploaded local gallery folder files (images, video, audio, companion files) into local SQLite.
  */

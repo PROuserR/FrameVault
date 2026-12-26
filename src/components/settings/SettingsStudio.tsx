@@ -138,6 +138,10 @@ interface SettingsStudioProps {
   isExportingZip: boolean;
   onSelectTab: (tab: WorkspaceTabId) => void;
   onOpenSetupWizard?: () => void;
+  requestedSectionTarget?: {
+    id: 'settings-section-account' | 'settings-section-backup';
+    nonce: number;
+  } | null;
   onNotify?: (message: string) => void;
 }
 
@@ -174,6 +178,16 @@ const PRESET_SWATCH_CLASSES: Record<
     canvasBg: 'bg-[#F4F1EA]',
     cardBg: 'bg-[#FDFBF7]',
     accentBg: 'bg-[#E11D48]',
+  },
+  'liquid-glass': {
+    canvasBg: 'bg-gradient-to-br from-[#DCEBFF] via-[#EEF3FC] to-[#F3E8FF]',
+    cardBg: 'bg-white/75 ring-1 ring-white/90',
+    accentBg: 'bg-[#007AFF]',
+  },
+  'liquid-glass-dark': {
+    canvasBg: 'bg-gradient-to-br from-[#06122B] via-[#0B1633] to-[#1A1038]',
+    cardBg: 'bg-white/20 ring-1 ring-white/30',
+    accentBg: 'bg-[#0A84FF]',
   },
 };
 
@@ -283,6 +297,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   isExportingZip,
   onSelectTab,
   onOpenSetupWizard,
+  requestedSectionTarget,
   onNotify,
 }) => {
   const [sectionFilter, setSectionFilter] = useState<SettingsFilterTab>('all');
@@ -382,6 +397,22 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
       window.removeEventListener(IMAGE_GEN_UI_MODE_EVENT, onUiModeChanged);
     };
   }, []);
+
+  useEffect(() => {
+    if (!requestedSectionTarget?.id) return;
+    setSectionFilter('all');
+    setSearchQuery('');
+    const targetId = requestedSectionTarget.id;
+    const raf = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        document.getElementById(targetId)?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [requestedSectionTarget]);
 
   useEffect(() => {
     if (!isOnlineImageGenBackend(imgSettings.backend)) return;
@@ -812,7 +843,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
             </div>
           </div>
 
-          {/* 6 Studio Presets */}
+          {/* 8 Studio Presets */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-[#111113] dark:text-zinc-200">
@@ -823,7 +854,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               {STUDIO_THEME_PRESETS.map((preset) => {
                 const active = themeConfig.themeId === preset.id;
                 const sw = PRESET_SWATCH_CLASSES[preset.id];
@@ -930,7 +961,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                     {effectiveTheme.fontPairing.subtitle}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)]">
+                <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)]">
                   {(
                     [
                       { id: 'preset', label: 'Auto' },
@@ -941,7 +972,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                             ? 'Atelier'
                             : f.id === 'editorial-serif'
                               ? 'Serif'
-                              : 'Swiss',
+                              : f.id === 'sf-system'
+                                ? 'System'
+                                : 'Swiss',
                       })),
                     ] as { id: StudioFontPairingId; label: string }[]
                   ).map((item) => {
@@ -952,7 +985,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
                         type="button"
                         aria-pressed={active}
                         onClick={() => onChangeThemeConfig({ ...themeConfig, fontId: item.id })}
-                        className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        className={`py-1.5 px-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer truncate ${
                           active
                             ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-white shadow-xs'
                             : 'text-zinc-500 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'

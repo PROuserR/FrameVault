@@ -30,6 +30,23 @@ import {
 import type { EditorToolMode } from '@/utils/editor/imageEditorLogic';
 import { ScrapedImage, classifyResolution } from '@/utils/scraper/scraperLogic';
 import { ARTISTIC_SAMPLE_COLLECTION } from '@/utils/gallery/artisticGalleryAssets';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
+import {
+  sanitizePhotoEditorSessionSnapshot,
+  type PhotoEditorConvertDraft,
+  type PhotoEditorCropDraft,
+  type PhotoEditorFilterDraft,
+  type PhotoEditorMarkupDraft,
+  type PhotoEditorSessionSnapshot,
+} from '@/utils/core/creativeStudioPersistence';
+import {
+  clearStudioAssetsFromSqlite,
+  deleteWorkspaceSettingsFromSqlite,
+  fetchWorkspaceStateFromSqlite,
+  getCachedSqliteSetting,
+  saveWorkspaceSettingToSqlite,
+  uploadStudioAssetsToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
 
 const StudioChunkPlaceholder: React.FC = () => (
   <div className="fv-surface rounded-2xl p-6 min-h-[320px] flex items-center justify-center">
@@ -155,6 +172,24 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
   const revokableUrlsRef = useRef<string[]>([]);
   const onClearSeededRef = useRef(onClearSeeded);
   const onClearRequestedToolRef = useRef(onClearRequestedTool);
+  const hasHydratedRef = useRef(false);
+  const userTouchedRef = useRef(false);
+
+  const markupDraftRef = useRef<PhotoEditorMarkupDraft | undefined>(undefined);
+  const filterDraftRef = useRef<PhotoEditorFilterDraft | undefined>(undefined);
+  const cropDraftRef = useRef<PhotoEditorCropDraft | undefined>(undefined);
+  const convertDraftRef = useRef<PhotoEditorConvertDraft | undefined>(undefined);
+  const sharedImagesRef = useRef<ScrapedImage[]>([]);
+  const activeToolRef = useRef<UnifiedEditorTool>(activeTool);
+  const persistingBlobIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    sharedImagesRef.current = sharedImages;
+  }, [sharedImages]);
+
+  useEffect(() => {
+    activeToolRef.current = activeTool;
+  }, [activeTool]);
 
   useEffect(() => {
     onClearSeededRef.current = onClearSeeded;
@@ -163,6 +198,28 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
   useEffect(() => {
     onClearRequestedToolRef.current = onClearRequestedTool;
   }, [onClearRequestedTool]);
+
+  const schedulePersistSession = useCallback(
+    (overrideTool?: UnifiedEditorTool, overrideImages?: ScrapedImage[]) => {
+      if (!hasHydratedRef.current) return;
+      const imgs = overrideImages ?? sharedImagesRef.current;
+      if (imgs.length === 0) return;
+      const tool = overrideTool ?? activeToolRef.current;
+      const snapshot = sanitizePhotoEditorSessionSnapshot({
+        activeTool: tool,
+        sharedImages: imgs,
+        ...(markupDraftRef.current ? { markup: markupDraftRef.current } : {}),
+        ...(filterDraftRef.current ? { filter: filterDraftRef.current } : {}),
+        ...(cropDraftRef.current ? { crop: cropDraftRef.current } : {}),
+        ...(convertDraftRef.current ? { convert: convertDraftRef.current } : {}),
+        savedAt: Date.now(),
+      });
+      if (snapshot) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.photoEditorSession, snapshot, 350, 900);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     return () => {
@@ -173,6 +230,75 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
           // ignore
         }
       }
+    };
+  }, []);
+
+  // Hydrate previous Photo Editor session from SQLite on mount
+  useEffect(() => {
+    const applySnapshot = (raw: unknown) => {
+      const snap: PhotoEditorSessionSnapshot | null = sanitizePhotoEditorSessionSnapshot(raw);
+      if (!snap || snap.sharedImages.length === 0) return false;
+
+      if (snap.markup) markupDraftRef.current = snap.markup;
+      if (snap.filter) filterDraftRef.current = snap.filter;
+      if (snap.crop) cropDraftRef.current = snap.crop;
+      if (snap.convert) convertDraftRef.current = snap.convert;
+
+      const effectiveTool = requestedTool ?? snap.activeTool;
+      setActiveTool(effectiveTool);
+      if (isMarkupEditorTool(effectiveTool)) {
+        setMarkupSubMode(mapUnifiedToolToEditorMode(effectiveTool));
+        setVisitedEngines({ markup: true, crop: false, filters: false, convert: false });
+      } else {
+        setVisitedEngines({
+          markup: false,
+          crop: effectiveTool === 'crop',
+          filters: effectiveTool === 'filters',
+          convert: effectiveTool === 'convert',
+        });
+      }
+
+      setSharedImages(snap.sharedImages);
+      setMarkupSeed(snap.sharedImages);
+      setCropSeed(snap.sharedImages);
+      setFilterSeed(snap.sharedImages);
+      setConvertSeed(snap.sharedImages);
+      setHasLoadedEngines({ markup: true, crop: true, filters: true, convert: true });
+      setResetEpoch((n) => n + 1);
+      onNotify?.(`Restored ${snap.sharedImages.length} photo(s) from your previous Photo Editor session.`);
+      return true;
+    };
+
+    const cached = getCachedSqliteSetting(SQLITE_KV_KEYS.photoEditorSession);
+    if (
+      cached &&
+      (!seededScrapedImages || seededScrapedImages.length === 0) &&
+      !userTouchedRef.current
+    ) {
+      applySnapshot(cached);
+      hasHydratedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite()
+      .then((ws) => {
+        if (cancelled) return;
+        if (
+          ws?.settings?.[SQLITE_KV_KEYS.photoEditorSession] &&
+          (!seededScrapedImages || seededScrapedImages.length === 0) &&
+          !userTouchedRef.current
+        ) {
+          applySnapshot(ws.settings[SQLITE_KV_KEYS.photoEditorSession]);
+        }
+        hasHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (!cancelled) hasHydratedRef.current = true;
+      });
+
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -196,6 +322,11 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
   // Seed all tools when images arrive from Gallery, Lightbox, Capture, Working Tray, or AI Gen
   useEffect(() => {
     if (!seededScrapedImages || seededScrapedImages.length === 0) return;
+    userTouchedRef.current = true;
+    markupDraftRef.current = undefined;
+    filterDraftRef.current = undefined;
+    cropDraftRef.current = undefined;
+    convertDraftRef.current = undefined;
     setSharedImages(seededScrapedImages);
     setMarkupSeed(seededScrapedImages);
     setCropSeed(seededScrapedImages);
@@ -203,9 +334,11 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
     setConvertSeed(seededScrapedImages);
     setHasLoadedEngines({ markup: true, crop: true, filters: true, convert: true });
     onClearSeededRef.current?.();
-  }, [seededScrapedImages]);
+    schedulePersistSession(activeToolRef.current, seededScrapedImages);
+  }, [seededScrapedImages, schedulePersistSession]);
 
   const handleSelectTool = (tool: UnifiedEditorTool) => {
+    userTouchedRef.current = true;
     setActiveTool(tool);
     if (isMarkupEditorTool(tool)) {
       setMarkupSubMode(mapUnifiedToolToEditorMode(tool));
@@ -233,17 +366,24 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
         setHasLoadedEngines((prev) => ({ ...prev, convert: true }));
       }
     }
+    schedulePersistSession(tool);
   };
 
   const applyQueueToAllTools = useCallback((loaded: ScrapedImage[], notice: string) => {
+    userTouchedRef.current = true;
+    markupDraftRef.current = undefined;
+    filterDraftRef.current = undefined;
+    cropDraftRef.current = undefined;
+    convertDraftRef.current = undefined;
     setSharedImages(loaded);
     setMarkupSeed(loaded);
     setCropSeed(loaded);
     setFilterSeed(loaded);
     setConvertSeed(loaded);
     setHasLoadedEngines({ markup: true, crop: true, filters: true, convert: true });
+    schedulePersistSession(activeToolRef.current, loaded);
     onNotify?.(notice);
-  }, [onNotify]);
+  }, [onNotify, schedulePersistSession]);
 
   const handleOpenLocalPhotos = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList).filter((f) => {
@@ -257,14 +397,17 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
 
     const stamp = Date.now();
     const loaded: ScrapedImage[] = [];
+    const uploadEntries: Array<{ id: string; file: Blob; filename: string }> = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       const objUrl = URL.createObjectURL(file);
       revokableUrlsRef.current.push(objUrl);
       const dims = await probeImageSize(objUrl);
       const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
+      const itemId = `ue_${stamp}_${i}`;
+      uploadEntries.push({ id: itemId, file, filename: file.name });
       loaded.push({
-        id: `ue_${stamp}_${i}`,
+        id: itemId,
         thumbnailUrl: objUrl,
         fullUrl: objUrl,
         filename: file.name,
@@ -278,9 +421,18 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
       });
     }
 
+    const savedAssets = await uploadStudioAssetsToSqlite('editor', uploadEntries, true);
+    const urlById = new Map((savedAssets || []).map((a) => [a.id, a.url]));
+    const durableLoaded = loaded.map((item) => {
+      const durableUrl = urlById.get(item.id);
+      return durableUrl
+        ? { ...item, thumbnailUrl: durableUrl, fullUrl: durableUrl }
+        : item;
+    });
+
     applyQueueToAllTools(
-      loaded,
-      `Loaded ${loaded.length} photo${loaded.length === 1 ? '' : 's'} into Photo Editor.`
+      durableLoaded,
+      `Loaded ${durableLoaded.length} photo${durableLoaded.length === 1 ? '' : 's'} into Photo Editor.`
     );
   };
 
@@ -294,6 +446,11 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
   };
 
   const handleClearAll = () => {
+    userTouchedRef.current = true;
+    markupDraftRef.current = undefined;
+    filterDraftRef.current = undefined;
+    cropDraftRef.current = undefined;
+    convertDraftRef.current = undefined;
     setSharedImages([]);
     setMarkupSeed([]);
     setCropSeed([]);
@@ -301,16 +458,56 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
     setConvertSeed([]);
     setHasLoadedEngines({ markup: false, crop: false, filters: false, convert: false });
     setResetEpoch((n) => n + 1);
+    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.photoEditorSession]);
+    void clearStudioAssetsFromSqlite('editor');
     onNotify?.('Cleared Photo Editor queue.');
   };
 
   const handleEngineItemsReady = useCallback(
     (engine: 'markup' | 'crop' | 'filters' | 'convert', items: ScrapedImage[]) => {
       if (items.length === 0) return;
+      userTouchedRef.current = true;
       setSharedImages(items);
       setHasLoadedEngines((prev) => ({ ...prev, [engine]: true }));
+      schedulePersistSession(activeToolRef.current, items);
+
+      // Persist any blob: uploads originating directly from a sub-engine dropzone/picker
+      const pendingBlobs = items.filter(
+        (it) => it.fullUrl.startsWith('blob:') && !persistingBlobIdsRef.current.has(it.id)
+      );
+      if (pendingBlobs.length > 0) {
+        pendingBlobs.forEach((it) => persistingBlobIdsRef.current.add(it.id));
+        void (async () => {
+          const uploadEntries: Array<{ id: string; file: Blob; filename: string }> = [];
+          for (const it of pendingBlobs) {
+            try {
+              const resp = await fetch(it.fullUrl);
+              if (resp.ok) {
+                const blob = await resp.blob();
+                uploadEntries.push({ id: it.id, file: blob, filename: it.filename || 'photo.jpg' });
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (uploadEntries.length === 0) return;
+          const saved = await uploadStudioAssetsToSqlite('editor', uploadEntries, false);
+          if (!saved || saved.length === 0) return;
+          const urlById = new Map(saved.map((a) => [a.id, a.url]));
+          setSharedImages((curr) => {
+            const next = curr.map((it) => {
+              const durableUrl = urlById.get(it.id);
+              return durableUrl
+                ? { ...it, thumbnailUrl: durableUrl, fullUrl: durableUrl }
+                : it;
+            });
+            schedulePersistSession(activeToolRef.current, next);
+            return next;
+          });
+        })();
+      }
     },
-    []
+    [schedulePersistSession]
   );
 
   const activeEngine = isMarkupEditorTool(activeTool)
@@ -461,8 +658,14 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
               setHasLoadedEngines((prev) => ({ ...prev, filters: true }));
               setVisitedEngines((prev) => ({ ...prev, filters: true }));
               setActiveTool('filters');
+              schedulePersistSession('filters');
             }}
             onStageInTray={onStageInTray}
+            initialDraftState={markupDraftRef.current ?? null}
+            onDraftStateChange={(draft) => {
+              markupDraftRef.current = draft;
+              schedulePersistSession();
+            }}
           />
         )}
       </div>
@@ -477,6 +680,11 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
             onClearSeeded={() => setCropSeed([])}
             onNotify={onNotify}
             onItemsReady={(items) => handleEngineItemsReady('crop', items)}
+            initialDraftState={cropDraftRef.current ?? null}
+            onDraftStateChange={(draft) => {
+              cropDraftRef.current = draft;
+              schedulePersistSession();
+            }}
           />
         )}
       </div>
@@ -491,6 +699,11 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
             onClearSeeded={() => setFilterSeed([])}
             onNotify={onNotify}
             onItemsReady={(items) => handleEngineItemsReady('filters', items)}
+            initialDraftState={filterDraftRef.current ?? null}
+            onDraftStateChange={(draft) => {
+              filterDraftRef.current = draft;
+              schedulePersistSession();
+            }}
           />
         )}
       </div>
@@ -505,6 +718,11 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
             onItemsReady={(items) => handleEngineItemsReady('convert', items)}
             onStageInTray={onStageInTray}
             onLoadSamplePhotos={handleLoadSamplePhotos}
+            initialDraftState={convertDraftRef.current ?? null}
+            onDraftStateChange={(draft) => {
+              convertDraftRef.current = draft;
+              schedulePersistSession();
+            }}
           />
         )}
       </div>

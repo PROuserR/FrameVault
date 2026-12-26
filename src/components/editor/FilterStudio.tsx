@@ -59,6 +59,7 @@ import {
   getActiveExportPreset,
 } from '@/utils/editor/batchExportPresets';
 import { ARTISTIC_SAMPLE_COLLECTION } from '@/utils/gallery/artisticGalleryAssets';
+import type { PhotoEditorFilterDraft } from '@/utils/core/creativeStudioPersistence';
 
 interface FilterStudioItem {
   id: string;
@@ -79,6 +80,8 @@ interface FilterStudioProps {
   onNotify?: (message: string) => void;
   embedded?: boolean;
   onItemsReady?: (items: ScrapedImage[]) => void;
+  initialDraftState?: PhotoEditorFilterDraft | null;
+  onDraftStateChange?: (draft: PhotoEditorFilterDraft) => void;
 }
 
 type InspectorTabId = 'adjustments' | 'lenses' | 'export';
@@ -125,21 +128,39 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
   onNotify,
   embedded = false,
   onItemsReady,
+  initialDraftState = null,
+  onDraftStateChange,
 }) => {
   const [items, setItems] = useState<FilterStudioItem[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('adjustments');
-  const [recipe, setRecipe] = useState<FilterRecipe>(() => ({
-    presetId: DEFAULT_FILTER_RECIPE.presetId,
-    adjustments: { ...DEFAULT_ADJUSTMENTS },
-    lens: {
-      lensId: 'none',
-      intensity: 90,
-      faceAnchor: { ...DEFAULT_FACE_ANCHOR },
-    },
-  }));
+  const [activeId, setActiveId] = useState<string | null>(() => initialDraftState?.activeId ?? null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTabId>(
+    () => initialDraftState?.inspectorTab ?? 'adjustments'
+  );
+  const [recipe, setRecipe] = useState<FilterRecipe>(() =>
+    initialDraftState?.recipe
+      ? {
+          presetId: initialDraftState.recipe.presetId,
+          adjustments: { ...initialDraftState.recipe.adjustments },
+          lens: {
+            ...initialDraftState.recipe.lens,
+            faceAnchor: { ...initialDraftState.recipe.lens.faceAnchor },
+          },
+        }
+      : {
+          presetId: DEFAULT_FILTER_RECIPE.presetId,
+          adjustments: { ...DEFAULT_ADJUSTMENTS },
+          lens: {
+            lensId: 'none',
+            intensity: 90,
+            faceAnchor: { ...DEFAULT_FACE_ANCHOR },
+          },
+        }
+  );
 
   const [outputConfig, setOutputConfig] = useState<OutputConfig>(() => {
+    if (initialDraftState?.outputConfig) {
+      return { ...initialDraftState.outputConfig };
+    }
     const active = getActiveExportPreset();
     return active
       ? {
@@ -159,8 +180,12 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
   });
 
   // Interactive Stage Controls
-  const [compareSplit, setCompareSplit] = useState<boolean>(false);
-  const [splitPercent, setSplitPercent] = useState<number>(50);
+  const [compareSplit, setCompareSplit] = useState<boolean>(
+    () => initialDraftState?.compareSplit ?? false
+  );
+  const [splitPercent, setSplitPercent] = useState<number>(
+    () => initialDraftState?.splitPercent ?? 50
+  );
   const [showAnchorGuide, setShowAnchorGuide] = useState<boolean>(true);
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [isLoadingFiles, setIsLoadingFiles] = useState<boolean>(false);
@@ -177,6 +202,8 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
   const revokableUrlsRef = useRef<string[]>([]);
   const onClearSeededRef = useRef(onClearSeeded);
   const onItemsReadyRef = useRef(onItemsReady);
+  const onDraftStateChangeRef = useRef(onDraftStateChange);
+  const initialDraftRef = useRef<PhotoEditorFilterDraft | null>(initialDraftState);
   const itemsRef = useRef<FilterStudioItem[]>(items);
 
   useEffect(() => {
@@ -190,6 +217,23 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
   useEffect(() => {
     onItemsReadyRef.current = onItemsReady;
   }, [onItemsReady]);
+
+  useEffect(() => {
+    onDraftStateChangeRef.current = onDraftStateChange;
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    onDraftStateChangeRef.current?.({
+      activeId,
+      selectedIds: items.filter((it) => it.selected).map((it) => it.id),
+      inspectorTab,
+      recipe,
+      outputConfig,
+      compareSplit,
+      splitPercent,
+    });
+  }, [items, activeId, inspectorTab, recipe, outputConfig, compareSplit, splitPercent]);
 
   useEffect(() => {
     return () => {
@@ -237,21 +281,36 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
   useEffect(() => {
     if (!seededScrapedImages || seededScrapedImages.length === 0) return;
     const stamp = Date.now();
+    const seen = new Set<string>();
+    const restored = initialDraftRef.current;
+    initialDraftRef.current = null;
+    const selectedSet = restored?.selectedIds?.length ? new Set(restored.selectedIds) : null;
+
     const seeded: FilterStudioItem[] = seededScrapedImages.map((srcImg, i) => {
       const proxied = resolveSeededPreviewUrl(srcImg.fullUrl, seededSourceUrl || '');
+      let itemId =
+        typeof srcImg.id === 'string' && srcImg.id.trim()
+          ? srcImg.id.trim()
+          : `scraped_filter_${stamp}_${i}`;
+      if (seen.has(itemId)) itemId = `${itemId}_${i}`;
+      seen.add(itemId);
       return {
-        id: `scraped_filter_${stamp}_${i}`,
+        id: itemId,
         filename: srcImg.filename || `image_${i + 1}.${srcImg.format || 'jpg'}`,
         previewUrl: proxied,
         width: Math.max(1, srcImg.width || 1200),
         height: Math.max(1, srcImg.height || 900),
         sizeBytes: 0,
-        selected: true,
+        selected: selectedSet ? selectedSet.has(itemId) : true,
         detectedAnchor: null,
       };
     });
+    const restoredActive =
+      restored?.activeId && seeded.some((it) => it.id === restored.activeId)
+        ? restored.activeId
+        : seeded[0].id;
     setItems(seeded);
-    setActiveId(seeded[0].id);
+    setActiveId(restoredActive);
     setErrorMsg(null);
     setStatusMsg(`Loaded ${seeded.length} image${seeded.length === 1 ? '' : 's'} into Filter Studio.`);
     onClearSeededRef.current?.();

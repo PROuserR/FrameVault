@@ -88,3 +88,34 @@ test('sanitizeStudioThemeConfig and storage roundtrip gracefully handle corrupte
   assert.equal(restored.accentId, 'cobalt');
   assert.equal(restored.fontId, 'swiss-geometric');
 });
+
+test('Liquid Glass iOS presets provide translucent tokens, Apple system typography, and paired light/dark toggling', () => {
+  const light = resolveEffectiveStudioTheme({
+    themeId: 'liquid-glass',
+    accentId: 'preset',
+    fontId: 'preset',
+    radius: 'balanced',
+    density: 'studio',
+  });
+  assert.equal(light.mode, 'light');
+  assert.equal(light.preset.name, 'Liquid Glass');
+  assert.ok(light.cssVars['--fv-surface'].includes('rgba('));
+  assert.ok(light.cssVars['--fv-glass-bg'].includes('rgba('));
+  assert.ok(light.cssVars['--fv-font-sans'].includes('-apple-system'));
+
+  const flippedDark = toggleLightDarkThemeConfig({
+    themeId: 'liquid-glass',
+    accentId: 'preset',
+    fontId: 'preset',
+    radius: 'editorial',
+    density: 'studio',
+  });
+  assert.equal(flippedDark.themeId, 'liquid-glass-dark');
+  assert.equal(flippedDark.radius, 'editorial');
+  assert.equal(resolveStudioThemePreset(flippedDark.themeId).mode, 'dark');
+
+  const dark = resolveEffectiveStudioTheme(flippedDark);
+  assert.ok(dark.cssVars['--fv-surface'].includes('rgba('));
+  assert.equal(toggleLightDarkThemeConfig(flippedDark).themeId, 'liquid-glass');
+});
+

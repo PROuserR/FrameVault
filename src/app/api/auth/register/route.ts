@@ -4,6 +4,7 @@
  */
 
 import { NextResponse } from 'next/server';
+import { buildSessionCookieAttributes } from '@/server/authLogic';
 import {
   consumeRateLimit,
   extractClientRateLimitKey,
@@ -42,10 +43,19 @@ export async function POST(req: Request) {
   try {
     const store = getSqliteStore();
     const session = store.registerUser({ username, password, displayName });
-    return NextResponse.json(session, {
+    const cookieOpts = buildSessionCookieAttributes(req);
+    const response = NextResponse.json(session, {
       status: 201,
       headers: { 'Cache-Control': 'no-store' },
     });
+    response.cookies.set(cookieOpts.name, session.token, {
+      httpOnly: cookieOpts.httpOnly,
+      path: cookieOpts.path,
+      maxAge: cookieOpts.maxAge,
+      sameSite: cookieOpts.sameSite,
+      secure: cookieOpts.secure,
+    });
+    return response;
   } catch (err) {
     if (err instanceof SqliteAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });

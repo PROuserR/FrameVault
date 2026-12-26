@@ -114,11 +114,67 @@ export function hashSessionToken(token: string): string {
   return createHash('sha256').update(String(token || '')).digest('hex');
 }
 
+export const SESSION_COOKIE_NAME = 'fv_session';
+const SESSION_TOKEN_VALUE_RE = /^[A-Za-z0-9\-_~.+/=]{20,256}$/;
+
 /** Extracts bearer token strictly from the `Authorization: Bearer <token>` header. */
 export function extractBearerToken(headerValue: string | null | undefined): string | null {
   if (!headerValue) return null;
   const match = headerValue.trim().match(/^Bearer\s+([A-Za-z0-9\-_~.+/=]{20,256})$/i);
   return match ? match[1] : null;
+}
+
+/** Extracts a validated opaque token from the `Cookie` header safely. */
+export function extractSessionCookieToken(cookieHeader: string | null | undefined): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = part.slice(0, eqIdx).trim();
+    if (name !== SESSION_COOKIE_NAME) continue;
+    let rawVal = part.slice(eqIdx + 1).trim();
+    try {
+      rawVal = decodeURIComponent(rawVal);
+    } catch {
+      // keep raw
+    }
+    if (SESSION_TOKEN_VALUE_RE.test(rawVal)) {
+      return rawVal;
+    }
+  }
+  return null;
+}
+
+/** Extracts an authenticated session token from either Authorization Bearer or HttpOnly cookie. */
+export function extractSessionTokenFromRequest(req: Pick<Request, 'headers'>): string | null {
+  return (
+    extractBearerToken(req.headers.get('authorization')) ||
+    extractSessionCookieToken(req.headers.get('cookie'))
+  );
+}
+
+export function buildSessionCookieAttributes(
+  req: Pick<Request, 'headers' | 'url'>,
+  maxAgeSeconds = Math.floor(SESSION_TTL_MS / 1000)
+): {
+  name: string;
+  httpOnly: true;
+  path: '/';
+  maxAge: number;
+  sameSite: 'lax' | 'none';
+  secure: boolean;
+} {
+  const forwardedProto = (req.headers.get('x-forwarded-proto') || '').toLowerCase();
+  const isHttps = forwardedProto === 'https' || req.url.startsWith('https://');
+  return {
+    name: SESSION_COOKIE_NAME,
+    httpOnly: true,
+    path: '/',
+    maxAge: maxAgeSeconds,
+    sameSite: isHttps ? 'none' : 'lax',
+    secure: isHttps,
+  };
 }
 
 /** Recursively strips any key that looks like a password, API key, cookie, or auth token. */

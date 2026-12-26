@@ -58,6 +58,16 @@ import { triggerBlobDownload } from '@/utils/scraper/downloader';
 import { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import { GIF_MAKER_RECIPES } from '@/utils/image-gen/imageGenUxLogic';
 import { ARTISTIC_SAMPLE_COLLECTION } from '@/utils/gallery/artisticGalleryAssets';
+import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
+import { sanitizeGifMakerSessionSnapshot } from '@/utils/core/creativeStudioPersistence';
+import {
+  clearStudioAssetsFromSqlite,
+  deleteWorkspaceSettingsFromSqlite,
+  fetchWorkspaceStateFromSqlite,
+  getCachedSqliteSetting,
+  saveWorkspaceSettingToSqlite,
+  uploadStudioAssetsToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
 
 interface GifStudioFrameItem {
   id: string;
@@ -220,6 +230,8 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const onClearSeededRef = useRef(onClearSeeded);
+  const hasHydratedRef = useRef(false);
+  const userTouchedRef = useRef(false);
 
   useEffect(() => {
     onClearSeededRef.current = onClearSeeded;
@@ -271,6 +283,7 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
   // Ingest images seeded from Scraper GalleryView
   useEffect(() => {
     if (!seededScrapedImages || seededScrapedImages.length === 0) return;
+    userTouchedRef.current = true;
     const stamp = Date.now();
     const seeded: GifStudioFrameItem[] = seededScrapedImages.map((srcImg, idx) => ({
       id: `scraped_gif_${stamp}_${idx}`,
@@ -290,6 +303,78 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
     setStatusMsg(`Loaded ${seeded.length} image${seeded.length === 1 ? '' : 's'} into GIF Maker.`);
     onClearSeededRef.current?.();
   }, [seededScrapedImages, seededSourceUrl, clearGeneratedOutput]);
+
+  // Hydrate previous GIF89a Motion session from local SQLite on mount
+  useEffect(() => {
+    const applySnapshot = (raw: unknown) => {
+      const snap = sanitizeGifMakerSessionSnapshot(raw);
+      if (!snap) return false;
+      setSourceMode(snap.sourceMode);
+      setConfig(snap.config);
+      if (snap.items.length > 0) {
+        setItems(snap.items.map((it) => ({ ...it })));
+        setCurrentStepIndex(0);
+        setIsPlaying(true);
+        setStatusMsg(
+          `Restored ${snap.items.length} frame${snap.items.length === 1 ? '' : 's'} from your previous session.`
+        );
+      }
+      return true;
+    };
+
+    const cached = getCachedSqliteSetting(SQLITE_KV_KEYS.gifMakerSession);
+    if (cached && (!seededScrapedImages || seededScrapedImages.length === 0) && !userTouchedRef.current) {
+      applySnapshot(cached);
+      hasHydratedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite()
+      .then((ws) => {
+        if (cancelled) return;
+        if (
+          ws?.settings?.[SQLITE_KV_KEYS.gifMakerSession] &&
+          (!seededScrapedImages || seededScrapedImages.length === 0) &&
+          !userTouchedRef.current
+        ) {
+          applySnapshot(ws.settings[SQLITE_KV_KEYS.gifMakerSession]);
+        }
+        hasHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (!cancelled) hasHydratedRef.current = true;
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist active GIF89a Motion queue & configuration to local SQLite
+  useEffect(() => {
+    if (!hasHydratedRef.current) return;
+    if (items.length === 0) {
+      return;
+    }
+    const snap = sanitizeGifMakerSessionSnapshot({
+      sourceMode,
+      items: items.map((it) => ({
+        id: it.id,
+        filename: it.filename,
+        previewUrl: it.previewUrl,
+        width: it.width,
+        height: it.height,
+        sizeBytes: it.sizeBytes,
+        included: it.included,
+      })),
+      config,
+      savedAt: Date.now(),
+    });
+    if (snap) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.gifMakerSession, snap, 300, 900);
+    }
+  }, [items, config, sourceMode]);
 
   const includedItems = useMemo(() => items.filter((it) => it.included), [items]);
 
@@ -434,11 +519,13 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
     }
 
     setIsLoadingFiles(true);
+    userTouchedRef.current = true;
     setErrorMsg(null);
     if (!append) clearObjectUrls();
     clearGeneratedOutput();
 
     const loaded: GifStudioFrameItem[] = [];
+    const uploadEntries: Array<{ id: string; file: Blob; filename: string }> = [];
     for (let i = 0; i < rawFiles.length; i++) {
       const file = rawFiles[i];
       const objectUrl = URL.createObjectURL(file);
@@ -446,8 +533,9 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
         const img = await loadHtmlImageForGif(objectUrl);
         revokableUrlsRef.current.push(objectUrl);
         decodedCacheRef.current.set(objectUrl, img);
+        const frameId = `local_gif_${Date.now()}_${i}`;
         loaded.push({
-          id: `local_gif_${Date.now()}_${i}`,
+          id: frameId,
           filename: file.name,
           previewUrl: objectUrl,
           objectUrlToRevoke: objectUrl,
@@ -456,6 +544,7 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
           sizeBytes: file.size,
           included: true,
         });
+        uploadEntries.push({ id: frameId, file, filename: file.name });
       } catch {
         URL.revokeObjectURL(objectUrl);
       }
@@ -474,10 +563,26 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
       `Added ${loaded.length} frame${loaded.length === 1 ? '' : 's'} to GIF timeline.`
     );
     setIsLoadingFiles(false);
+
+    // Persist uploaded frame binaries to SQLite so reload restores local frames seamlessly
+    void uploadStudioAssetsToSqlite('gif', uploadEntries, !append).then((savedAssets) => {
+      if (!savedAssets || savedAssets.length === 0) return;
+      const urlById = new Map(savedAssets.map((a) => [a.id, a.url]));
+      setItems((prev) =>
+        prev.map((it) => {
+          const durableUrl = urlById.get(it.id);
+          if (!durableUrl) return it;
+          const cachedImg = decodedCacheRef.current.get(it.previewUrl);
+          if (cachedImg) decodedCacheRef.current.set(durableUrl, cachedImg);
+          return { ...it, previewUrl: durableUrl };
+        })
+      );
+    });
   };
 
   const handleLoadSampleSequence = async () => {
     setIsLoadingFiles(true);
+    userTouchedRef.current = true;
     setErrorMsg(null);
     clearObjectUrls();
     clearGeneratedOutput();
@@ -563,15 +668,19 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
   };
 
   const handleClearAll = () => {
+    userTouchedRef.current = true;
     clearObjectUrls();
     clearGeneratedOutput();
     setItems([]);
     setCurrentStepIndex(0);
     setStatusMsg(null);
     setErrorMsg(null);
+    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.gifMakerSession]);
+    void clearStudioAssetsFromSqlite('gif');
   };
 
   const updateConfig = <K extends keyof GifMakerConfig>(key: K, value: GifMakerConfig[K]) => {
+    userTouchedRef.current = true;
     setConfig((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -746,6 +855,35 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
     setStatusMsg(
       `Extracted ${nextItems.length} frames from "${sourceName}" (${plan.clipDurationSec.toFixed(1)}s @ ${plan.outputGifFps} fps).`
     );
+
+    // Persist extracted video frames to SQLite studio_assets so reloads keep them
+    void (async () => {
+      const entries: Array<{ id: string; file: Blob; filename: string }> = [];
+      for (const frame of nextItems) {
+        try {
+          const resp = await fetch(frame.previewUrl);
+          if (resp.ok) {
+            const blob = await resp.blob();
+            entries.push({ id: frame.id, file: blob, filename: frame.filename });
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (entries.length === 0) return;
+      const saved = await uploadStudioAssetsToSqlite('gif', entries, true);
+      if (!saved || saved.length === 0) return;
+      const urlById = new Map(saved.map((a) => [a.id, a.url]));
+      setItems((prev) =>
+        prev.map((it) => {
+          const durableUrl = urlById.get(it.id);
+          if (!durableUrl) return it;
+          const cachedImg = decodedCacheRef.current.get(it.previewUrl);
+          if (cachedImg) decodedCacheRef.current.set(durableUrl, cachedImg);
+          return { ...it, previewUrl: durableUrl };
+        })
+      );
+    })();
 
     if (autoConvertToGif) {
       await encodeSequenceToGif(nextItems, nextConfig, sourceName);

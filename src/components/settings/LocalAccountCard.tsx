@@ -20,13 +20,14 @@ import {
 import {
   applyProfileSnapshotToLocal,
   fetchCurrentLocalSession,
-  getInMemoryAccountState,
-  loginLocalAccount,
+  getLocalAccountSnapshot,
+  loginAndHydrateLocalAccount,
   logoutLocalAccount,
   pullLocalProfileFromSqlite,
   pushLocalProfileToSqlite,
-  registerLocalAccount,
-  type LocalAccountUser,
+  registerAndInitializeLocalAccount,
+  subscribeLocalAccountState,
+  type LocalAccountStoreSnapshot,
 } from '@/utils/settings/localAccountClient';
 import type { StudioThemeConfig } from '@/utils/settings/studioThemes';
 
@@ -61,8 +62,11 @@ export const LocalAccountCard: React.FC<LocalAccountCardProps> = ({
   onProfileSynced,
   onNotify,
 }) => {
-  const [user, setUser] = useState<LocalAccountUser | null>(() => getInMemoryAccountState().user);
-  const [lastSavedAt, setLastSavedAt] = useState<number>(0);
+  const [accountState, setAccountState] = useState<LocalAccountStoreSnapshot>(() =>
+    getLocalAccountSnapshot()
+  );
+  const user = accountState.user;
+  const lastSavedAt = accountState.updatedAt;
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState<string>('');
   const [displayName, setDisplayName] = useState<string>('');
@@ -72,15 +76,9 @@ export const LocalAccountCard: React.FC<LocalAccountCardProps> = ({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
-    void fetchCurrentLocalSession().then((session) => {
-      if (!active || !session) return;
-      setUser(session.user);
-      setLastSavedAt(session.updatedAt);
-    });
-    return () => {
-      active = false;
-    };
+    const unsub = subscribeLocalAccountState(setAccountState);
+    void fetchCurrentLocalSession();
+    return unsub;
   }, []);
 
   const handleSubmitAuth = async (e: React.FormEvent) => {
@@ -91,30 +89,41 @@ export const LocalAccountCard: React.FC<LocalAccountCardProps> = ({
     setIsBusy(true);
     try {
       if (mode === 'register') {
-        const result = await registerLocalAccount({
+        const result = await registerAndInitializeLocalAccount({
           username: username.trim(),
           displayName: displayName.trim() || undefined,
           password,
         });
-        setUser(result.user);
         setPassword('');
         setDisplayName('');
-        // Automatically seed newly created account with current local settings & presets
-        const saved = await pushLocalProfileToSqlite();
-        setLastSavedAt(saved.updatedAt);
-        setStatusMsg('Account created and current settings saved to SQLite.');
-        onNotify?.(`Signed in as ${result.user.displayName} (local SQLite profile created).`);
+        setStatusMsg('Account created, current settings saved, and auto-sync is now active.');
+        onNotify?.(`Signed in as ${result.user.displayName} (auto-sync active).`);
       } else {
-        const result = await loginLocalAccount({
-          username: username.trim(),
-          password,
-        });
-        setUser(result.user);
+        const result = await loginAndHydrateLocalAccount(
+          {
+            username: username.trim(),
+            password,
+          },
+          {
+            onApplyTheme,
+            onApplySidebarCollapsed,
+            onApplyCapturePreviews,
+            onApplyRelayUrl,
+          }
+        );
         setPassword('');
-        const session = await fetchCurrentLocalSession();
-        setLastSavedAt(session?.updatedAt || 0);
-        setStatusMsg('Signed in. Load your saved profile or save current settings anytime.');
-        onNotify?.(`Signed in as ${result.user.displayName}.`);
+        if (result.action === 'hydrated') {
+          onProfileSynced?.();
+          setStatusMsg(
+            `Signed in & restored saved profile (${result.presetCount} presets${
+              result.galleryCount > 0 ? `, ${result.galleryCount} gallery items` : ''
+            }). Auto-sync active.`
+          );
+          onNotify?.(`Signed in as ${result.user.displayName} & restored saved profile.`);
+        } else {
+          setStatusMsg('Signed in & initialized saved profile with auto-sync active.');
+          onNotify?.(`Signed in as ${result.user.displayName}.`);
+        }
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
@@ -129,9 +138,8 @@ export const LocalAccountCard: React.FC<LocalAccountCardProps> = ({
     setStatusMsg(null);
     setIsBusy(true);
     try {
-      const saved = await pushLocalProfileToSqlite();
-      setLastSavedAt(saved.updatedAt);
-      setStatusMsg('Settings, export presets, and gallery tags saved to local SQLite.');
+      await pushLocalProfileToSqlite();
+      setStatusMsg('Settings, export presets, and gallery tags synced to local SQLite.');
       onNotify?.('Saved current settings & presets to your local SQLite profile.');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save profile.');
@@ -153,7 +161,6 @@ export const LocalAccountCard: React.FC<LocalAccountCardProps> = ({
         onApplyCapturePreviews,
         onApplyRelayUrl,
       });
-      setLastSavedAt(profile.updatedAt || 0);
       onProfileSynced?.();
       setStatusMsg(
         `Loaded saved profile (${stats.presetCount} presets${
@@ -175,8 +182,7 @@ export const LocalAccountCard: React.FC<LocalAccountCardProps> = ({
     setStatusMsg(null);
     try {
       await logoutLocalAccount();
-      setUser(null);
-      setLastSavedAt(0);
+      setMode('login');
       onNotify?.('Signed out of local profile.');
     } finally {
       setIsBusy(false);
@@ -269,8 +275,13 @@ export const LocalAccountCard: React.FC<LocalAccountCardProps> = ({
               {initials}
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-bold text-[#111113] dark:text-[#F4F4F6] truncate">
-                {user.displayName}
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-sm font-bold text-[#111113] dark:text-[#F4F4F6] truncate">
+                  {user.displayName}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+                  {accountState.syncStatus === 'syncing' ? 'Syncing…' : 'Auto-sync on'}
+                </span>
               </div>
               <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
                 @{user.username} · Saved {formatSavedTime(lastSavedAt)}

@@ -621,5 +621,205 @@ test('SQLite stores gallery folder binary files, marks SVG non-inline, and suppo
   }
 });
 
+test('SQLite storage stats and Gallery cache stats accurately report media cache usage', () => {
+  const store = createSqliteStore(':memory:');
+  try {
+    const emptyStats = store.getStorageStats();
+    assert.equal(emptyStats.galleryCacheFiles, 0);
+    assert.equal(emptyStats.galleryCacheBytes, 0);
+    assert.equal(emptyStats.pixelBlastDecksCount, 1); // default Main Deck
+    assert.equal(emptyStats.pixelBlastCardsCount, 0);
+    assert.equal(emptyStats.pixelBlastCacheBytes, 0);
+    assert.equal(emptyStats.studioAssetsCount, 0);
+    assert.equal(emptyStats.studioAssetsBytes, 0);
+    assert.deepEqual(store.getGalleryFolderCacheStats(), { fileCount: 0, totalBytes: 0 });
+
+    const png1 = new Uint8Array(120).fill(7);
+    const png2 = new Uint8Array(80).fill(9);
+    const pbBytes = new Uint8Array(64).fill(5);
+    const studioBytes = new Uint8Array(200).fill(3);
+
+    store.replaceGalleryFolderFiles(
+      [
+        { id: 'gc_1', folderName: 'Set', relativePath: 'Set/a.png', filename: 'a.png', mimeType: 'image/png', fileBytes: png1 },
+        { id: 'gc_2', folderName: 'Set', relativePath: 'Set/b.png', filename: 'b.png', mimeType: 'image/png', fileBytes: png2 },
+      ],
+      true
+    );
+    store.upsertPixelBlastCards([
+      {
+        id: 'pb_stat_1',
+        deckId: 'default',
+        title: 'Stat Card',
+        filename: 'stat.png',
+        mimeType: 'image/png',
+        imageBytes: pbBytes,
+      },
+    ]);
+    store.saveStudioAssets(
+      'editor',
+      [{ id: 'sa_1', scope: 'editor', filename: 'edit.png', mimeType: 'image/png', assetBytes: studioBytes }],
+      true
+    );
+
+    assert.deepEqual(store.getGalleryFolderCacheStats(), { fileCount: 2, totalBytes: 200 });
+    const populated = store.getStorageStats();
+    assert.equal(populated.galleryCacheFiles, 2);
+    assert.equal(populated.galleryCacheBytes, 200);
+    assert.equal(populated.pixelBlastDecksCount, 1);
+    assert.equal(populated.pixelBlastCardsCount, 1);
+    assert.equal(populated.pixelBlastCacheBytes, 64);
+    assert.equal(populated.studioAssetsCount, 1);
+    assert.equal(populated.studioAssetsBytes, 200);
+
+    store.clearGalleryFolderFiles();
+    assert.deepEqual(store.getGalleryFolderCacheStats(), { fileCount: 0, totalBytes: 0 });
+  } finally {
+    store.close();
+  }
+});
+
+test('SQLite backup exports Pixel Blast deck/card metadata without blobs and restores cleanly in merge/replace modes', () => {
+  const store = createSqliteStore(':memory:');
+  try {
+    const editorial = store.createPixelBlastDeck('Editorial');
+    const sampleBlob = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 10, 20, 30, 40]);
+
+    store.upsertPixelBlastCards([
+      {
+        id: 'pb_keep_blob',
+        deckId: editorial.id,
+        title: 'Blob Card',
+        sourceLabel: 'Upload',
+        sourceKind: 'upload',
+        filename: 'blob.png',
+        mimeType: 'image/png',
+        imageBytes: sampleBlob,
+        width: 800,
+        height: 600,
+      },
+      {
+        id: 'pb_ext_url',
+        deckId: 'default',
+        title: 'External Card',
+        sourceLabel: 'Curated',
+        sourceKind: 'curated',
+        filename: 'ext.jpg',
+        externalUrl: 'https://example.com/photo.jpg',
+      },
+    ]);
+
+    const backup = store.exportWorkspaceBackup();
+    assert.ok(Array.isArray(backup.pixelBlastDecks));
+    assert.ok(Array.isArray(backup.pixelBlastCards));
+    assert.equal(backup.pixelBlastDecks.length, 2);
+    assert.equal(backup.pixelBlastCards.length, 2);
+
+    const exportedBlobCard = backup.pixelBlastCards.find((c) => c.id === 'pb_keep_blob');
+    assert.ok(exportedBlobCard);
+    assert.equal(exportedBlobCard.hasImageBlob, true);
+    assert.equal(exportedBlobCard.width, 800);
+    assert.equal(exportedBlobCard.height, 600);
+    assert.equal('imageBytes' in exportedBlobCard, false);
+
+    // Replace restore with updated title + unsafe/orphan card skipped must preserve existing blob bytes
+    const replaceRes = store.importWorkspaceBackup(
+      {
+        version: 1,
+        app: 'FrameVault',
+        settings: {},
+        galleryMeta: {},
+        albums: [],
+        albumItems: [],
+        pixelBlastDecks: [
+          { id: 'default', name: 'Main Deck', sortOrder: 0, createdAt: 1000, updatedAt: 1000 },
+          { id: editorial.id, name: 'Editorial Renamed', sortOrder: 1, createdAt: 1000, updatedAt: 2000 },
+        ],
+        pixelBlastCards: [
+          {
+            ...exportedBlobCard,
+            title: 'Blob Card Updated',
+            externalUrl: 'javascript:alert(1)', // stripped by sanitizer
+          },
+          {
+            id: 'pb_orphan',
+            deckId: 'missing_deck_id',
+            title: 'Orphan',
+            sourceKind: 'upload',
+            filename: 'o.png',
+          },
+        ],
+      },
+      'replace'
+    );
+
+    assert.equal(replaceRes.restoredPixelBlastDecks, 2);
+    assert.equal(replaceRes.restoredPixelBlastCards, 1);
+    assert.equal(replaceRes.skippedEntries, 1);
+
+    const decksAfterReplace = store.listPixelBlastDecks();
+    assert.equal(decksAfterReplace.find((d) => d.id === editorial.id)?.name, 'Editorial Renamed');
+    const cardsAfterReplace = store.listPixelBlastCards();
+    assert.equal(cardsAfterReplace.length, 1);
+    assert.equal(cardsAfterReplace[0].title, 'Blob Card Updated');
+    // Existing image blob survived metadata replace
+    const preserved = store.getPixelBlastCardBinary('pb_keep_blob');
+    assert.ok(preserved);
+    assert.deepEqual(Array.from(preserved.bytes), Array.from(sampleBlob));
+
+    // Merge restore adds a new deck and card while preserving existing decks, cards, and blob bytes
+    const mergeRes = store.importWorkspaceBackup(
+      {
+        version: 1,
+        app: 'FrameVault',
+        settings: {},
+        galleryMeta: {},
+        albums: [],
+        albumItems: [],
+        pixelBlastDecks: [
+          { id: 'merged_deck', name: 'Merged Deck', sortOrder: 2, createdAt: 3000, updatedAt: 3000 },
+        ],
+        pixelBlastCards: [
+          {
+            id: 'pb_merged_ext',
+            deckId: 'merged_deck',
+            title: 'Merged External',
+            sourceLabel: 'Curated',
+            sourceKind: 'curated',
+            filename: 'merged.jpg',
+            externalUrl: 'https://example.com/merged.jpg',
+          },
+        ],
+      },
+      'merge'
+    );
+    assert.equal(mergeRes.restoredPixelBlastDecks, 1);
+    assert.equal(mergeRes.restoredPixelBlastCards, 1);
+    assert.equal(store.listPixelBlastDecks().length, 3);
+    assert.equal(store.listPixelBlastCards().length, 2);
+    assert.ok(store.getPixelBlastCardBinary('pb_keep_blob'));
+
+    // Legacy backup without pixelBlastDecks/pixelBlastCards leaves Pixel Blast untouched even in replace mode
+    const legacyRes = store.importWorkspaceBackup(
+      {
+        version: 1,
+        app: 'FrameVault',
+        settings: { theme: { mode: 'dark' } },
+        galleryMeta: {},
+        albums: [],
+        albumItems: [],
+      },
+      'replace'
+    );
+    assert.equal(legacyRes.restoredPixelBlastDecks, 0);
+    assert.equal(legacyRes.restoredPixelBlastCards, 0);
+    assert.equal(store.listPixelBlastDecks().length, 3);
+    assert.equal(store.listPixelBlastCards().length, 2);
+  } finally {
+    store.close();
+  }
+});
+
+
 
 

@@ -850,8 +850,8 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
       '/api/storage/backup': {
         get: {
           tags: ['Local Storage'],
-          summary: 'Export full workspace SQLite backup payload as JSON',
-          responses: { '200': { description: 'Workspace JSON backup.' } },
+          summary: 'Export workspace SQLite backup JSON (including Pixel Blast deck metadata) or ?format=stats cache metrics',
+          responses: { '200': { description: 'Workspace JSON backup or storage statistics.' } },
         },
         post: {
           tags: ['Local Storage'],
@@ -923,6 +923,11 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
         },
       },
       '/api/storage/gallery-files': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Get local Gallery SQLite media-cache usage (file count and total bytes)',
+          responses: { '200': { description: 'Gallery cache fileCount and totalBytes.' } },
+        },
         post: {
           tags: ['Local Storage'],
           summary: 'Upload or persist local gallery folder media binaries into SQLite',
@@ -939,6 +944,25 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
           tags: ['Local Storage'],
           summary: 'Stream a persisted gallery folder file binary with Range support and sandboxed headers',
           responses: { '200': { description: 'File binary stream.' } },
+        },
+      },
+      '/api/storage/studio-assets': {
+        post: {
+          tags: ['Local Storage'],
+          summary: 'Persist uploaded files or image data URLs for Photo Editor, GIF Maker, or AI Gen in SQLite',
+          responses: { '201': { description: 'Persisted studio asset descriptors and URLs.' } },
+        },
+        delete: {
+          tags: ['Local Storage'],
+          summary: 'Clear persisted studio assets for a specific creative studio scope from SQLite',
+          responses: { '200': { description: 'Deleted row count.' } },
+        },
+      },
+      '/api/storage/studio-assets/[id]': {
+        get: {
+          tags: ['Local Storage'],
+          summary: 'Serve a persisted studio asset binary with sandboxed headers',
+          responses: { '200': { description: 'Asset binary stream.' } },
         },
       },
       '/api/storage/pixel-blast-decks': {

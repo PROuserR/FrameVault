@@ -4,14 +4,14 @@
  */
 
 import { NextResponse } from 'next/server';
-import { MAX_PROFILE_PAYLOAD_BYTES, extractBearerToken } from '@/server/authLogic';
+import { MAX_PROFILE_PAYLOAD_BYTES, extractSessionTokenFromRequest } from '@/server/authLogic';
 import { getSqliteStore } from '@/server/sqliteDb';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function requireAuthenticatedUser(req: Request) {
-  const token = extractBearerToken(req.headers.get('authorization'));
+  const token = extractSessionTokenFromRequest(req);
   if (!token) {
     return { error: NextResponse.json({ error: 'Authentication required.' }, { status: 401 }) };
   }

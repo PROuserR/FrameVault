@@ -5,9 +5,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect } from 'react';
+import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Sun, Moon, Command, ChevronRight } from 'lucide-react';
+import { Sun, Moon, Command, ChevronRight, Menu } from 'lucide-react';
 import { FrameVaultLogo } from '@/components/layout/FrameVaultLogo';
 
 import type { WorkspaceTabId } from '@/utils/editor/unifiedEditorLogic';
@@ -35,8 +35,9 @@ interface HeaderProps {
   onToggleTheme: () => void;
   activeTab: WorkspaceTabId;
   onSelectTab: (tab: WorkspaceTabId) => void;
-  onPrefetchTab?: (tab: WorkspaceTabId) => void;
   onOpenCommandPalette: () => void;
+  onOpenMobileMenu?: () => void;
+  isMobileMenuOpen?: boolean;
 }
 
 const TAB_LABELS: Record<WorkspaceTabId, string> = {
@@ -51,38 +52,32 @@ const TAB_LABELS: Record<WorkspaceTabId, string> = {
   settings: 'Settings',
 };
 
-const MOBILE_TABS: { id: WorkspaceTabId; label: string }[] = [
-  { id: 'scraper', label: 'Capture' },
-  { id: 'gallery', label: 'Gallery' },
-  { id: 'editor', label: 'Edit' },
-  { id: 'gif', label: 'GIF89a' },
-  { id: 'classifier', label: 'Face Sort' },
-  { id: 'generate', label: 'Gen & Edit' },
-  { id: 'pixelblast', label: 'Blast' },
-  { id: 'docs', label: 'Manual' },
-  { id: 'settings', label: 'Settings' },
-];
-
 export const Header: React.FC<HeaderProps> = React.memo(({
   theme,
   onToggleTheme,
   activeTab,
   onSelectTab,
-  onPrefetchTab,
   onOpenCommandPalette,
+  onOpenMobileMenu,
+  isMobileMenuOpen = false,
 }) => {
-  useEffect(() => {
-    const el = document.getElementById(`tab-mobile-${activeTab}`);
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  }, [activeTab]);
-
   return (
     <header className="sticky top-0 z-40 bg-[var(--fv-header-bg)] backdrop-blur-xl border-b border-[var(--fv-border)] transition-colors">
-      <div className="px-2.5 sm:px-6 lg:px-8 h-13 md:h-14 flex items-center justify-between gap-1.5 sm:gap-4">
-        {/* Left: Mobile Brand OR Desktop Contextual Studio Breadcrumb */}
+      <div className="px-3 sm:px-6 lg:px-8 h-13 md:h-14 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Left: Mobile Drawer Trigger + Active Studio OR Desktop Contextual Breadcrumb */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenMobileMenu ?? onOpenCommandPalette}
+            data-testid="mobile-nav-trigger"
+            aria-label="Open studio navigation menu"
+            aria-haspopup="dialog"
+            aria-expanded={isMobileMenuOpen}
+            className="md:hidden w-8 h-8 flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#111113] dark:text-[#F4F4F6] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={() => onSelectTab('scraper')}
@@ -90,10 +85,22 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             aria-label="FrameVault Home"
           >
             <FrameVaultLogo className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
-            <span className="font-display font-bold text-[13px] sm:text-[14px] tracking-tight">
+            <span className="hidden sm:inline font-display font-bold text-[14px] tracking-tight">
               FrameVault
             </span>
           </button>
+
+          <div className="md:hidden flex items-center gap-1.5 min-w-0">
+            <ChevronRight className="w-3.5 h-3.5 text-[#8E909C] shrink-0 hidden sm:block" />
+            <button
+              type="button"
+              onClick={onOpenMobileMenu ?? onOpenCommandPalette}
+              aria-label={`Current studio ${TAB_LABELS[activeTab]}, tap to switch`}
+              className="font-display font-semibold text-[13px] sm:text-[14px] text-[#111113] dark:text-[#F4F4F6] truncate cursor-pointer text-left"
+            >
+              {TAB_LABELS[activeTab]}
+            </button>
+          </div>
 
           <nav
             aria-label="Breadcrumb"
@@ -122,16 +129,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           </nav>
         </div>
 
-        {/* Right Controls: Mobile Menu + Theme Switch + GitHub Repo */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        {/* Right Controls: Quick Jump (mobile) + Theme Switch + GitHub Repo */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenCommandPalette}
             aria-label="Open quick studio switcher"
-            className="md:hidden w-8 sm:w-auto h-8 sm:h-9 sm:px-2.5 flex items-center justify-center gap-1 rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-xs font-medium text-[#111113] dark:text-slate-200 cursor-pointer shrink-0"
+            className="md:hidden w-8 h-8 flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#52525B] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
           >
             <Command className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Menu</span>
           </button>
 
           <motion.button
@@ -168,44 +174,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             <span className="hidden sm:inline">GitHub</span>
           </a>
         </div>
-      </div>
-
-      {/* Mobile Compact Studio Strip */}
-      <div
-        role="tablist"
-        aria-label="Mobile Workspace Tabs"
-        className="md:hidden border-t border-[#E2E2DF]/80 dark:border-white/[0.06] px-4 flex items-center gap-4 overflow-x-auto text-xs font-medium h-10"
-      >
-        {MOBILE_TABS.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              id={`tab-mobile-${tab.id}`}
-              aria-selected={isActive}
-              aria-controls={`tabpanel-${tab.id}`}
-              onClick={() => onSelectTab(tab.id)}
-              onMouseEnter={() => onPrefetchTab?.(tab.id)}
-              onFocus={() => onPrefetchTab?.(tab.id)}
-              className={`relative h-full flex items-center whitespace-nowrap shrink-0 cursor-pointer ${
-                isActive
-                  ? 'text-[#111113] dark:text-white font-semibold'
-                  : 'text-[#64646D] dark:text-[#8E909C]'
-              }`}
-            >
-              {tab.label}
-              {isActive && (
-                <motion.span
-                  layoutId="mobile-tab-underline"
-                  transition={{ type: 'spring', stiffness: 500, damping: 38 }}
-                  className="absolute inset-x-0 bottom-0 h-0.5 bg-blue-600 dark:bg-blue-400"
-                />
-              )}
-            </button>
-          );
-        })}
       </div>
     </header>
   );

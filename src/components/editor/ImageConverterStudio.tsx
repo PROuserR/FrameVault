@@ -44,6 +44,7 @@ import {
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
 import { triggerBlobDownload } from '@/utils/scraper/downloader';
 import { ScrapedImage, classifyResolution } from '@/utils/scraper/scraperLogic';
+import type { PhotoEditorConvertDraft } from '@/utils/core/creativeStudioPersistence';
 
 export interface ConverterQueueItem {
   id: string;
@@ -64,6 +65,8 @@ interface ImageConverterStudioProps {
   onItemsReady?: (items: ScrapedImage[]) => void;
   onStageInTray?: (targets: ScrapedImage[]) => void;
   onLoadSamplePhotos?: () => void;
+  initialDraftState?: PhotoEditorConvertDraft | null;
+  onDraftStateChange?: (draft: PhotoEditorConvertDraft) => void;
 }
 
 function probeFileDimensions(
@@ -115,21 +118,41 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
   onItemsReady,
   onStageInTray,
   onLoadSamplePhotos,
+  initialDraftState = null,
+  onDraftStateChange,
 }) => {
   const [queue, setQueue] = useState<ConverterQueueItem[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [targetFormat, setTargetFormat] = useState<ConvertibleImageFormat>('webp');
-  const [quality, setQuality] = useState<number>(90);
-  const [lossless, setLossless] = useState<boolean>(false);
-  const [matteColor, setMatteColor] = useState<string>('#FFFFFF');
-  const [icoSize, setIcoSize] = useState<IcoIconSize>(256);
-  const [resolutionMode, setResolutionMode] = useState<ConverterResolutionMode>('original');
-  const [customMethod, setCustomMethod] = useState<'pixels' | 'scale'>('pixels');
-  const [scalePercent, setScalePercent] = useState<number>(100);
-  const [customWidth, setCustomWidth] = useState<number>(1200);
-  const [customHeight, setCustomHeight] = useState<number>(900);
-  const [lockAspectRatio, setLockAspectRatio] = useState<boolean>(true);
-  const [filenameSuffix, setFilenameSuffix] = useState<string>('');
+  const [activeId, setActiveId] = useState<string | null>(() => initialDraftState?.activeId ?? null);
+  const [targetFormat, setTargetFormat] = useState<ConvertibleImageFormat>(
+    () => initialDraftState?.targetFormat ?? 'webp'
+  );
+  const [quality, setQuality] = useState<number>(() => initialDraftState?.quality ?? 90);
+  const [lossless, setLossless] = useState<boolean>(() => initialDraftState?.lossless ?? false);
+  const [matteColor, setMatteColor] = useState<string>(
+    () => initialDraftState?.matteColor ?? '#FFFFFF'
+  );
+  const [icoSize, setIcoSize] = useState<IcoIconSize>(() => initialDraftState?.icoSize ?? 256);
+  const [resolutionMode, setResolutionMode] = useState<ConverterResolutionMode>(
+    () => initialDraftState?.resolutionMode ?? 'original'
+  );
+  const [customMethod, setCustomMethod] = useState<'pixels' | 'scale'>(
+    () => initialDraftState?.customMethod ?? 'pixels'
+  );
+  const [scalePercent, setScalePercent] = useState<number>(
+    () => initialDraftState?.scalePercent ?? 100
+  );
+  const [customWidth, setCustomWidth] = useState<number>(
+    () => initialDraftState?.customWidth ?? 1200
+  );
+  const [customHeight, setCustomHeight] = useState<number>(
+    () => initialDraftState?.customHeight ?? 900
+  );
+  const [lockAspectRatio, setLockAspectRatio] = useState<boolean>(
+    () => initialDraftState?.lockAspectRatio ?? true
+  );
+  const [filenameSuffix, setFilenameSuffix] = useState<string>(
+    () => initialDraftState?.filenameSuffix ?? ''
+  );
 
   const [resultsById, setResultsById] = useState<Record<string, ConvertedImageResult>>({});
   const [previewView, setPreviewView] = useState<'converted' | 'original'>('converted');
@@ -143,6 +166,8 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
   const queueRef = useRef<ConverterQueueItem[]>([]);
   const revokableUrlsRef = useRef<string[]>([]);
   const onClearSeededRef = useRef(onClearSeeded);
+  const onDraftStateChangeRef = useRef(onDraftStateChange);
+  const initialDraftRef = useRef<PhotoEditorConvertDraft | null>(initialDraftState);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -151,6 +176,44 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
   useEffect(() => {
     onClearSeededRef.current = onClearSeeded;
   }, [onClearSeeded]);
+
+  useEffect(() => {
+    onDraftStateChangeRef.current = onDraftStateChange;
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (queue.length === 0) return;
+    onDraftStateChangeRef.current?.({
+      activeId,
+      targetFormat,
+      quality,
+      lossless,
+      matteColor,
+      icoSize,
+      resolutionMode,
+      customMethod,
+      scalePercent,
+      customWidth,
+      customHeight,
+      lockAspectRatio,
+      filenameSuffix,
+    });
+  }, [
+    queue.length,
+    activeId,
+    targetFormat,
+    quality,
+    lossless,
+    matteColor,
+    icoSize,
+    resolutionMode,
+    customMethod,
+    scalePercent,
+    customWidth,
+    customHeight,
+    lockAspectRatio,
+    filenameSuffix,
+  ]);
 
   useEffect(() => {
     const revokableUrls = revokableUrlsRef.current;
@@ -168,25 +231,42 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
   // Load seeded images from Photo Editor / Gallery / Tray / Capture
   useEffect(() => {
     if (!seededScrapedImages || seededScrapedImages.length === 0) return;
-    const mapped: ConverterQueueItem[] = seededScrapedImages.map((img, idx) => ({
-      id: `conv_seed_${img.id || idx}_${Date.now()}`,
-      filename: img.filename || `image_${idx + 1}.jpg`,
-      sourceUrl: img.fullUrl || img.thumbnailUrl,
-      sourceFormat: detectImageFormatFromFilenameOrMime(
-        img.filename || '',
-        img.format ? `image/${img.format}` : undefined
-      ),
-      width: Math.max(1, img.width || 1200),
-      height: Math.max(1, img.height || 900),
-      sizeBytes: 0,
-      isObjectUrl: false,
-    }));
+    const seen = new Set<string>();
+    const restored = initialDraftRef.current;
+    initialDraftRef.current = null;
+
+    const mapped: ConverterQueueItem[] = seededScrapedImages.map((img, idx) => {
+      let itemId =
+        typeof img.id === 'string' && img.id.trim()
+          ? img.id.trim()
+          : `conv_seed_${idx}_${Date.now()}`;
+      if (seen.has(itemId)) itemId = `${itemId}_${idx}`;
+      seen.add(itemId);
+      return {
+        id: itemId,
+        filename: img.filename || `image_${idx + 1}.jpg`,
+        sourceUrl: img.fullUrl || img.thumbnailUrl,
+        sourceFormat: detectImageFormatFromFilenameOrMime(
+          img.filename || '',
+          img.format ? `image/${img.format}` : undefined
+        ),
+        width: Math.max(1, img.width || 1200),
+        height: Math.max(1, img.height || 900),
+        sizeBytes: 0,
+        isObjectUrl: false,
+      };
+    });
+    const restoredActive =
+      restored?.activeId && mapped.some((it) => it.id === restored.activeId)
+        ? restored.activeId
+        : mapped[0]?.id ?? null;
     queueRef.current = mapped;
     setQueue(mapped);
-    setActiveId(mapped[0]?.id ?? null);
-    if (mapped[0]) {
-      setCustomWidth(mapped[0].width);
-      setCustomHeight(mapped[0].height);
+    setActiveId(restoredActive);
+    const activeTarget = mapped.find((it) => it.id === restoredActive) ?? mapped[0];
+    if (activeTarget && !restored) {
+      setCustomWidth(activeTarget.width);
+      setCustomHeight(activeTarget.height);
     }
     setResultsById({});
     setErrorMsg(null);

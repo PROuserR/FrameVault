@@ -85,6 +85,16 @@ const THEME_SWATCHES: Record<
   'forest-studio': { bg: 'bg-[#070D0B]', card: 'bg-[#14201C]', accent: 'bg-[#10B981]' },
   'archival-paper': { bg: 'bg-[#F6F6F4]', card: 'bg-[#FFFFFF]', accent: 'bg-[#2F6BFF]' },
   'gallery-monograph': { bg: 'bg-[#F4F1EA]', card: 'bg-[#FDFBF7]', accent: 'bg-[#E11D48]' },
+  'liquid-glass': {
+    bg: 'bg-gradient-to-br from-[#DCEBFF] via-[#EEF3FC] to-[#F3E8FF]',
+    card: 'bg-white/80',
+    accent: 'bg-[#007AFF]',
+  },
+  'liquid-glass-dark': {
+    bg: 'bg-gradient-to-br from-[#06122B] via-[#0B1633] to-[#1A1038]',
+    card: 'bg-white/25',
+    accent: 'bg-[#0A84FF]',
+  },
 };
 
 const IMAGE_GEN_OPTIONS: ReadonlyArray<{

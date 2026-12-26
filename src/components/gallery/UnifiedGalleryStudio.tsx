@@ -19,6 +19,7 @@ import {
   getCachedSqliteSetting,
   saveWorkspaceSettingToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
+import { GalleryCacheBadge } from '@/components/gallery/GalleryCacheBadge';
 
 export type GallerySourceId = 'local' | 'smb';
 
@@ -145,47 +146,50 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Gallery Source"
-          className="inline-flex items-center p-1 rounded-xl bg-[#EEEEEC] dark:bg-[#141418] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0 self-start sm:self-auto"
-        >
-          {SOURCE_OPTIONS.map((option) => {
-            const Icon = option.icon;
-            const isActive = activeSource === option.id;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="tab"
-                id={`gallery-source-tab-${option.id}`}
-                data-testid={`gallery-source-${option.id}`}
-                aria-selected={isActive}
-                aria-controls={`gallery-source-panel-${option.id}`}
-                onClick={() => selectSource(option.id)}
-                className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'text-[#111113] dark:text-white'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-zinc-200'
-                }`}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="unified-gallery-source-indicator"
-                    transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
-                    className="absolute inset-0 rounded-lg bg-white dark:bg-[#1F1F26] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.04)] pointer-events-none"
-                  />
-                )}
-                <Icon
-                  className={`relative z-10 w-3.5 h-3.5 shrink-0 ${
-                    isActive ? 'text-blue-600 dark:text-blue-400' : 'opacity-75'
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+          <GalleryCacheBadge onNotify={onNotify} />
+          <div
+            role="tablist"
+            aria-label="Gallery Source"
+            className="inline-flex items-center p-1 rounded-xl bg-[#EEEEEC] dark:bg-[#141418] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0"
+          >
+            {SOURCE_OPTIONS.map((option) => {
+              const Icon = option.icon;
+              const isActive = activeSource === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="tab"
+                  id={`gallery-source-tab-${option.id}`}
+                  data-testid={`gallery-source-${option.id}`}
+                  aria-selected={isActive}
+                  aria-controls={`gallery-source-panel-${option.id}`}
+                  onClick={() => selectSource(option.id)}
+                  className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'text-[#111113] dark:text-white'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-zinc-200'
                   }`}
-                />
-                <span className="relative z-10 hidden sm:inline">{option.label}</span>
-                <span className="relative z-10 sm:hidden">{option.shortLabel}</span>
-              </button>
-            );
-          })}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="unified-gallery-source-indicator"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
+                      className="absolute inset-0 rounded-lg bg-white dark:bg-[#1F1F26] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.04)] pointer-events-none"
+                    />
+                  )}
+                  <Icon
+                    className={`relative z-10 w-3.5 h-3.5 shrink-0 ${
+                      isActive ? 'text-blue-600 dark:text-blue-400' : 'opacity-75'
+                    }`}
+                  />
+                  <span className="relative z-10 hidden sm:inline">{option.label}</span>
+                  <span className="relative z-10 sm:hidden">{option.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 

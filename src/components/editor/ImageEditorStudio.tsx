@@ -81,6 +81,7 @@ import { ScrapedImage, classifyResolution } from '@/utils/scraper/scraperLogic';
 import { resolveSeededPreviewUrl } from '@/utils/gallery/folderGalleryLogic';
 import { PHOTO_EDITOR_RECIPES } from '@/utils/image-gen/imageGenUxLogic';
 import { ARTISTIC_SAMPLE_COLLECTION } from '@/utils/gallery/artisticGalleryAssets';
+import type { PhotoEditorMarkupDraft } from '@/utils/core/creativeStudioPersistence';
 
 interface EditorQueueItem {
   id: string;
@@ -105,6 +106,8 @@ interface ImageEditorStudioProps {
   externalToolMode?: EditorToolMode;
   onExternalToolModeChange?: (mode: EditorToolMode) => void;
   onItemsReady?: (items: ScrapedImage[]) => void;
+  initialDraftState?: PhotoEditorMarkupDraft | null;
+  onDraftStateChange?: (draft: PhotoEditorMarkupDraft) => void;
 }
 
 interface StickerThumbnailProps {
@@ -180,10 +183,19 @@ export const ImageEditorStudio: React.FC<ImageEditorStudioProps> = ({
   externalToolMode,
   onExternalToolModeChange,
   onItemsReady,
+  initialDraftState = null,
+  onDraftStateChange,
 }) => {
   const [items, setItems] = useState<EditorQueueItem[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [historyMap, setHistoryMap] = useState<Record<string, EditorHistoryState>>({});
+  const [activeId, setActiveId] = useState<string | null>(() => initialDraftState?.activeId ?? null);
+  const [historyMap, setHistoryMap] = useState<Record<string, EditorHistoryState>>(() => {
+    if (!initialDraftState?.documentsById) return {};
+    const out: Record<string, EditorHistoryState> = {};
+    for (const [id, doc] of Object.entries(initialDraftState.documentsById)) {
+      out[id] = { past: [], present: cloneEditorDocument(doc), future: [] };
+    }
+    return out;
+  });
   const [internalToolMode, setInternalToolMode] = useState<EditorToolMode>('select');
   const toolMode = externalToolMode ?? internalToolMode;
   const setToolMode = useCallback(
@@ -231,6 +243,8 @@ export const ImageEditorStudio: React.FC<ImageEditorStudioProps> = ({
   const textTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const onClearSeededRef = useRef(onClearSeeded);
   const onItemsReadyRef = useRef(onItemsReady);
+  const onDraftStateChangeRef = useRef(onDraftStateChange);
+  const initialDraftRef = useRef<PhotoEditorMarkupDraft | null>(initialDraftState);
   const itemsRef = useRef<EditorQueueItem[]>(items);
 
   useEffect(() => {
@@ -244,6 +258,24 @@ export const ImageEditorStudio: React.FC<ImageEditorStudioProps> = ({
   useEffect(() => {
     onItemsReadyRef.current = onItemsReady;
   }, [onItemsReady]);
+
+  useEffect(() => {
+    onDraftStateChangeRef.current = onDraftStateChange;
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    const documentsById: Record<string, EditorDocumentState> = {};
+    for (const [id, h] of Object.entries(historyMap)) {
+      if (h?.present) {
+        documentsById[id] = h.present;
+      }
+    }
+    onDraftStateChangeRef.current?.({
+      activeId,
+      documentsById,
+    });
+  }, [activeId, historyMap, items.length]);
 
   useEffect(() => {
     return () => {
@@ -340,11 +372,15 @@ export const ImageEditorStudio: React.FC<ImageEditorStudioProps> = ({
   useEffect(() => {
     if (!seededScrapedImages || seededScrapedImages.length === 0) return;
     const stamp = Date.now();
+    const seen = new Set<string>();
     const seededItems: EditorQueueItem[] = seededScrapedImages.map((srcImg, i) => {
       const url = resolveSeededPreviewUrl(srcImg.fullUrl, seededSourceUrl || '');
       const fallbackName = srcImg.filename || `photo_${i + 1}.${srcImg.format || 'jpg'}`;
+      let itemId = typeof srcImg.id === 'string' && srcImg.id.trim() ? srcImg.id.trim() : `ed_seed_${stamp}_${i}`;
+      if (seen.has(itemId)) itemId = `${itemId}_${i}`;
+      seen.add(itemId);
       return {
-        id: `ed_seed_${stamp}_${i}`,
+        id: itemId,
         filename: fallbackName,
         previewUrl: url,
         width: Math.max(1, srcImg.width || 1200),
@@ -353,8 +389,25 @@ export const ImageEditorStudio: React.FC<ImageEditorStudioProps> = ({
       };
     });
 
+    const restored = initialDraftRef.current;
+    initialDraftRef.current = null;
+    if (restored) {
+      const restoredDocs: Record<string, EditorHistoryState> = {};
+      for (const [id, doc] of Object.entries(restored.documentsById || {})) {
+        restoredDocs[id] = { past: [], present: cloneEditorDocument(doc), future: [] };
+      }
+      if (Object.keys(restoredDocs).length > 0) {
+        setHistoryMap((prev) => ({ ...restoredDocs, ...prev }));
+      }
+    }
+
+    const restoredActive =
+      restored?.activeId && seededItems.some((it) => it.id === restored.activeId)
+        ? restored.activeId
+        : seededItems[0].id;
+
     setItems(seededItems);
-    setActiveId(seededItems[0].id);
+    setActiveId(restoredActive);
     setSelectedElementId(null);
     setErrorMsg(null);
     setStatusMsg(`Loaded ${seededItems.length} photo(s) into Image Editor.`);

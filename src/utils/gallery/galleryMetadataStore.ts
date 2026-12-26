@@ -16,6 +16,7 @@ import {
 } from '@/utils/core/workspaceSqliteClient';
 
 export const GALLERY_META_STORAGE_KEY = 'fv_gallery_meta_v1';
+export const GALLERY_META_CHANGED_EVENT = 'fv:gallery-meta-changed';
 
 const MAX_META_ENTRIES = 5000;
 const MAX_TAGS_PER_ITEM = 20;
@@ -218,6 +219,9 @@ function persistGalleryMetadataMap(
     }
   } else {
     inMemoryGalleryMetaMap = next;
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(GALLERY_META_CHANGED_EVENT));
+    }
   }
   return next;
 }

@@ -397,6 +397,13 @@ export interface WorkspaceStorageStats {
   albumItemsCount: number;
   taggedCount: number;
   starredCount: number;
+  galleryCacheFiles: number;
+  galleryCacheBytes: number;
+  pixelBlastDecksCount: number;
+  pixelBlastCardsCount: number;
+  pixelBlastCacheBytes: number;
+  studioAssetsCount: number;
+  studioAssetsBytes: number;
 }
 
 export interface WorkspaceBackupRestoreResult {
@@ -405,6 +412,8 @@ export interface WorkspaceBackupRestoreResult {
   restoredMeta: number;
   restoredAlbums: number;
   restoredAlbumItems: number;
+  restoredPixelBlastDecks: number;
+  restoredPixelBlastCards: number;
   skippedEntries: number;
 }
 
@@ -746,6 +755,35 @@ export interface SqliteGalleryFolderFileMeta {
   url: string;
 }
 
+export interface GalleryFolderCacheStats {
+  fileCount: number;
+  totalBytes: number;
+}
+
+export const GALLERY_CACHE_CHANGED_EVENT = 'fv:gallery-cache-changed';
+export const GALLERY_CACHE_CLEARED_EVENT = 'fv:gallery-cache-cleared';
+
+function notifyGalleryCacheChanged(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(GALLERY_CACHE_CHANGED_EVENT));
+  }
+}
+
+export async function fetchGalleryCacheStats(): Promise<GalleryFolderCacheStats | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  try {
+    const res = await fetch('/api/storage/gallery-files', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      fileCount: Number(data?.fileCount || 0),
+      totalBytes: Number(data?.totalBytes || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function saveGalleryFolderFilesToSqlite(
   entries: Array<{
     id: string;
@@ -778,6 +816,7 @@ export async function saveGalleryFolderFilesToSqlite(
     });
     if (!res.ok) return null;
     const data = await res.json();
+    notifyGalleryCacheChanged();
     return Array.isArray(data?.files) ? (data.files as SqliteGalleryFolderFileMeta[]) : null;
   } catch {
     return null;
@@ -785,13 +824,110 @@ export async function saveGalleryFolderFilesToSqlite(
 }
 
 export async function clearGalleryFolderFilesFromSqlite(): Promise<boolean> {
-  if (typeof fetch !== 'function' || typeof window === 'undefined') return false;
+  const result = await clearGalleryFolderFilesDetailed();
+  return result.ok;
+}
+
+export async function clearGalleryFolderFilesDetailed(): Promise<{
+  ok: boolean;
+  cleared: number;
+}> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') {
+    return { ok: false, cleared: 0 };
+  }
   try {
     const res = await fetch('/api/storage/gallery-files', { method: 'DELETE' });
+    if (!res.ok) return { ok: false, cleared: 0 };
+    const data = await res.json().catch(() => ({}));
+    notifyGalleryCacheChanged();
+    return { ok: true, cleared: Number(data?.cleared || 0) };
+  } catch {
+    return { ok: false, cleared: 0 };
+  }
+}
+
+export type ClientStudioAssetScope = 'editor' | 'gif' | 'imagegen';
+
+export interface SqliteStudioAssetMeta {
+  id: string;
+  scope: ClientStudioAssetScope;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  isInlineSafe: boolean;
+  url: string;
+  createdAt: number;
+}
+
+export async function uploadStudioAssetsToSqlite(
+  scope: ClientStudioAssetScope,
+  entries: Array<{ id: string; file: Blob; filename: string }>,
+  replaceScope = false
+): Promise<SqliteStudioAssetMeta[] | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || entries.length === 0) {
+    return null;
+  }
+  try {
+    const form = new FormData();
+    form.append('scope', scope);
+    form.append('replace', replaceScope ? 'true' : 'false');
+    form.append(
+      'meta',
+      JSON.stringify(entries.map((e) => ({ id: e.id, filename: e.filename })))
+    );
+    for (const e of entries) {
+      form.append('files', e.file, e.filename);
+    }
+    const res = await fetch('/api/storage/studio-assets', {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.assets) ? (data.assets as SqliteStudioAssetMeta[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function persistDataUrlAsStudioAsset(
+  scope: ClientStudioAssetScope,
+  dataUrl: string,
+  filename: string,
+  id?: string
+): Promise<SqliteStudioAssetMeta | null> {
+  if (
+    typeof fetch !== 'function' ||
+    typeof window === 'undefined' ||
+    !dataUrl.startsWith('data:')
+  ) {
+    return null;
+  }
+  try {
+    const res = await fetch('/api/storage/studio-assets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope, dataUrl, filename, ...(id ? { id } : {}) }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return (data?.asset as SqliteStudioAssetMeta) || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearStudioAssetsFromSqlite(
+  scope: ClientStudioAssetScope
+): Promise<boolean> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return false;
+  try {
+    const res = await fetch(
+      `/api/storage/studio-assets?scope=${encodeURIComponent(scope)}`,
+      { method: 'DELETE' }
+    );
     return res.ok;
   } catch {
     return false;
   }
 }
-
-

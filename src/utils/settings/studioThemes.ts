@@ -9,7 +9,9 @@ export type StudioThemeId =
   | 'amber-darkroom'
   | 'forest-studio'
   | 'archival-paper'
-  | 'gallery-monograph';
+  | 'gallery-monograph'
+  | 'liquid-glass'
+  | 'liquid-glass-dark';
 
 export type StudioAccentId =
   | 'preset'
@@ -24,7 +26,8 @@ export type StudioFontPairingId =
   | 'preset'
   | 'atelier-sans'
   | 'editorial-serif'
-  | 'swiss-geometric';
+  | 'swiss-geometric'
+  | 'sf-system';
 
 export type StudioRadiusStyle = 'sharp' | 'balanced' | 'editorial';
 export type StudioDensityStyle = 'studio' | 'compact';
@@ -180,6 +183,15 @@ export const STUDIO_FONT_PAIRINGS: StudioFontPairingSpec[] = [
     displayCss: "var(--font-manrope), 'Manrope', system-ui, sans-serif",
     sansCss: "var(--font-manrope), 'Manrope', system-ui, sans-serif",
   },
+  {
+    id: 'sf-system',
+    name: 'Apple System',
+    subtitle: 'SF Pro Optical Clarity',
+    displayCss:
+      "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', var(--font-jakarta), system-ui, sans-serif",
+    sansCss:
+      "-apple-system, BlinkMacSystemFont, 'SF Pro Text', var(--font-jakarta), system-ui, sans-serif",
+  },
 ];
 
 export const STUDIO_THEME_PRESETS: StudioThemePreset[] = [
@@ -309,6 +321,48 @@ export const STUDIO_THEME_PRESETS: StudioThemePreset[] = [
       glow2: 'rgba(253, 251, 247, 0.5)',
     },
   },
+  {
+    id: 'liquid-glass',
+    name: 'Liquid Glass',
+    mode: 'light',
+    tagline: 'iOS translucent optics, fluid springs',
+    defaultAccent: 'cobalt',
+    defaultFont: 'sf-system',
+    palette: {
+      canvas: '#EBF1FA',
+      surface: 'rgba(255, 255, 255, 0.58)',
+      surfaceSubtle: 'rgba(255, 255, 255, 0.42)',
+      sidebarBg: 'rgba(255, 255, 255, 0.48)',
+      headerBg: 'rgba(255, 255, 255, 0.54)',
+      glassBg: 'rgba(255, 255, 255, 0.62)',
+      border: 'rgba(255, 255, 255, 0.72)',
+      ink: '#0F172A',
+      inkMuted: '#475569',
+      glow1: 'rgba(0, 122, 255, 0.22)',
+      glow2: 'rgba(175, 82, 222, 0.16)',
+    },
+  },
+  {
+    id: 'liquid-glass-dark',
+    name: 'Liquid Glass Dark',
+    mode: 'dark',
+    tagline: 'Nocturnal glass lens, specular edges',
+    defaultAccent: 'sky',
+    defaultFont: 'sf-system',
+    palette: {
+      canvas: '#060913',
+      surface: 'rgba(20, 26, 42, 0.52)',
+      surfaceSubtle: 'rgba(30, 38, 60, 0.44)',
+      sidebarBg: 'rgba(14, 18, 30, 0.52)',
+      headerBg: 'rgba(12, 16, 28, 0.56)',
+      glassBg: 'rgba(24, 30, 48, 0.58)',
+      border: 'rgba(255, 255, 255, 0.16)',
+      ink: '#F8FAFC',
+      inkMuted: '#9FB0C8',
+      glow1: 'rgba(10, 132, 255, 0.26)',
+      glow2: 'rgba(120, 90, 255, 0.18)',
+    },
+  },
 ];
 
 export const VALID_THEME_IDS = new Set<string>(STUDIO_THEME_PRESETS.map((p) => p.id));
@@ -410,11 +464,19 @@ export function toggleLightDarkThemeConfig(current: StudioThemeConfig): StudioTh
   const currentPreset = resolveStudioThemePreset(current.themeId);
   if (currentPreset.mode === 'dark') {
     const targetLight: StudioThemeId =
-      currentPreset.id === 'amber-darkroom' ? 'gallery-monograph' : 'archival-paper';
+      currentPreset.id === 'amber-darkroom'
+        ? 'gallery-monograph'
+        : currentPreset.id === 'liquid-glass-dark'
+          ? 'liquid-glass'
+          : 'archival-paper';
     return { ...current, themeId: targetLight };
   }
   const targetDark: StudioThemeId =
-    currentPreset.id === 'gallery-monograph' ? 'amber-darkroom' : 'obsidian-atelier';
+    currentPreset.id === 'gallery-monograph'
+      ? 'amber-darkroom'
+      : currentPreset.id === 'liquid-glass'
+        ? 'liquid-glass-dark'
+        : 'obsidian-atelier';
   return { ...current, themeId: targetDark };
 }
 

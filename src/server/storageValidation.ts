@@ -206,6 +206,11 @@ export const MAX_SEARCH_LIMIT = 40;
 
 export type BackupRestoreMode = 'merge' | 'replace';
 
+export interface GalleryFolderCacheStats {
+  fileCount: number;
+  totalBytes: number;
+}
+
 export interface WorkspaceStorageStats {
   dbPath: string;
   dbSizeBytes: number;
@@ -215,6 +220,37 @@ export interface WorkspaceStorageStats {
   albumItemsCount: number;
   taggedCount: number;
   starredCount: number;
+  galleryCacheFiles: number;
+  galleryCacheBytes: number;
+  pixelBlastDecksCount: number;
+  pixelBlastCardsCount: number;
+  pixelBlastCacheBytes: number;
+  studioAssetsCount: number;
+  studioAssetsBytes: number;
+}
+
+export interface WorkspaceBackupPixelBlastDeck {
+  id: string;
+  name: string;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkspaceBackupPixelBlastCard {
+  id: string;
+  deckId: string;
+  title: string;
+  sourceLabel: string;
+  sourceKind: 'curated' | 'capture' | 'tray' | 'upload';
+  filename: string;
+  mimeType: string;
+  externalUrl: string;
+  width?: number;
+  height?: number;
+  sortOrder: number;
+  createdAt: number;
+  hasImageBlob: boolean;
 }
 
 export interface WorkspaceBackupAlbumItem {
@@ -248,6 +284,8 @@ export interface WorkspaceBackupPayload {
   >;
   albums: WorkspaceBackupAlbum[];
   albumItems: WorkspaceBackupAlbumItem[];
+  pixelBlastDecks?: WorkspaceBackupPixelBlastDeck[];
+  pixelBlastCards?: WorkspaceBackupPixelBlastCard[];
 }
 
 export interface WorkspaceBackupRestoreResult {
@@ -256,6 +294,8 @@ export interface WorkspaceBackupRestoreResult {
   restoredMeta: number;
   restoredAlbums: number;
   restoredAlbumItems: number;
+  restoredPixelBlastDecks: number;
+  restoredPixelBlastCards: number;
   skippedEntries: number;
 }
 
@@ -285,11 +325,23 @@ export function sanitizeSearchQuery(raw: unknown): string {
     .slice(0, 100);
 }
 
+export function sanitizePixelBlastSourceKind(
+  raw: unknown
+): 'curated' | 'capture' | 'tray' | 'upload' {
+  if (raw === 'curated' || raw === 'capture' || raw === 'tray' || raw === 'upload') {
+    return raw;
+  }
+  return 'upload';
+}
+
 export function sanitizeBackupPayload(raw: unknown): {
   settings: Array<{ key: string; value: unknown }>;
   galleryMeta: GalleryMetaEntryInput[];
   albums: WorkspaceBackupAlbum[];
   albumItems: WorkspaceBackupAlbumItem[];
+  hasPixelBlastScope: boolean;
+  pixelBlastDecks: WorkspaceBackupPixelBlastDeck[];
+  pixelBlastCards: WorkspaceBackupPixelBlastCard[];
   skippedEntries: number;
 } | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -414,7 +466,133 @@ export function sanitizeBackupPayload(raw: unknown): {
     }
   }
 
-  return { settings, galleryMeta, albums, albumItems, skippedEntries };
+  // Pixel Blast decks & card metadata (optional for backward compatibility with legacy v1 backups)
+  const hasPixelBlastScope =
+    Array.isArray(obj.pixelBlastDecks) || Array.isArray(obj.pixelBlastCards);
+  const pixelBlastDecks: WorkspaceBackupPixelBlastDeck[] = [];
+  const validDeckIds = new Set<string>();
+  if (Array.isArray(obj.pixelBlastDecks)) {
+    const deckSlice = obj.pixelBlastDecks.slice(0, MAX_PIXEL_BLAST_DECKS);
+    if (obj.pixelBlastDecks.length > MAX_PIXEL_BLAST_DECKS) {
+      skippedEntries += obj.pixelBlastDecks.length - MAX_PIXEL_BLAST_DECKS;
+    }
+    for (let i = 0; i < deckSlice.length; i += 1) {
+      const dRaw = deckSlice[i];
+      if (!dRaw || typeof dRaw !== 'object' || Array.isArray(dRaw)) {
+        skippedEntries += 1;
+        continue;
+      }
+      const rec = dRaw as Record<string, unknown>;
+      const rawId = typeof rec.id === 'string' ? rec.id.trim() : '';
+      const name = sanitizePixelBlastDeckName(rec.name);
+      if (!isValidPixelBlastDeckId(rawId) || !name) {
+        skippedEntries += 1;
+        continue;
+      }
+      if (validDeckIds.has(rawId)) continue;
+      validDeckIds.add(rawId);
+      const createdAt =
+        typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt > 0
+          ? Math.round(rec.createdAt)
+          : Date.now();
+      const updatedAt =
+        typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0
+          ? Math.round(rec.updatedAt)
+          : createdAt;
+      const sortOrder =
+        typeof rec.sortOrder === 'number' && Number.isFinite(rec.sortOrder) && rec.sortOrder >= 0
+          ? Math.round(rec.sortOrder)
+          : i;
+      pixelBlastDecks.push({
+        id: rawId,
+        name,
+        sortOrder,
+        createdAt,
+        updatedAt,
+      });
+    }
+  }
+
+  // If cards were supplied without an explicit decks list, allow the default deck ID.
+  if (pixelBlastDecks.length === 0 && Array.isArray(obj.pixelBlastCards)) {
+    validDeckIds.add(DEFAULT_PIXEL_BLAST_DECK_ID);
+  }
+
+  const maxBackupPbCards = MAX_PIXEL_BLAST_DECKS * MAX_PIXEL_BLAST_CARDS;
+  const pixelBlastCards: WorkspaceBackupPixelBlastCard[] = [];
+  const seenCardIds = new Set<string>();
+  if (Array.isArray(obj.pixelBlastCards)) {
+    const cardSlice = obj.pixelBlastCards.slice(0, maxBackupPbCards);
+    if (obj.pixelBlastCards.length > maxBackupPbCards) {
+      skippedEntries += obj.pixelBlastCards.length - maxBackupPbCards;
+    }
+    for (let i = 0; i < cardSlice.length; i += 1) {
+      const cRaw = cardSlice[i];
+      if (!cRaw || typeof cRaw !== 'object' || Array.isArray(cRaw)) {
+        skippedEntries += 1;
+        continue;
+      }
+      const rec = cRaw as Record<string, unknown>;
+      const rawId = typeof rec.id === 'string' ? rec.id.trim() : '';
+      if (!isValidPixelBlastCardId(rawId) || seenCardIds.has(rawId)) {
+        skippedEntries += 1;
+        continue;
+      }
+      const deckId = normalizePixelBlastDeckId(rec.deckId);
+      if (!validDeckIds.has(deckId)) {
+        skippedEntries += 1;
+        continue;
+      }
+      seenCardIds.add(rawId);
+      const title = String(rec.title || 'Untitled Image').trim().slice(0, 120) || 'Untitled Image';
+      const sourceLabel = String(rec.sourceLabel || 'Uploaded Image').trim().slice(0, 80) || 'Uploaded Image';
+      const filename = String(rec.filename || 'image.jpg').trim().slice(0, 180) || 'image.jpg';
+      const mimeType = normalizeSafePixelBlastMime(rec.mimeType, filename) || '';
+      const externalUrl = isSafePixelBlastExternalUrl(rec.externalUrl) ? rec.externalUrl.trim() : '';
+      const width =
+        typeof rec.width === 'number' && Number.isFinite(rec.width) && rec.width > 0
+          ? Math.round(rec.width)
+          : undefined;
+      const height =
+        typeof rec.height === 'number' && Number.isFinite(rec.height) && rec.height > 0
+          ? Math.round(rec.height)
+          : undefined;
+      const sortOrder =
+        typeof rec.sortOrder === 'number' && Number.isFinite(rec.sortOrder) && rec.sortOrder >= 0
+          ? Math.round(rec.sortOrder)
+          : i;
+      const createdAt =
+        typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) && rec.createdAt > 0
+          ? Math.round(rec.createdAt)
+          : Date.now();
+      pixelBlastCards.push({
+        id: rawId,
+        deckId,
+        title,
+        sourceLabel,
+        sourceKind: sanitizePixelBlastSourceKind(rec.sourceKind),
+        filename,
+        mimeType,
+        externalUrl,
+        ...(width ? { width } : {}),
+        ...(height ? { height } : {}),
+        sortOrder,
+        createdAt,
+        hasImageBlob: Boolean(rec.hasImageBlob),
+      });
+    }
+  }
+
+  return {
+    settings,
+    galleryMeta,
+    albums,
+    albumItems,
+    hasPixelBlastScope,
+    pixelBlastDecks,
+    pixelBlastCards,
+    skippedEntries,
+  };
 }
 
 export const MAX_PIXEL_BLAST_CARD_BYTES = 10 * 1024 * 1024; // 10 MB per image card
@@ -653,6 +831,55 @@ export function classifyGalleryFolderFileMime(
     mimeType: candidate || 'application/octet-stream',
     isInlineSafe,
   };
+}
+
+export const MAX_STUDIO_ASSET_BYTES = 25 * 1024 * 1024; // 25 MB per studio binary asset
+export const MAX_STUDIO_ASSETS_PER_SCOPE = 120;
+export type StudioAssetScope = 'editor' | 'gif' | 'imagegen';
+
+export const VALID_STUDIO_ASSET_SCOPES = new Set<string>(['editor', 'gif', 'imagegen']);
+
+export interface StudioAssetInput {
+  id: string;
+  scope: StudioAssetScope;
+  filename?: string;
+  mimeType?: string;
+  assetBytes: Uint8Array;
+}
+
+export interface StudioAssetSavedMeta {
+  id: string;
+  scope: StudioAssetScope;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  isInlineSafe: boolean;
+  url: string;
+  createdAt: number;
+}
+
+export function isValidStudioAssetScope(raw: unknown): raw is StudioAssetScope {
+  return typeof raw === 'string' && VALID_STUDIO_ASSET_SCOPES.has(raw.trim());
+}
+
+export function isValidStudioAssetId(raw: unknown): raw is string {
+  return isValidGalleryFolderFileId(raw);
+}
+
+export function parseSafeStudioAssetDataUrl(
+  rawUrl: unknown
+): { mimeType: string; bytes: Uint8Array } | null {
+  if (typeof rawUrl !== 'string') return null;
+  const match = rawUrl
+    .trim()
+    .match(/^data:(image\/(?:jpeg|jpg|png|webp|gif|avif));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return null;
+  const rawMime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+  const buf = Buffer.from(match[2], 'base64');
+  if (buf.byteLength === 0 || buf.byteLength > MAX_STUDIO_ASSET_BYTES) {
+    return null;
+  }
+  return { mimeType: rawMime, bytes: new Uint8Array(buf) };
 }
 
 

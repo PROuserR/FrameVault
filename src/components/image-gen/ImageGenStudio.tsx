@@ -200,13 +200,16 @@ import {
   resolveRecommendedModelSettings,
 } from '@/utils/image-gen/imageGenModelPresets';
 import {
+  clearStudioAssetsFromSqlite,
   fetchWorkspaceStateFromSqlite,
+  persistDataUrlAsStudioAsset,
   saveWorkspaceSettingToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
 import {
   SQLITE_KV_KEYS,
   sanitizeImageGenDraftSnapshot,
 } from '@/utils/core/workspacePersistenceLogic';
+import { sanitizeImageGenSessionSnapshot } from '@/utils/core/creativeStudioPersistence';
 
 const InpaintOutpaintCanvas = dynamic(
   () => import('@/components/image-gen/InpaintOutpaintCanvas').then((m) => m.InpaintOutpaintCanvas),
@@ -436,6 +439,39 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const isOnlineBackend = isOnlineImageGenBackend(settings.backend);
   const effectiveTransport = resolveImageGenTransport(settings);
   const hasHydratedDraftRef = useRef(false);
+  const persistedAssetCacheRef = useRef<Map<string, string>>(new Map());
+  const persistedAssetPendingRef = useRef<Set<string>>(new Set());
+  const [sessionPersistVersion, setSessionPersistVersion] = useState(0);
+
+  const resolvePersistableUrl = useCallback(
+    (rawUrl: string | undefined, filename: string, idHint?: string): string => {
+      if (!rawUrl || typeof rawUrl !== 'string') return '';
+      const trimmed = rawUrl.trim();
+      if (!trimmed || trimmed.startsWith('blob:')) return '';
+      if (!trimmed.startsWith('data:')) return trimmed;
+      if (trimmed.length <= 28_000) return trimmed;
+      const cacheKey = `${trimmed.length}:${trimmed.slice(0, 48)}:${trimmed.slice(-32)}`;
+      const cached = persistedAssetCacheRef.current.get(cacheKey);
+      if (cached) return cached;
+
+      if (!persistedAssetPendingRef.current.has(cacheKey)) {
+        persistedAssetPendingRef.current.add(cacheKey);
+        void persistDataUrlAsStudioAsset('imagegen', trimmed, filename, idHint)
+          .then((meta) => {
+            persistedAssetPendingRef.current.delete(cacheKey);
+            if (meta?.url) {
+              persistedAssetCacheRef.current.set(cacheKey, meta.url);
+              setSessionPersistVersion((v) => v + 1);
+            }
+          })
+          .catch(() => {
+            persistedAssetPendingRef.current.delete(cacheKey);
+          });
+      }
+      return '';
+    },
+    []
+  );
 
   useEffect(() => {
     setUiMode(readImageGenUiMode(window.localStorage));
@@ -455,7 +491,97 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
               (s.imageGenPromptHistory as PromptHistoryEntry[]).slice(0, 20)
             );
           }
-          if (s.imageGenDraft && !pendingPromptDraft && !prompt.trim()) {
+
+          const hasIncomingBatch = Boolean(seededBatchImages && seededBatchImages.length > 0);
+          const session = s.imageGenSession
+            ? sanitizeImageGenSessionSnapshot(s.imageGenSession)
+            : null;
+
+          if (session && !pendingPromptDraft) {
+            setPrompt(session.prompt);
+            setNegativePrompt(session.negativePrompt);
+            setSelectedStyleIds(session.selectedStyleIds);
+            setStyleIntensity(session.styleIntensity);
+            setActiveQuickEditId(session.activeQuickEditId);
+            setActiveFamousPresetId(session.activeFamousPresetId);
+            setWidth(session.width);
+            setHeight(session.height);
+            setSteps(session.steps);
+            setCfgScale(session.cfgScale);
+            setSampler(session.sampler);
+            setScheduler(session.scheduler);
+            setSeed(session.seed);
+            setDenoisingStrength(session.denoisingStrength);
+            setBatchCount(session.batchCount);
+
+            if (!seededInitImage && !hasIncomingBatch) {
+              setStudioWorkMode(session.studioWorkMode);
+              setMode(session.mode);
+              setImg2imgSubMode(session.img2imgSubMode);
+              setImg2imgInputMode(session.img2imgInputMode);
+              if (session.initImageDataUrl) {
+                setInitImageDataUrl(session.initImageDataUrl);
+                void measureDataUrlDimensions(session.initImageDataUrl).then((dims) => {
+                  if (!cancelled && dims.width && dims.height) {
+                    setSourceNaturalSize({ width: dims.width, height: dims.height });
+                    const ratioLabel = mapDimensionsToGeminiAspectRatio(dims.width, dims.height);
+                    setMatchedInputLabel(`${dims.width}×${dims.height} (${ratioLabel})`);
+                  }
+                });
+              }
+              setWfBriefPrompt(session.wfBriefPrompt);
+              setWfConsistencyMode(session.wfConsistencyMode);
+              if (session.wfReferenceDataUrl) {
+                setWfReferenceDataUrl(session.wfReferenceDataUrl);
+              }
+            }
+
+            if (session.extraReferences.length > 0) {
+              setExtraReferences(
+                session.extraReferences.map((r) => ({
+                  id: r.id,
+                  label: r.label,
+                  dataUrl: r.dataUrl,
+                  filename: r.label,
+                }))
+              );
+            }
+            if (!hasIncomingBatch && session.batchQueue.length > 0) {
+              setBatchQueue(
+                session.batchQueue.map((b) => ({
+                  id: b.id,
+                  filename: b.filename,
+                  sourceDataUrl: b.sourceDataUrl,
+                  sourceWidth: b.width,
+                  sourceHeight: b.height,
+                  status: 'pending' as const,
+                }))
+              );
+            }
+            if (session.history.length > 0) {
+              setHistory(
+                session.history.map((h) => ({
+                  id: h.id,
+                  dataUrl: h.dataUrl,
+                  width: h.width,
+                  height: h.height,
+                  seed: h.seed,
+                  prompt: h.prompt,
+                  negativePrompt: h.negativePrompt,
+                  model: h.model || settings.model,
+                  backend: (h.backend as ImageGenBackendType) || settings.backend,
+                  steps: h.steps,
+                  cfgScale: h.cfgScale,
+                  sampler: h.sampler,
+                  mode: session.mode,
+                  durationMs: 0,
+                  createdAt: h.createdAt,
+                  ...(h.sourceInitDataUrl ? { sourceInitDataUrl: h.sourceInitDataUrl } : {}),
+                }))
+              );
+              setSelectedArtifactId(session.selectedArtifactId);
+            }
+          } else if (s.imageGenDraft && !pendingPromptDraft && !prompt.trim()) {
             const draft = sanitizeImageGenDraftSnapshot(s.imageGenDraft);
             if (draft) {
               setMode(draft.mode);
@@ -488,7 +614,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
 
   useEffect(() => {
     if (!hasHydratedDraftRef.current) return;
-    const snapshot = sanitizeImageGenDraftSnapshot({
+    const draftSnapshot = sanitizeImageGenDraftSnapshot({
       mode,
       img2imgSubMode,
       prompt,
@@ -503,22 +629,117 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
       batchCount,
       updatedAt: Date.now(),
     });
-    if (snapshot) {
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenDraft, snapshot, 350, 900);
+    if (draftSnapshot) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenDraft, draftSnapshot, 350, 900);
+    }
+
+    const sessionSnapshot = sanitizeImageGenSessionSnapshot({
+      studioWorkMode,
+      mode,
+      img2imgSubMode,
+      img2imgInputMode,
+      prompt,
+      negativePrompt,
+      selectedStyleIds,
+      styleIntensity,
+      activeQuickEditId,
+      activeFamousPresetId,
+      width,
+      height,
+      steps,
+      cfgScale,
+      sampler,
+      scheduler,
+      seed,
+      denoisingStrength,
+      batchCount,
+      initImageDataUrl: resolvePersistableUrl(initImageDataUrl, 'init-reference.png'),
+      extraReferences: extraReferences
+        .slice(0, 6)
+        .map((r) => ({
+          id: r.id,
+          dataUrl: resolvePersistableUrl(r.dataUrl, r.filename || `${r.label}.png`, r.id),
+          label: r.label,
+          role: r.label,
+        }))
+        .filter((r) => Boolean(r.dataUrl)),
+      batchQueue: batchQueue
+        .slice(0, 40)
+        .map((b) => ({
+          id: b.id,
+          filename: b.filename,
+          sourceDataUrl: resolvePersistableUrl(b.sourceDataUrl, b.filename, b.id),
+          width: b.sourceWidth,
+          height: b.sourceHeight,
+        }))
+        .filter((b) => Boolean(b.sourceDataUrl)),
+      wfBriefPrompt,
+      wfConsistencyMode,
+      wfReferenceDataUrl: resolvePersistableUrl(wfReferenceDataUrl, 'workflow-reference.png'),
+      history: history
+        .slice(0, 10)
+        .map((h) => ({
+          id: h.id,
+          dataUrl: resolvePersistableUrl(h.dataUrl, `${h.id}.png`, h.id),
+          prompt: h.rawPrompt || h.prompt,
+          negativePrompt: h.negativePrompt,
+          backend: h.backend,
+          model: h.model,
+          width: h.width,
+          height: h.height,
+          seed: h.seed,
+          steps: h.steps,
+          cfgScale: h.cfgScale,
+          sampler: h.sampler,
+          createdAt: h.createdAt,
+          filename: `${h.id}.png`,
+          ...(h.sourceInitDataUrl
+            ? {
+                sourceInitDataUrl: resolvePersistableUrl(
+                  h.sourceInitDataUrl,
+                  `${h.id}-source.png`
+                ),
+              }
+            : {}),
+        }))
+        .filter((h) => Boolean(h.dataUrl)),
+      selectedArtifactId,
+      updatedAt: Date.now(),
+    });
+
+    if (sessionSnapshot) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenSession, sessionSnapshot, 350, 900);
     }
   }, [
+    studioWorkMode,
     mode,
     img2imgSubMode,
+    img2imgInputMode,
     prompt,
     negativePrompt,
+    selectedStyleIds,
+    styleIntensity,
+    activeQuickEditId,
+    activeFamousPresetId,
     width,
     height,
     steps,
     cfgScale,
     sampler,
     scheduler,
+    seed,
     denoisingStrength,
     batchCount,
+    initImageDataUrl,
+    extraReferences,
+    batchQueue,
+    wfBriefPrompt,
+    wfConsistencyMode,
+    wfReferenceDataUrl,
+    history,
+    selectedArtifactId,
+    sessionPersistVersion,
+    resolvePersistableUrl,
   ]);
 
   useEffect(() => {
@@ -1559,6 +1780,22 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     promptAbortRef.current = controller;
 
     try {
+      const resolvedPrimaryUrl = primaryPreviewUrl
+        ? primaryPreviewUrl.startsWith('data:')
+          ? primaryPreviewUrl
+          : await ensureImageDataUrlInBrowser(primaryPreviewUrl, 4096)
+        : undefined;
+      const resolvedExtraRefs =
+        mode === 'img2img' && extraReferences.length > 0
+          ? await Promise.all(
+              extraReferences.map(async (ref) => ({
+                ...ref,
+                dataUrl: ref.dataUrl.startsWith('data:')
+                  ? ref.dataUrl
+                  : await ensureImageDataUrlInBrowser(ref.dataUrl, 4096),
+              }))
+            )
+          : undefined;
       const activeBackendMeta = IMAGE_GEN_BACKEND_PRESETS.find((b) => b.id === settings.backend);
       const res = await runPromptArchitectWithLlm(llmSettings, {
         action: effectiveAction,
@@ -1568,8 +1805,8 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         intensity: styleIntensity,
         mode,
         targetBackendLabel: activeBackendMeta?.label || settings.backend,
-        initImageDataUrl: primaryPreviewUrl || undefined,
-        extraReferences: mode === 'img2img' ? extraReferences : undefined,
+        initImageDataUrl: resolvedPrimaryUrl,
+        extraReferences: resolvedExtraRefs,
         signal: controller.signal,
         onStatus: setPromptEnhanceStatus,
       });
@@ -1807,7 +2044,27 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     abortRef.current = controller;
 
     try {
-      const results = await generateImagesWithLocalBackend(settings, payload.reqParams, {
+      const resolvedInit = payload.reqParams.initImageDataUrl
+        ? payload.reqParams.initImageDataUrl.startsWith('data:')
+          ? payload.reqParams.initImageDataUrl
+          : await ensureImageDataUrlInBrowser(payload.reqParams.initImageDataUrl, 4096)
+        : undefined;
+      const resolvedExtraRefs = payload.reqParams.extraReferences?.length
+        ? await Promise.all(
+            payload.reqParams.extraReferences.map(async (ref) => ({
+              ...ref,
+              dataUrl: ref.dataUrl.startsWith('data:')
+                ? ref.dataUrl
+                : await ensureImageDataUrlInBrowser(ref.dataUrl, 4096),
+            }))
+          )
+        : undefined;
+      const resolvedParams: ImageGenRequestParams = {
+        ...payload.reqParams,
+        ...(resolvedInit ? { initImageDataUrl: resolvedInit } : {}),
+        ...(resolvedExtraRefs ? { extraReferences: resolvedExtraRefs } : {}),
+      };
+      const results = await generateImagesWithLocalBackend(settings, resolvedParams, {
         signal: controller.signal,
         onStatus: setGenStatus,
         onProgress: setGenProgress,
@@ -1955,8 +2212,22 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
           setSelectedArtifactId(artifact.id);
         },
         processItem: async (item, itemIndex, signal) => {
+          const resolvedSourceDataUrl = item.sourceDataUrl.startsWith('data:')
+            ? item.sourceDataUrl
+            : await ensureImageDataUrlInBrowser(item.sourceDataUrl, 4096);
+          const resolvedExtraRefs =
+            extraReferences.length > 0
+              ? await Promise.all(
+                  extraReferences.map(async (ref) => ({
+                    ...ref,
+                    dataUrl: ref.dataUrl.startsWith('data:')
+                      ? ref.dataUrl
+                      : await ensureImageDataUrlInBrowser(ref.dataUrl, 4096),
+                  }))
+                )
+              : undefined;
           const reqParams = buildBatchItemRequestParams({
-            item,
+            item: { ...item, sourceDataUrl: resolvedSourceDataUrl },
             prompt: effectivePrompt,
             negativePrompt: effectiveNegative,
             fallbackWidth: width,
@@ -1971,7 +2242,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             denoisingStrength,
             isOnlineBackend,
             geminiImageSize: settings.geminiImageSize,
-            extraReferences: extraReferences.length > 0 ? extraReferences : undefined,
+            extraReferences: resolvedExtraRefs,
           });
 
           const outputs = await generateImagesWithLocalBackend(settings, reqParams, {
@@ -2227,6 +2498,26 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     let errCount = 0;
 
     try {
+      const resolvedWfRefDataUrl = wfReferenceDataUrl
+        ? wfReferenceDataUrl.startsWith('data:')
+          ? wfReferenceDataUrl
+          : await ensureImageDataUrlInBrowser(wfReferenceDataUrl, 4096)
+        : undefined;
+      if (liveAnchorUrl && !liveAnchorUrl.startsWith('data:')) {
+        liveAnchorUrl = await ensureImageDataUrlInBrowser(liveAnchorUrl, 4096);
+      }
+      const resolvedExtraRefs =
+        extraReferences.length > 0
+          ? await Promise.all(
+              extraReferences.map(async (ref) => ({
+                ...ref,
+                dataUrl: ref.dataUrl.startsWith('data:')
+                  ? ref.dataUrl
+                  : await ensureImageDataUrlInBrowser(ref.dataUrl, 4096),
+              }))
+            )
+          : undefined;
+
       for (let qIdx = 0; qIdx < queue.length; qIdx++) {
         if (controller.signal.aborted) break;
         const slot = queue[qIdx];
@@ -2246,9 +2537,9 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
           const reqParams = buildWorkflowStepRequestParams({
             item: slot,
             consistencyMode: effectiveMode,
-            referenceImageDataUrl: wfReferenceDataUrl || undefined,
+            referenceImageDataUrl: resolvedWfRefDataUrl,
             anchorOutputDataUrl: liveAnchorUrl || undefined,
-            extraReferences: extraReferences.length > 0 ? extraReferences : undefined,
+            extraReferences: resolvedExtraRefs,
             settings,
             steps,
             cfgScale,
@@ -2524,7 +2815,10 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const handleClearHistory = useCallback(() => {
     setHistory([]);
     setSelectedArtifactId(null);
-  }, []);
+    if (!initImageDataUrl && extraReferences.length === 0 && batchQueue.length === 0 && !wfReferenceDataUrl) {
+      void clearStudioAssetsFromSqlite('imagegen');
+    }
+  }, [initImageDataUrl, extraReferences.length, batchQueue.length, wfReferenceDataUrl]);
 
   const supportsSampler =
     settings.backend === 'a1111' ||

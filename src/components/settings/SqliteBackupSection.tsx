@@ -113,10 +113,16 @@ export const SqliteBackupSection: React.FC<SqliteBackupSectionProps> = ({
           : 0;
       const albumCount = Array.isArray(obj.albums) ? obj.albums.length : 0;
       const itemCount = Array.isArray(obj.albumItems) ? obj.albumItems.length : 0;
+      const pbDeckCount = Array.isArray(obj.pixelBlastDecks) ? obj.pixelBlastDecks.length : 0;
+      const pbCardCount = Array.isArray(obj.pixelBlastCards) ? obj.pixelBlastCards.length : 0;
+      const hasPbScope =
+        Array.isArray(obj.pixelBlastDecks) || Array.isArray(obj.pixelBlastCards);
       setPendingRestoreFile({
         name: file.name,
         payload: parsed,
-        summary: `${settingsCount} settings · ${metaCount} metadata · ${albumCount} albums · ${itemCount} album items`,
+        summary: `${settingsCount} settings · ${metaCount} metadata · ${albumCount} albums (${itemCount} items)${
+          hasPbScope ? ` · ${pbDeckCount} decks (${pbCardCount} cards)` : ''
+        }`,
       });
     } catch (err) {
       setPendingRestoreFile(null);
@@ -138,7 +144,11 @@ export const SqliteBackupSection: React.FC<SqliteBackupSectionProps> = ({
       );
       setStats(nextStats);
       setPendingRestoreFile(null);
-      const summary = `Restored (${result.mode}): ${result.restoredSettings} settings, ${result.restoredMeta} metadata, ${result.restoredAlbums} albums, ${result.restoredAlbumItems} items${
+      const pbSummary =
+        result.restoredPixelBlastDecks > 0 || result.restoredPixelBlastCards > 0
+          ? `, ${result.restoredPixelBlastDecks} decks (${result.restoredPixelBlastCards} cards)`
+          : '';
+      const summary = `Restored (${result.mode}): ${result.restoredSettings} settings, ${result.restoredMeta} metadata, ${result.restoredAlbums} albums, ${result.restoredAlbumItems} items${pbSummary}${
         result.skippedEntries > 0 ? ` (${result.skippedEntries} skipped)` : ''
       }.`;
       setStatusMessage({ tone: 'ok', text: summary });
@@ -155,6 +165,7 @@ export const SqliteBackupSection: React.FC<SqliteBackupSectionProps> = ({
 
   return (
     <div
+      id="settings-section-backup"
       data-testid="sqlite-backup-section"
       className="border border-[var(--fv-border)] rounded-xl p-4 bg-[#F6F6F4]/60 dark:bg-[#0D0D10]/70 space-y-4"
     >
@@ -167,7 +178,7 @@ export const SqliteBackupSection: React.FC<SqliteBackupSectionProps> = ({
             </h3>
           </div>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            Export or restore your local SQLite settings, stars, ratings, tags, and virtual albums as a non-secret JSON snapshot.
+            Export or restore your local SQLite settings, stars, ratings, tags, virtual albums, and Pixel Blast deck metadata as a compact non-secret JSON snapshot.
           </p>
         </div>
 
@@ -217,24 +228,53 @@ export const SqliteBackupSection: React.FC<SqliteBackupSectionProps> = ({
       </div>
 
       {/* Stats Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         {[
-          { label: 'DB Size', value: stats ? formatBytesCompact(stats.dbSizeBytes) : '—' },
-          { label: 'Settings', value: stats ? String(stats.settingsCount) : '—' },
-          { label: 'Albums', value: stats ? String(stats.albumsCount) : '—' },
-          { label: 'Album Items', value: stats ? String(stats.albumItemsCount) : '—' },
-          { label: 'Tagged / ★', value: stats ? `${stats.taggedCount} / ${stats.starredCount}` : '—' },
-        ].map((metric, index) => (
+          {
+            label: 'DB Size',
+            value: stats ? formatBytesCompact(stats.dbSizeBytes) : '—',
+            title: stats?.dbPath || 'data/framevault.sqlite',
+          },
+          {
+            label: 'Settings',
+            value: stats ? String(stats.settingsCount) : '—',
+          },
+          {
+            label: 'Albums / Items',
+            value: stats ? `${stats.albumsCount} / ${stats.albumItemsCount}` : '—',
+          },
+          {
+            label: 'Pixel Blast',
+            value: stats ? `${stats.pixelBlastDecksCount}d · ${stats.pixelBlastCardsCount}c` : '—',
+            title: stats
+              ? `${stats.pixelBlastDecksCount} decks · ${stats.pixelBlastCardsCount} cards (${formatBytesCompact(stats.pixelBlastCacheBytes)} image blobs)`
+              : undefined,
+          },
+          {
+            label: 'Media Cache',
+            value: stats
+              ? formatBytesCompact(
+                  stats.galleryCacheBytes + stats.pixelBlastCacheBytes + stats.studioAssetsBytes
+                )
+              : '—',
+            title: stats
+              ? `Gallery: ${stats.galleryCacheFiles} files (${formatBytesCompact(stats.galleryCacheBytes)}) · Pixel Blast: ${formatBytesCompact(stats.pixelBlastCacheBytes)} · Studios: ${stats.studioAssetsCount} files (${formatBytesCompact(stats.studioAssetsBytes)})`
+              : undefined,
+          },
+          {
+            label: 'Tagged / ★',
+            value: stats ? `${stats.taggedCount} / ${stats.starredCount}` : '—',
+          },
+        ].map((metric) => (
           <div
             key={metric.label}
-            className={`rounded-lg border border-[var(--fv-border)] bg-white dark:bg-[#141418] px-3 py-2 ${
-              index === 4 ? 'col-span-2 sm:col-span-1' : ''
-            }`}
+            title={metric.title}
+            className="rounded-lg border border-[var(--fv-border)] bg-white dark:bg-[#141418] px-3 py-2"
           >
-            <div className="text-[10px] uppercase tracking-wider font-semibold text-zinc-500 dark:text-zinc-400">
+            <div className="text-[10px] uppercase tracking-wider font-semibold text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
               {metric.label}
             </div>
-            <div className="text-sm font-bold font-mono tabular-nums text-[#111113] dark:text-[#F4F4F6] mt-0.5">
+            <div className="text-sm font-bold font-mono tabular-nums text-[#111113] dark:text-[#F4F4F6] mt-0.5 whitespace-nowrap">
               {metric.value}
             </div>
           </div>

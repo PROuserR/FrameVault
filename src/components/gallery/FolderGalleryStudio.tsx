@@ -167,6 +167,7 @@ import {
   sanitizeLocalGallerySessionSnapshot,
 } from '@/utils/core/workspacePersistenceLogic';
 import {
+  GALLERY_CACHE_CLEARED_EVENT,
   clearGalleryFolderFilesFromSqlite,
   deleteWorkspaceSettingsFromSqlite,
   fetchWorkspaceStateFromSqlite,
@@ -1012,7 +1013,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     }
   };
 
-  const handleClearGallery = () => {
+  const resetGalleryUiState = useCallback(() => {
     ingestGenerationRef.current += 1;
     faceScanAbortRef.current?.abort();
     revokeStoredObjectUrls();
@@ -1037,8 +1038,22 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     setFaceScanStatus({ isScanning: false, scanned: 0, total: 0, error: null });
     setVisibleLimit(60);
     deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGallerySession]);
+  }, [revokeStoredObjectUrls]);
+
+  const handleClearGallery = () => {
+    resetGalleryUiState();
     void clearGalleryFolderFilesFromSqlite();
   };
+
+  useEffect(() => {
+    const handleExternalClear = () => {
+      resetGalleryUiState();
+    };
+    window.addEventListener(GALLERY_CACHE_CLEARED_EVENT, handleExternalClear);
+    return () => {
+      window.removeEventListener(GALLERY_CACHE_CLEARED_EVENT, handleExternalClear);
+    };
+  }, [resetGalleryUiState]);
 
   const handleToggleStar = useCallback((id: string) => {
     const target = itemsRef.current.find((item) => item.id === id);

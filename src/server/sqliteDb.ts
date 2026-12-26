@@ -37,6 +37,8 @@ import {
   MAX_PIXEL_BLAST_CARD_BYTES,
   MAX_PIXEL_BLAST_DECKS,
   MAX_SEARCH_LIMIT,
+  MAX_STUDIO_ASSETS_PER_SCOPE,
+  MAX_STUDIO_ASSET_BYTES,
   classifyGalleryFolderFileMime,
   escapeLikePattern,
   isSafePixelBlastExternalUrl,
@@ -44,6 +46,8 @@ import {
   isValidKvKey,
   isValidPixelBlastCardId,
   isValidPixelBlastDeckId,
+  isValidStudioAssetId,
+  isValidStudioAssetScope,
   normalizePixelBlastDeckId,
   normalizeSafePixelBlastMime,
   sanitizeAlbumColor,
@@ -62,14 +66,20 @@ import {
   type AlbumItemInput,
   type AlbumItemRecord,
   type BackupRestoreMode,
+  type GalleryFolderCacheStats,
   type GalleryFolderFileInput,
   type GalleryFolderFileSavedMeta,
   type GalleryMetaEntryInput,
   type PixelBlastDeckRecord,
   type PixelBlastSavedCardInput,
   type PixelBlastSavedCardMeta,
+  type StudioAssetInput,
+  type StudioAssetSavedMeta,
+  type StudioAssetScope,
   type VirtualAlbumRecord,
   type WorkspaceBackupPayload,
+  type WorkspaceBackupPixelBlastCard,
+  type WorkspaceBackupPixelBlastDeck,
   type WorkspaceBackupRestoreResult,
   type WorkspaceSearchResult,
   type WorkspaceStorageStats,
@@ -79,6 +89,7 @@ export type {
   AlbumItemInput,
   AlbumItemRecord,
   BackupRestoreMode,
+  GalleryFolderCacheStats,
   GalleryFolderFileInput,
   GalleryFolderFileSavedMeta,
   GalleryMetaEntryInput,
@@ -87,6 +98,8 @@ export type {
   PixelBlastSavedCardMeta,
   VirtualAlbumRecord,
   WorkspaceBackupPayload,
+  WorkspaceBackupPixelBlastCard,
+  WorkspaceBackupPixelBlastDeck,
   WorkspaceBackupRestoreResult,
   WorkspaceSearchResult,
   WorkspaceStorageStats,
@@ -160,10 +173,20 @@ export interface SqliteStore {
     entries: GalleryFolderFileInput[],
     replaceExisting?: boolean
   ) => GalleryFolderFileSavedMeta[];
+  getGalleryFolderCacheStats: () => GalleryFolderCacheStats;
   clearGalleryFolderFiles: () => number;
   getGalleryFolderFileBinary: (
     id: string
   ) => { mimeType: string; bytes: Uint8Array; filename: string; isInlineSafe: boolean } | null;
+  saveStudioAssets: (
+    scope: StudioAssetScope,
+    entries: StudioAssetInput[],
+    replaceScope?: boolean
+  ) => StudioAssetSavedMeta[];
+  clearStudioAssets: (scope: StudioAssetScope) => number;
+  getStudioAssetBinary: (
+    id: string
+  ) => { mimeType: string; bytes: Uint8Array; filename: string; isInlineSafe: boolean; scope: StudioAssetScope } | null;
   close: () => void;
 }
 
@@ -284,6 +307,19 @@ CREATE TABLE IF NOT EXISTS gallery_folder_files (
 );
 
 CREATE INDEX IF NOT EXISTS idx_gallery_folder_files_created ON gallery_folder_files(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS studio_assets (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  filename TEXT NOT NULL DEFAULT 'asset.png',
+  mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  is_inline_safe INTEGER NOT NULL DEFAULT 0,
+  asset_bytes BLOB NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_studio_assets_scope_created ON studio_assets(scope, created_at DESC);
 `;
 
 export function createSqliteStore(dbPath: string): SqliteStore {
@@ -996,6 +1032,16 @@ export function createSqliteStore(dbPath: string): SqliteStore {
       const taggedRow = db.prepare("SELECT COUNT(*) AS c FROM gallery_metadata WHERE tags_json != '[]' AND tags_json != ''").get() as { c: number } | undefined;
       const albumsRow = db.prepare('SELECT COUNT(*) AS c FROM virtual_albums').get() as { c: number } | undefined;
       const itemsRow = db.prepare('SELECT COUNT(*) AS c FROM album_items').get() as { c: number } | undefined;
+      const galleryCacheRow = db
+        .prepare('SELECT COUNT(*) AS c, COALESCE(SUM(size_bytes), 0) AS bytes FROM gallery_folder_files')
+        .get() as { c: number; bytes: number } | undefined;
+      const pbDecksRow = db.prepare('SELECT COUNT(*) AS c FROM pixel_blast_decks').get() as { c: number } | undefined;
+      const pbCardsRow = db
+        .prepare('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(image_bytes)), 0) AS bytes FROM pixel_blast_cards')
+        .get() as { c: number; bytes: number } | undefined;
+      const studioAssetsRow = db
+        .prepare('SELECT COUNT(*) AS c, COALESCE(SUM(size_bytes), 0) AS bytes FROM studio_assets')
+        .get() as { c: number; bytes: number } | undefined;
       return {
         dbPath: isMemory ? ':memory:' : 'data/framevault.sqlite',
         dbSizeBytes,
@@ -1005,6 +1051,13 @@ export function createSqliteStore(dbPath: string): SqliteStore {
         albumItemsCount: Number(itemsRow?.c || 0),
         taggedCount: Number(taggedRow?.c || 0),
         starredCount: Number(starredRow?.c || 0),
+        galleryCacheFiles: Number(galleryCacheRow?.c || 0),
+        galleryCacheBytes: Number(galleryCacheRow?.bytes || 0),
+        pixelBlastDecksCount: Number(pbDecksRow?.c || 0),
+        pixelBlastCardsCount: Number(pbCardsRow?.c || 0),
+        pixelBlastCacheBytes: Number(pbCardsRow?.bytes || 0),
+        studioAssetsCount: Number(studioAssetsRow?.c || 0),
+        studioAssetsBytes: Number(studioAssetsRow?.bytes || 0),
       };
     },
 
@@ -1095,6 +1148,86 @@ export function createSqliteStore(dbPath: string): SqliteStore {
         addedAt: Number(row.added_at) || 0,
       }));
 
+      const pixelBlastDecks: WorkspaceBackupPixelBlastDeck[] = (
+        db
+          .prepare(
+            'SELECT id, name, sort_order, created_at, updated_at FROM pixel_blast_decks ORDER BY sort_order ASC, created_at ASC'
+          )
+          .all() as Array<{
+          id: string;
+          name: string;
+          sort_order: number;
+          created_at: number;
+          updated_at: number;
+        }>
+      ).map((row) => ({
+        id: row.id,
+        name: row.name,
+        sortOrder: Number(row.sort_order) || 0,
+        createdAt: Number(row.created_at) || 0,
+        updatedAt: Number(row.updated_at) || 0,
+      }));
+
+      // Export Pixel Blast card metadata only (never binary blobs) to keep JSON backups fast and compact.
+      const pixelBlastCards: WorkspaceBackupPixelBlastCard[] = (
+        db
+          .prepare(`
+            SELECT
+              id,
+              deck_id,
+              title,
+              source_label,
+              source_kind,
+              filename,
+              mime_type,
+              external_url,
+              width,
+              height,
+              sort_order,
+              created_at,
+              (image_bytes IS NOT NULL AND length(image_bytes) > 0) AS has_blob
+            FROM pixel_blast_cards
+            ORDER BY deck_id ASC, sort_order ASC, created_at DESC
+          `)
+          .all() as Array<{
+          id: string;
+          deck_id: string;
+          title: string;
+          source_label: string;
+          source_kind: string;
+          filename: string;
+          mime_type: string;
+          external_url: string;
+          width: number | null;
+          height: number | null;
+          sort_order: number;
+          created_at: number;
+          has_blob: number;
+        }>
+      ).map((row) => {
+        const sourceKind: WorkspaceBackupPixelBlastCard['sourceKind'] =
+          row.source_kind === 'curated' ||
+          row.source_kind === 'capture' ||
+          row.source_kind === 'tray'
+            ? row.source_kind
+            : 'upload';
+        return {
+          id: row.id,
+          deckId: normalizePixelBlastDeckId(row.deck_id),
+          title: row.title,
+          sourceLabel: row.source_label || 'Uploaded Image',
+          sourceKind,
+          filename: row.filename || 'image.jpg',
+          mimeType: row.mime_type || '',
+          externalUrl: row.external_url || '',
+          ...(typeof row.width === 'number' && row.width > 0 ? { width: row.width } : {}),
+          ...(typeof row.height === 'number' && row.height > 0 ? { height: row.height } : {}),
+          sortOrder: Number(row.sort_order) || 0,
+          createdAt: Number(row.created_at) || 0,
+          hasImageBlob: row.has_blob === 1,
+        };
+      });
+
       return {
         version: 1,
         app: 'FrameVault',
@@ -1103,6 +1236,8 @@ export function createSqliteStore(dbPath: string): SqliteStore {
         galleryMeta,
         albums,
         albumItems,
+        pixelBlastDecks,
+        pixelBlastCards,
       };
     },
 
@@ -1121,6 +1256,37 @@ export function createSqliteStore(dbPath: string): SqliteStore {
           description = excluded.description,
           color = excluded.color,
           updated_at = excluded.updated_at
+      `);
+
+      const upsertPbDeckStmt = db.prepare(`
+        INSERT INTO pixel_blast_decks (id, name, sort_order, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          sort_order = excluded.sort_order,
+          updated_at = excluded.updated_at
+      `);
+      const upsertPbCardMetaStmt = db.prepare(`
+        INSERT INTO pixel_blast_cards (
+          id, deck_id, title, source_label, source_kind, filename,
+          mime_type, image_bytes, external_url, width, height, sort_order, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          deck_id = excluded.deck_id,
+          title = excluded.title,
+          source_label = excluded.source_label,
+          source_kind = excluded.source_kind,
+          filename = excluded.filename,
+          mime_type = CASE
+            WHEN pixel_blast_cards.image_bytes IS NOT NULL AND length(pixel_blast_cards.image_bytes) > 0
+              THEN pixel_blast_cards.mime_type
+            ELSE excluded.mime_type
+          END,
+          external_url = excluded.external_url,
+          width = COALESCE(excluded.width, pixel_blast_cards.width),
+          height = COALESCE(excluded.height, pixel_blast_cards.height),
+          sort_order = excluded.sort_order
       `);
 
       db.exec('BEGIN');
@@ -1174,6 +1340,73 @@ export function createSqliteStore(dbPath: string): SqliteStore {
           );
         }
 
+        if (clean.hasPixelBlastScope) {
+          // Preserve existing local image blobs for matching card IDs so restoring metadata never silently erases cached images.
+          const preservedBlobs = new Map<string, { mimeType: string; bytes: Uint8Array }>();
+          if (restoreMode === 'replace') {
+            const incomingIds = new Set(clean.pixelBlastCards.map((c) => c.id));
+            if (incomingIds.size > 0) {
+              const existingBlobRows = db
+                .prepare(
+                  'SELECT id, mime_type, image_bytes FROM pixel_blast_cards WHERE image_bytes IS NOT NULL AND length(image_bytes) > 0'
+                )
+                .all() as Array<{ id: string; mime_type: string; image_bytes: Uint8Array }>;
+              for (const row of existingBlobRows) {
+                if (incomingIds.has(row.id) && row.image_bytes && row.image_bytes.byteLength > 0) {
+                  preservedBlobs.set(row.id, {
+                    mimeType: row.mime_type || '',
+                    bytes: new Uint8Array(row.image_bytes),
+                  });
+                }
+              }
+            }
+            db.exec('DELETE FROM pixel_blast_cards;');
+            db.exec('DELETE FROM pixel_blast_decks;');
+          }
+
+          if (clean.pixelBlastDecks.length > 0) {
+            for (const deck of clean.pixelBlastDecks) {
+              upsertPbDeckStmt.run(
+                deck.id,
+                deck.name,
+                deck.sortOrder,
+                deck.createdAt || now,
+                deck.updatedAt || now
+              );
+            }
+          } else {
+            // Ensure at least the default deck exists when replacing or inserting cards without an explicit decks list.
+            db.prepare(
+              'INSERT OR IGNORE INTO pixel_blast_decks (id, name, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?)'
+            ).run(
+              DEFAULT_PIXEL_BLAST_DECK_ID,
+              DEFAULT_PIXEL_BLAST_DECK_NAME,
+              0,
+              now,
+              now
+            );
+          }
+
+          for (const card of clean.pixelBlastCards) {
+            const preserved = preservedBlobs.get(card.id) || null;
+            upsertPbCardMetaStmt.run(
+              card.id,
+              card.deckId,
+              card.title,
+              card.sourceLabel,
+              card.sourceKind,
+              card.filename,
+              preserved?.mimeType || card.mimeType,
+              preserved?.bytes ?? null,
+              card.externalUrl,
+              card.width ?? null,
+              card.height ?? null,
+              card.sortOrder,
+              card.createdAt || now
+            );
+          }
+        }
+
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
@@ -1186,6 +1419,8 @@ export function createSqliteStore(dbPath: string): SqliteStore {
         restoredMeta: clean.galleryMeta.length,
         restoredAlbums: clean.albums.length,
         restoredAlbumItems: clean.albumItems.length,
+        restoredPixelBlastDecks: clean.hasPixelBlastScope ? clean.pixelBlastDecks.length : 0,
+        restoredPixelBlastCards: clean.hasPixelBlastScope ? clean.pixelBlastCards.length : 0,
         skippedEntries: clean.skippedEntries,
       };
     },
@@ -2022,6 +2257,16 @@ export function createSqliteStore(dbPath: string): SqliteStore {
       }));
     },
 
+    getGalleryFolderCacheStats() {
+      const row = db
+        .prepare('SELECT COUNT(*) AS c, COALESCE(SUM(size_bytes), 0) AS bytes FROM gallery_folder_files')
+        .get() as { c: number; bytes: number } | undefined;
+      return {
+        fileCount: Number(row?.c || 0),
+        totalBytes: Number(row?.bytes || 0),
+      };
+    },
+
     clearGalleryFolderFiles() {
       const result = db.prepare('DELETE FROM gallery_folder_files').run();
       return Number(result.changes || 0);
@@ -2048,6 +2293,151 @@ export function createSqliteStore(dbPath: string): SqliteStore {
         mimeType: isInlineSafe ? classified.mimeType : 'application/octet-stream',
         bytes: row.file_bytes,
         filename: row.filename || 'file',
+        isInlineSafe,
+      };
+    },
+
+    saveStudioAssets(scope, entries, replaceScope = false) {
+      if (!isValidStudioAssetScope(scope)) {
+        throw new SqliteAuthError('Invalid studio asset scope.', 400);
+      }
+      if (!Array.isArray(entries) || entries.length === 0) {
+        return [];
+      }
+
+      const now = Date.now();
+      const validated: Array<{
+        id: string;
+        scope: StudioAssetScope;
+        filename: string;
+        mimeType: string;
+        assetBytes: Uint8Array;
+        sizeBytes: number;
+        isInlineSafe: boolean;
+      }> = [];
+
+      for (const raw of entries.slice(0, MAX_STUDIO_ASSETS_PER_SCOPE)) {
+        if (!isValidStudioAssetId(raw?.id)) {
+          throw new SqliteAuthError('Invalid studio asset ID.', 400);
+        }
+        if (!raw.assetBytes || raw.assetBytes.byteLength === 0) {
+          continue;
+        }
+        if (raw.assetBytes.byteLength > MAX_STUDIO_ASSET_BYTES) {
+          throw new SqliteAuthError('Studio asset exceeds the 25 MB per-file storage limit.', 413);
+        }
+        const filename = String(raw.filename || 'asset.png').trim().slice(0, 220) || 'asset.png';
+        const { mimeType, isInlineSafe } = classifyGalleryFolderFileMime(raw.mimeType, filename);
+        validated.push({
+          id: raw.id.trim(),
+          scope,
+          filename,
+          mimeType,
+          assetBytes: raw.assetBytes,
+          sizeBytes: raw.assetBytes.byteLength,
+          isInlineSafe,
+        });
+      }
+
+      if (validated.length === 0) {
+        return [];
+      }
+
+      const upsertStmt = db.prepare(`
+        INSERT INTO studio_assets (
+          id, scope, filename, mime_type, size_bytes, is_inline_safe, asset_bytes, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          scope = excluded.scope,
+          filename = excluded.filename,
+          mime_type = excluded.mime_type,
+          size_bytes = excluded.size_bytes,
+          is_inline_safe = excluded.is_inline_safe,
+          asset_bytes = excluded.asset_bytes,
+          created_at = excluded.created_at
+      `);
+
+      db.exec('BEGIN');
+      try {
+        if (replaceScope) {
+          db.prepare('DELETE FROM studio_assets WHERE scope = ?').run(scope);
+        }
+        for (const item of validated) {
+          upsertStmt.run(
+            item.id,
+            item.scope,
+            item.filename,
+            item.mimeType,
+            item.sizeBytes,
+            item.isInlineSafe ? 1 : 0,
+            item.assetBytes,
+            now
+          );
+        }
+
+        // Enforce per-scope cap cleanly by evicting oldest rows beyond MAX_STUDIO_ASSETS_PER_SCOPE
+        const scopeIds = (
+          db
+            .prepare(
+              'SELECT id FROM studio_assets WHERE scope = ? ORDER BY created_at DESC'
+            )
+            .all(scope) as Array<{ id: string }>
+        ).map((r) => r.id);
+        if (scopeIds.length > MAX_STUDIO_ASSETS_PER_SCOPE) {
+          const dropStmt = db.prepare('DELETE FROM studio_assets WHERE id = ?');
+          for (const dropId of scopeIds.slice(MAX_STUDIO_ASSETS_PER_SCOPE)) {
+            dropStmt.run(dropId);
+          }
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+
+      return validated.map((item) => ({
+        id: item.id,
+        scope: item.scope,
+        filename: item.filename,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        isInlineSafe: item.isInlineSafe,
+        url: `/api/storage/studio-assets/${encodeURIComponent(item.id)}`,
+        createdAt: now,
+      }));
+    },
+
+    clearStudioAssets(scope) {
+      if (!isValidStudioAssetScope(scope)) return 0;
+      const result = db.prepare('DELETE FROM studio_assets WHERE scope = ?').run(scope);
+      return Number(result.changes || 0);
+    },
+
+    getStudioAssetBinary(id) {
+      if (!isValidStudioAssetId(id)) return null;
+      const row = db
+        .prepare(
+          'SELECT scope, mime_type, asset_bytes, filename, is_inline_safe FROM studio_assets WHERE id = ?'
+        )
+        .get(id.trim()) as
+        | {
+            scope: string;
+            mime_type: string;
+            asset_bytes: Uint8Array | null;
+            filename: string;
+            is_inline_safe: number;
+          }
+        | undefined;
+      if (!row || !row.asset_bytes || row.asset_bytes.byteLength === 0) return null;
+      if (!isValidStudioAssetScope(row.scope)) return null;
+      const classified = classifyGalleryFolderFileMime(row.mime_type, row.filename);
+      const isInlineSafe = row.is_inline_safe === 1 && classified.isInlineSafe;
+      return {
+        scope: row.scope,
+        mimeType: isInlineSafe ? classified.mimeType : 'application/octet-stream',
+        bytes: row.asset_bytes,
+        filename: row.filename || 'asset',
         isInlineSafe,
       };
     },

@@ -125,16 +125,16 @@ html[data-fv-radius="editorial"] {
 /* Liquid Glass 2.0 floating controls & command layers */
 .fv-glass {
   background-color: var(--fv-glass-bg);
-  backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
   border: 1px solid var(--fv-border);
   box-shadow: 0 12px 32px -10px rgba(17, 17, 19, 0.12);
 }
 
 .dark .fv-glass {
   background-color: var(--fv-glass-bg);
-  backdrop-filter: blur(22px) saturate(170%);
   -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.07),
@@ -144,6 +144,200 @@ html[data-fv-radius="editorial"] {
 html[data-fv-density="compact"] .fv-main-workspace {
   padding-top: 1rem;
   padding-bottom: 1.25rem;
+}
+
+/* ============================================================================
+ * Apple iOS Liquid Glass Theme (Light & Dark)
+ * Optical lensing blur, specular edge highlights, iridescent ambient canvas,
+ * continuous squircle geometry, and fluid spring physics.
+ * ============================================================================ */
+
+html[data-fv-theme="liquid-glass"] {
+  --radius-2xl: 1.5rem;
+  --radius-xl: 1.125rem;
+  --radius-lg: 0.875rem;
+  --fv-ios-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --fv-ios-bounce: cubic-bezier(0.22, 1.32, 0.36, 1);
+}
+
+html[data-fv-theme="liquid-glass-dark"] {
+  --radius-2xl: 1.5rem;
+  --radius-xl: 1.125rem;
+  --radius-lg: 0.875rem;
+  --fv-ios-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --fv-ios-bounce: cubic-bezier(0.22, 1.32, 0.36, 1);
+}
+
+/* Layered atmospheric color field behind floating translucent glass planes */
+html[data-fv-theme="liquid-glass"] body.studio-canvas-bg {
+  background-color: #E7EEF9;
+  background-image:
+    radial-gradient(ellipse 68% 55% at 12% 8%, rgba(56, 189, 248, 0.34), transparent 62%),
+    radial-gradient(ellipse 60% 48% at 88% 12%, rgba(168, 85, 247, 0.24), transparent 60%),
+    radial-gradient(ellipse 56% 52% at 76% 88%, rgba(251, 146, 60, 0.16), transparent 64%),
+    radial-gradient(ellipse 62% 54% at 18% 85%, rgba(59, 130, 246, 0.22), transparent 65%),
+    linear-gradient(145deg, #F0F5FF 0%, #E6ECF8 48%, #EEEAF9 100%);
+  background-attachment: fixed;
+}
+
+html[data-fv-theme="liquid-glass-dark"] body.studio-canvas-bg {
+  background-color: #050814;
+  background-image:
+    radial-gradient(ellipse 64% 52% at 10% 10%, rgba(10, 132, 255, 0.30), transparent 62%),
+    radial-gradient(ellipse 58% 46% at 90% 14%, rgba(147, 51, 234, 0.26), transparent 62%),
+    radial-gradient(ellipse 54% 48% at 74% 92%, rgba(14, 165, 233, 0.18), transparent 64%),
+    radial-gradient(ellipse 52% 48% at 22% 88%, rgba(79, 70, 229, 0.22), transparent 64%),
+    linear-gradient(145deg, #050814 0%, #091024 52%, #0C0A1F 100%);
+  background-attachment: fixed;
+}
+
+/* Primary Liquid Glass cards & surfaces — translucent with optical rim sheen */
+html[data-fv-theme="liquid-glass"] .fv-surface {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.44) 100%);
+  -webkit-backdrop-filter: blur(28px) saturate(210%);
+  backdrop-filter: blur(28px) saturate(210%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.94),
+    inset 1px 0 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.06),
+    0 12px 34px -16px rgba(15, 23, 42, 0.16),
+    0 2px 8px -2px rgba(15, 23, 42, 0.05);
+  transition:
+    background-color 280ms var(--fv-ios-spring),
+    border-color 260ms var(--fv-ios-spring),
+    box-shadow 300ms var(--fv-ios-spring),
+    transform 340ms var(--fv-ios-bounce);
+}
+
+html[data-fv-theme="liquid-glass-dark"] .fv-surface {
+  background:
+    linear-gradient(155deg, rgba(36, 46, 74, 0.58) 0%, rgba(15, 20, 34, 0.48) 100%);
+  -webkit-backdrop-filter: blur(30px) saturate(195%);
+  backdrop-filter: blur(30px) saturate(195%);
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.24),
+    inset 1px 0 0 rgba(255, 255, 255, 0.10),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    0 18px 42px -18px rgba(0, 0, 0, 0.72),
+    0 4px 12px -4px rgba(0, 0, 0, 0.35);
+  transition:
+    background-color 280ms var(--fv-ios-spring),
+    border-color 260ms var(--fv-ios-spring),
+    box-shadow 300ms var(--fv-ios-spring),
+    transform 340ms var(--fv-ios-bounce);
+}
+
+/* Floating command bars, popovers, and control plane glass */
+html[data-fv-theme="liquid-glass"] .fv-glass,
+html[data-fv-theme="liquid-glass"] header,
+html[data-fv-theme="liquid-glass"] aside[aria-label="FrameVault Studios"] {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.46) 100%);
+  -webkit-backdrop-filter: blur(34px) saturate(220%);
+  backdrop-filter: blur(34px) saturate(220%);
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 10px 30px -14px rgba(15, 23, 42, 0.14);
+}
+
+html[data-fv-theme="liquid-glass-dark"] .fv-glass,
+html[data-fv-theme="liquid-glass-dark"] header,
+html[data-fv-theme="liquid-glass-dark"] aside[aria-label="FrameVault Studios"] {
+  background:
+    linear-gradient(160deg, rgba(28, 36, 58, 0.62) 0%, rgba(12, 16, 28, 0.50) 100%);
+  -webkit-backdrop-filter: blur(34px) saturate(200%);
+  backdrop-filter: blur(34px) saturate(200%);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 14px 36px -14px rgba(0, 0, 0, 0.68);
+}
+
+/* Mobile slide-over drawer inherits frosted Liquid Glass sheet look */
+html[data-fv-theme="liquid-glass"] [data-testid="mobile-nav-drawer"] aside {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.80) 0%, rgba(240, 246, 255, 0.68) 100%);
+  -webkit-backdrop-filter: blur(38px) saturate(220%);
+  backdrop-filter: blur(38px) saturate(220%);
+  border-right-color: rgba(255, 255, 255, 0.85);
+}
+
+html[data-fv-theme="liquid-glass-dark"] [data-testid="mobile-nav-drawer"] aside {
+  background:
+    linear-gradient(160deg, rgba(22, 29, 48, 0.80) 0%, rgba(9, 13, 24, 0.76) 100%);
+  -webkit-backdrop-filter: blur(38px) saturate(210%);
+  backdrop-filter: blur(38px) saturate(210%);
+  border-right-color: rgba(255, 255, 255, 0.18);
+}
+
+/* Tactile fluid iOS spring motion on interactive elements & view transitions */
+html[data-fv-theme="liquid-glass"] .animate-panel-enter,
+html[data-fv-theme="liquid-glass-dark"] .animate-panel-enter {
+  animation: panelEnter 380ms var(--fv-ios-spring) backwards;
+}
+
+html[data-fv-theme="liquid-glass"] .fv-press,
+html[data-fv-theme="liquid-glass-dark"] .fv-press {
+  transition:
+    transform 320ms var(--fv-ios-bounce),
+    background-color 200ms var(--fv-ios-spring),
+    border-color 200ms var(--fv-ios-spring),
+    box-shadow 220ms var(--fv-ios-spring),
+    color 180ms ease;
+}
+
+html[data-fv-theme="liquid-glass"] .fv-press:active:not(:disabled),
+html[data-fv-theme="liquid-glass-dark"] .fv-press:active:not(:disabled) {
+  transform: scale(0.955);
+}
+
+html[data-fv-theme="liquid-glass"] .fv-card-lift,
+html[data-fv-theme="liquid-glass-dark"] .fv-card-lift {
+  transition:
+    transform 360ms var(--fv-ios-bounce),
+    border-color 220ms var(--fv-ios-spring),
+    box-shadow 280ms var(--fv-ios-spring);
+}
+
+html[data-fv-theme="liquid-glass"] .fv-card-lift:hover {
+  transform: translateY(-2px) scale(1.008);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
+    0 18px 36px -14px rgba(15, 23, 42, 0.22);
+}
+
+html[data-fv-theme="liquid-glass-dark"] .fv-card-lift:hover {
+  transform: translateY(-2px) scale(1.008);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.28),
+    0 20px 42px -14px rgba(0, 0, 0, 0.80);
+}
+
+/* Apple HIG accessibility fallback: Reduce Transparency */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-fv-theme="liquid-glass"] .fv-surface,
+  html[data-fv-theme="liquid-glass"] .fv-glass,
+  html[data-fv-theme="liquid-glass"] header,
+  html[data-fv-theme="liquid-glass"] aside[aria-label="FrameVault Studios"],
+  html[data-fv-theme="liquid-glass"] [data-testid="mobile-nav-drawer"] aside {
+    background: #FFFFFF;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  html[data-fv-theme="liquid-glass-dark"] .fv-surface,
+  html[data-fv-theme="liquid-glass-dark"] .fv-glass,
+  html[data-fv-theme="liquid-glass-dark"] header,
+  html[data-fv-theme="liquid-glass-dark"] aside[aria-label="FrameVault Studios"],
+  html[data-fv-theme="liquid-glass-dark"] [data-testid="mobile-nav-drawer"] aside {
+    background: #101522;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 @keyframes panelFadeSlide {

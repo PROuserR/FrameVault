@@ -51,6 +51,7 @@ import {
   exportPresetToOutputConfig,
   getActiveExportPreset,
 } from '@/utils/editor/batchExportPresets';
+import type { PhotoEditorCropDraft } from '@/utils/core/creativeStudioPersistence';
 
 export interface StudioDirectoryItem {
   id: string;
@@ -76,6 +77,8 @@ interface CropResizeStudioProps {
   onNotify?: (message: string) => void;
   embedded?: boolean;
   onItemsReady?: (items: ScrapedImage[]) => void;
+  initialDraftState?: PhotoEditorCropDraft | null;
+  onDraftStateChange?: (draft: PhotoEditorCropDraft) => void;
 }
 
 type IntakeMode = 'browser' | 'disk';
@@ -109,10 +112,12 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
   onNotify,
   embedded = false,
   onItemsReady,
+  initialDraftState = null,
+  onDraftStateChange,
 }) => {
   const [intakeMode, setIntakeMode] = useState<IntakeMode>('browser');
   const [items, setItems] = useState<StudioDirectoryItem[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(() => initialDraftState?.activeId ?? null);
   const [folderLabel, setFolderLabel] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
@@ -125,10 +130,13 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
   const [diskOverwrite, setDiskOverwrite] = useState<boolean>(false);
   const [isScanningDisk, setIsScanningDisk] = useState<boolean>(false);
 
-  // Transform controls (seeded from active Header Batch Export Preset if set)
-  const [aspectPreset, setAspectPreset] = useState<AspectRatioPreset>('free');
+  // Transform controls (seeded from initialDraftState or active Header Batch Export Preset)
+  const [aspectPreset, setAspectPreset] = useState<AspectRatioPreset>(
+    () => initialDraftState?.aspectPreset ?? 'free'
+  );
   const [activeFamousPresetId, setActiveFamousPresetId] = useState<string | null>(null);
   const [resizeConfig, setResizeConfig] = useState<ResizeConfig>(() => {
+    if (initialDraftState?.resizeConfig) return { ...initialDraftState.resizeConfig };
     const active = getActiveExportPreset();
     return active
       ? { ...active.resize }
@@ -143,6 +151,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
         };
   });
   const [outputConfig, setOutputConfig] = useState<OutputConfig>(() => {
+    if (initialDraftState?.outputConfig) return { ...initialDraftState.outputConfig };
     const active = getActiveExportPreset();
     return active
       ? exportPresetToOutputConfig(active)
@@ -172,6 +181,8 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
   const revokableUrlsRef = useRef<string[]>([]);
   const onClearSeededRef = useRef(onClearSeeded);
   const onItemsReadyRef = useRef(onItemsReady);
+  const onDraftStateChangeRef = useRef(onDraftStateChange);
+  const initialDraftRef = useRef<PhotoEditorCropDraft | null>(initialDraftState);
   const itemsRef = useRef<StudioDirectoryItem[]>(items);
 
   useEffect(() => {
@@ -185,6 +196,30 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
   useEffect(() => {
     onItemsReadyRef.current = onItemsReady;
   }, [onItemsReady]);
+
+  useEffect(() => {
+    onDraftStateChangeRef.current = onDraftStateChange;
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    const cropById: PhotoEditorCropDraft['cropById'] = {};
+    for (const it of items) {
+      cropById[it.id] = {
+        selected: it.selected,
+        cropEnabled: it.cropEnabled,
+        cropRect: it.cropRect,
+        hasCustomCrop: it.hasCustomCrop,
+      };
+    }
+    onDraftStateChangeRef.current?.({
+      activeId,
+      aspectPreset,
+      resizeConfig,
+      outputConfig,
+      cropById,
+    });
+  }, [items, activeId, aspectPreset, resizeConfig, outputConfig]);
 
   useEffect(() => {
     return () => {
@@ -236,14 +271,22 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
     if (!seededScrapedImages || seededScrapedImages.length === 0) return;
     let cancelled = false;
     const stamp = Date.now();
+    const seen = new Set<string>();
+    const restored = initialDraftRef.current;
+    initialDraftRef.current = null;
 
     const immediateItems: StudioDirectoryItem[] = seededScrapedImages.map((srcImg, i) => {
       const proxied = resolveSeededPreviewUrl(srcImg.fullUrl, seededSourceUrl || '');
       const initW = Math.max(1, srcImg.width || 1600);
       const initH = Math.max(1, srcImg.height || 1066);
       const fallbackName = srcImg.filename || `image_${i + 1}.${srcImg.format || 'jpg'}`;
+      let itemId =
+        typeof srcImg.id === 'string' && srcImg.id.trim() ? srcImg.id.trim() : `scraped_${stamp}_${i}`;
+      if (seen.has(itemId)) itemId = `${itemId}_${i}`;
+      seen.add(itemId);
+      const prevCrop = restored?.cropById?.[itemId];
       return {
-        id: `scraped_${stamp}_${i}`,
+        id: itemId,
         sourceKind: 'remote',
         relativePath: fallbackName,
         filename: fallbackName,
@@ -252,17 +295,24 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
         height: initH,
         sizeBytes: 0,
         format: srcImg.format || 'jpeg',
-        selected: true,
-        cropEnabled: false,
-        cropRect: { x: 0, y: 0, width: initW, height: initH },
-        hasCustomCrop: false,
+        selected: prevCrop ? prevCrop.selected : true,
+        cropEnabled: prevCrop ? prevCrop.cropEnabled : false,
+        cropRect: prevCrop?.hasCustomCrop
+          ? clampCropRect(prevCrop.cropRect, initW, initH)
+          : { x: 0, y: 0, width: initW, height: initH },
+        hasCustomCrop: prevCrop ? prevCrop.hasCustomCrop : false,
       };
     });
+
+    const restoredActive =
+      restored?.activeId && immediateItems.some((it) => it.id === restored.activeId)
+        ? restored.activeId
+        : immediateItems[0].id;
 
     setErrorMsg(null);
     setIntakeMode('browser');
     setItems(immediateItems);
-    setActiveId(immediateItems[0].id);
+    setActiveId(restoredActive);
     setFolderLabel(
       embedded
         ? `Photo Editor Queue (${immediateItems.length})`
