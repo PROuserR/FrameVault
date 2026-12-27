@@ -77,6 +77,12 @@ const STUDIO_PARTITION_DOCS = [
       'Unified Photo Editor (Rotate, Paint, Text, Stickers, 8-Handle Crop, 14-Slider Grading + AR Lenses, Original/Custom Resolution Format Converter), Client GIF89a + Video Frame Extractor, InsightFace/Gemini clustering, and Prompt-Only/Advanced AI Image Gen (Online Gemini, ComfyUI Zero-JSON, SD WebUI / Forge) with automatic per-model tuning and Brush/Rect Inpaint & Outpaint.',
   },
   {
+    partition: 'Fun',
+    studio: '0 · Pixel Blast Arcade',
+    highlights:
+      'Turn curated art or any Capture Studio, Gallery, SMB, or Working Tray photo into a smart aspect-matched code-rain block puzzle. Play Solo (Timed 60s / Relaxed) or race a 2-ply AI Rival (Easy / Medium / Hard) with Blast conservation, Mode & AI restart controls, SQLite decks, and full-size mode.',
+  },
+  {
     partition: 'Documentation',
     studio: '7 · User Manual & Docs',
     highlights:
@@ -86,14 +92,15 @@ const STUDIO_PARTITION_DOCS = [
     partition: 'Settings',
     studio: '8 · Unified Settings & SQLite Backup',
     highlights:
-      'Single consolidated configuration hub for Appearance & Studio Themes (dark & light parity), AI Assistant/Image Gen engines, Batch Export Presets, Capture defaults, and SQLite Database Backup & Restore (live DB size/row stats, non-secret JSON export, atomic Merge/Replace restore).',
+      'Pinned at the bottom above the account footer — single consolidated hub for Appearance & Studio Themes (dark & light parity), AI Assistant/Image Gen engines, Batch Export Presets, Capture defaults, and SQLite Database Backup & Restore (live DB size/row stats, non-secret JSON export, atomic Merge/Replace restore).',
   },
 ];
 
 const WORKSPACE_SHORTCUTS = [
   { keys: '⌘K / Ctrl+K', action: 'Command Palette + live SQLite global search (albums, tags, files)' },
-  { keys: '1 – 8', action: 'Switch Studios (Capture → Gallery → Settings)' },
+  { keys: '1 – 8', action: 'Switch Studios (Capture → Gallery → Tools → Docs → Settings)' },
   { keys: '9', action: 'Jump straight to Gallery · Online SMB' },
+  { keys: '0', action: 'Open Pixel Blast arcade & AI Rival race' },
   { keys: 'Drag Box', action: 'Marquee select anywhere around gallery grids' },
   { keys: 'Shift + Click', action: 'Select contiguous range in gallery' },
   { keys: 'Ctrl/⌘ + Click', action: 'Toggle individual image selection' },
@@ -110,6 +117,7 @@ const STUDIO_TOOL_SHORTCUTS = [
   { keys: 'Delete / Backspace', action: 'Photo Editor: Remove selected overlay' },
   { keys: 'Ctrl/⌘ + V', action: 'AI Edit: Paste reference photo from clipboard' },
   { keys: 'Space · I / O · [ / ]', action: 'GIF trimmer: Play · In/Out · Jump · ←/→ ±0.5s' },
+  { keys: 'B · P · R · M', action: 'Pixel Blast: Blast · Pause · Restart/Setup · Sound' },
 ];
 
 const LIGHTBOX_SHORTCUTS = [
@@ -142,16 +150,16 @@ const VIDEO_PLAYER_SHORTCUTS = [
 
 const TECH_STACK_DOCS = [
   {
-    layer: 'Framework & UI',
-    stack: 'Next.js 16 · React 19 · TypeScript 7 · Tailwind CSS v4',
+    layer: 'Framework, State & UI',
+    stack: 'Next.js 16 · React 19 · TypeScript 7 · Tailwind CSS v4 · TanStack React',
     rationale:
-      'App Router delivers both the responsive SPA UI and co-located /api/* server routes in one repo. React 19 deferred search & memoized list/card rows keep large media grids snappy, strict TypeScript catches state bugs early, and Tailwind v4 provides zero-runtime styling with light/dark parity.',
+      'App Router delivers both full-width studio views and co-located /api/* server routes in one repo. TanStack React Query v5, Table v9, and Virtual v3 power cached SQLite queries, sortable link/list tables, and smooth virtualized browsing across large libraries.',
   },
   {
     layer: 'Local Database & Search',
     stack: 'SQLite (node:sqlite) · Indexed Search · Atomic Backup/Restore',
     rationale:
-      'Stores workspace settings, stars, ratings, tags, and cross-folder Virtual Albums in data/framevault.sqlite with performance PRAGMAs, parameterized LIKE-escaped global search (⌘K), and transactional JSON backup/restore (secret-stripped, 5 MB cap).',
+      'Stores workspace settings, stars, ratings, tags, Pixel Blast decks/cards, and cross-folder Virtual Albums in data/framevault.sqlite with performance PRAGMAs, parameterized LIKE-escaped global search (⌘K), and transactional JSON backup/restore (secret-stripped, 5 MB cap).',
   },
   {
     layer: 'Client Media & GIF Engine',
@@ -722,7 +730,7 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                     User Manual
                   </h2>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Step-by-step explanations and recommended settings for all 8 studios
+                    Step-by-step explanations and recommended settings for all 9 studios
                   </p>
                 </div>
 

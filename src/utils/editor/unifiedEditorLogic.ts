@@ -7,7 +7,6 @@ import type { EditorToolMode } from '@/utils/editor/imageEditorLogic';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
 
 export const WORKSPACE_TABS = [
-  'home',
   'scraper',
   'gallery',
   'editor',
@@ -22,19 +21,18 @@ export const WORKSPACE_TABS = [
 export type WorkspaceTabId = (typeof WORKSPACE_TABS)[number];
 
 export const SIDEBAR_PARTITION_GROUPS = [
-  'Overview',
   'Web Scrapper',
   'Image Viewer',
   'Tools',
   'Fun',
   'Documentation',
-  'Settings',
 ] as const;
 
-export type SidebarPartitionGroup = (typeof SIDEBAR_PARTITION_GROUPS)[number];
+export type SidebarPartitionGroup =
+  | (typeof SIDEBAR_PARTITION_GROUPS)[number]
+  | 'Settings';
 
 export const WORKSPACE_SIDEBAR_GROUP_BY_TAB: Record<WorkspaceTabId, SidebarPartitionGroup> = {
-  home: 'Overview',
   scraper: 'Web Scrapper',
   gallery: 'Image Viewer',
   editor: 'Tools',
@@ -123,10 +121,7 @@ export function resolveWorkspaceTabFromUrlParam(
   openAssistant?: boolean;
   gallerySource?: 'local' | 'smb';
 } {
-  if (!urlTab || urlTab === 'home' || urlTab === 'overview' || urlTab === 'vision') {
-    return { tab: 'home' };
-  }
-  if (urlTab === 'scraper' || urlTab === 'capture') {
+  if (!urlTab || urlTab === 'scraper' || urlTab === 'capture') {
     return { tab: 'scraper' };
   }
   if (urlTab === 'smb' || urlTab === 'online-smb') {
@@ -145,12 +140,12 @@ export function resolveWorkspaceTabFromUrlParam(
     return { tab: 'editor', editorTool: 'convert' };
   }
   if (urlTab === 'gemma' || urlTab === 'assistant') {
-    return { tab: 'home', openAssistant: true };
+    return { tab: 'scraper', openAssistant: true };
   }
   if ((WORKSPACE_TABS as readonly string[]).includes(urlTab)) {
     return { tab: 'editor' === urlTab ? 'editor' : (urlTab as WorkspaceTabId) };
   }
-  return { tab: 'home' };
+  return { tab: 'scraper' };
 }
 
 export function isMarkupEditorTool(tool: UnifiedEditorTool): boolean {

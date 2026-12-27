@@ -1166,7 +1166,7 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
                     <div
                       key={it.id}
                       onClick={() => handleSelectImage(it)}
-                      className={`group relative rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                      className={`group relative rounded-xl overflow-hidden border transition-colors cursor-pointer ${
                         isActive
                           ? 'border-blue-600 ring-2 ring-blue-600/25'
                           : 'border-[#E2E2DF] dark:border-white/[0.08] hover:border-zinc-400 dark:hover:border-white/25'
@@ -1287,7 +1287,7 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectPreset(preset.id)}
-                            className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer ${
+                            className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
                               isSelected
                                 ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30 text-zinc-950 dark:text-white'
                                 : 'border-[#E2E2DF] dark:border-white/[0.08] hover:border-zinc-400 dark:hover:border-white/25 text-zinc-800 dark:text-zinc-200'
@@ -1401,7 +1401,7 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
                             type="button"
                             onClick={() => handleSelectLens(lens.id)}
                             aria-pressed={isSelected}
-                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-1 ${
+                            className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-1 ${
                               isSelected
                                 ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30 text-zinc-950 dark:text-white'
                                 : 'border-[#E2E2DF] dark:border-white/[0.08] hover:border-zinc-400 dark:hover:border-white/25 text-zinc-800 dark:text-zinc-200'

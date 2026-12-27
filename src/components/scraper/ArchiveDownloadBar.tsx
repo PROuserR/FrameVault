@@ -374,7 +374,7 @@ export const ArchiveDownloadBar: React.FC<ArchiveDownloadBarProps> = ({
         className={`${isCollapsed ? 'mt-2' : 'mt-2.5'} w-full h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden`}
       >
         <div
-          className={`h-full transition-all duration-150 ${barColor}`}
+          className={`h-full transition-[width,background-color] duration-150 ${barColor}`}
           style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
         />
       </div>

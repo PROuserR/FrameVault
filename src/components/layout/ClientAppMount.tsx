@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import App from '@/App';
+import { createStudioQueryClient, setSharedQueryClient } from '@/utils/core/queryClient';
 
 const WorkstationLoadingShell = () => (
   <div className="min-h-screen flex text-[#111113] dark:text-[#F4F4F6] font-sans">
@@ -29,7 +31,7 @@ const WorkstationLoadingShell = () => (
         <div className="h-8 w-36 rounded-lg bg-[#EEEEEC] dark:bg-zinc-800 animate-pulse" />
       </header>
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-7 xl:col-span-8 h-72 rounded-2xl fv-surface border border-[#E2E2DF] dark:border-white/[0.08] p-6 space-y-4 animate-pulse">
             <div className="h-7 w-72 max-w-full rounded bg-[#EEEEEC] dark:bg-zinc-800" />
@@ -45,14 +47,27 @@ const WorkstationLoadingShell = () => (
 
 export function ClientAppMount() {
   const [mounted, setMounted] = useState(false);
+  const [queryClient] = useState(() => {
+    const client = createStudioQueryClient();
+    setSharedQueryClient(client);
+    return client;
+  });
 
   useEffect(() => {
+    setSharedQueryClient(queryClient);
     setMounted(true);
-  }, []);
+    return () => {
+      setSharedQueryClient(null);
+    };
+  }, [queryClient]);
 
   if (!mounted) {
     return <WorkstationLoadingShell />;
   }
 
-  return <App />;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>
+  );
 }

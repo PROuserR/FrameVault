@@ -1248,7 +1248,7 @@ export const ImageEditorStudio: React.FC<ImageEditorStudioProps> = ({
                       setSelectedElementId(null);
                       setLiveDraftDoc(null);
                     }}
-                    className={`relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition-all cursor-pointer ${
+                    className={`relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition-[border-color,opacity,transform] cursor-pointer ${
                       isSelected
                         ? 'border-blue-600 dark:border-blue-500 ring-2 ring-blue-500/30'
                         : 'border-transparent opacity-75 hover:opacity-100'

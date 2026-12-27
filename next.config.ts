@@ -12,7 +12,13 @@ const nextConfig: NextConfig = {
     keepAlive: true,
   },
   experimental: {
-    optimizePackageImports: ['lucide-react', 'motion'],
+    optimizePackageImports: [
+      'lucide-react',
+      'motion',
+      '@tanstack/react-query',
+      '@tanstack/react-table',
+      '@tanstack/react-virtual',
+    ],
     staleTimes: {
       dynamic: 60,
       static: 300,

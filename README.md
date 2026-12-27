@@ -31,24 +31,26 @@ Most tools make you juggle a downloader, a gallery app, a video player, a GIF co
 - 🎞️ **Instant Video-to-GIF** — Turn any playing clip into a crisp looping **GIF89a** right inside the browser — zero uploads, zero FFmpeg.
 - 📱 **Feels Native on Mobile** — Tap to hide the UI for clean slideshows, swipe left/right to browse, and swipe down to exit.
 - 🎨 **Pixel-Exact Editing & AI** — 7-tool Photo Editor, offline Face & ID clustering, and AI Image Gen / AI Edit with automatic per-model tuning.
+- 🎮 **Pixel Blast Arcade** — Turn any gallery or captured photo into a smart aspect-matched code-rain block puzzle and race a smarter 2-ply AI rival.
 
 ---
 
-## 🧩 At a Glance: The 8 Studios
+## 🧩 At a Glance: The 9 Studios
 
 | Key | Studio | What It Does |
 | :---: | :--- | :--- |
 | **`1`** | 🌐 **Capture Studio** | Pull full-res masters from URLs, nested hubs, Picazor, or Instagram with Save Data mode & resumable `.ZIP` downloads |
-| **`2`** | 🗂️ **Gallery** | Unified **Local Folder** + **Online SMB** media browser with video previews, fullscreen player & in-player GIF export |
+| **`2`** | 🗂️ **Gallery** | Unified **Local Folder** + **Online SMB** media browser with video previews, Virtual Albums, Compare & in-player GIF export |
 | **`3`** | 🎨 **Photo Editor** | Rotate, Paint, Text, Stickers, 8-Handle Crop, 14-Slider Grading + AR Lenses, and 8-Format Converter |
 | **`4`** | 🎞️ **GIF89a Motion** | Build looping GIFs from photo bursts or video clips with 256-color quantization, dithering, captions & boomerang loops |
 | **`5`** | 🧑‍🤝‍🧑 **Face & ID Sort** | Filter portraits and cluster recurring faces offline (`InsightFace` / `MediaPipe`) or with Gemini vision |
-| **`6`** | 🤖 **AI Image Gen** | Prompt-Only default + Advanced controls, **AI Edit**, Inpaint/Outpaint, and auto-tuned ComfyUI, Forge & Gemini |
+| **`6`** | 🤖 **AI Image Gen** | Prompt-Only default + Advanced controls, **AI Edit**, **AI Workflow**, Inpaint/Outpaint, and auto-tuned ComfyUI, Forge & Gemini |
+| **`0`** | 🎮 **Pixel Blast** | Play Solo (**Timed 60s** / **Relaxed**) or **vs AI Rival** (2-ply Easy / Medium / Hard) using any gallery or captured image |
 | **`7`** | 📖 **User Manual & Docs** | Searchable manual, workflows, Tech Stack & Rationale, shortcuts, OpenAPI 3.1 & live REST API sandbox |
-| **`8`** | 📡 **Jump to Online SMB** | Opens **Gallery** directly on the **LAN / NAS SMB2/SMB3** browser |
-| **`9`** | ⚙️ **Settings** | Themes, accent colors, AI engines, batch export presets & Capture defaults |
+| **`8`** | ⚙️ **Settings** | Pinned at the bottom above your profile: themes, accents, AI engines, export presets & SQLite Backup / Restore |
+| **`9`** | 📡 **Jump to Online SMB** | Opens **Gallery** directly on the **LAN / NAS SMB2/SMB3** browser |
 
-> 💡 **Power move:** Press **`⌘K` / `Ctrl+K`** anywhere to open the **Command Palette** and jump straight to any studio or action.
+> 💡 **Power move:** Press **`⌘K` / `Ctrl+K`** anywhere to open the **Command Palette** and live-search SQLite Virtual Albums, tags, saved files, and studios. Every studio spans the **full container width** with no wasted margins.
 
 ---
 
@@ -118,11 +120,24 @@ Seven darkroom tools sharing one queue strip:
 
 ---
 
-### 📖 5. Built-In User Manual & Dual-Theme Parity
+### 🎮 5. Pixel Blast — *Play & Race a Smart 2-Ply AI*
+
+| 🕹️ Active Gameplay & Smart Aspect Grid | 🤖 Mode & AI Setup (Optional on Restart) |
+| :---: | :---: |
+| <img src="docs/screenshots/pixel-blast.png" alt="FrameVault Pixel Blast arcade puzzle revealing curated artwork with square-cell aspect-matched grid, Blast power-up, Super Frenzy meter, and Image Deck" width="100%" /> | <img src="docs/screenshots/pixel-blast-setup.png" alt="Pixel Blast Mode & AI setup overlay with 12x12/16x16/20x20 grid size, Solo vs AI Rival toggle, Easy/Medium/Hard difficulty, and Show this screen on Restart checkbox" width="100%" /> |
+
+- 🚀 **Send & Play Immediately** — Click **Play in Pixel Blast** from Capture Studio, Gallery, SMB Gallery, Lightboxes, or the Working Tray to jump straight to the board, auto-match the image's aspect ratio (with `/api/proxy` fallback for remote URLs), and start playing instantly.
+- 🧠 **Smarter 2-Ply AI Rival** — Evaluates 100% of legal moves with a zero-allocation flat-board engine, avoids trapping isolated empty pockets, preserves landing zones for `2×2` squares and corners, looks ahead using `nextShapeId`, and conserves Blasts for emergencies or guaranteed finishes (**83–95%** simulated Hard completion rate vs 0–3% previously).
+- 🔁 **Mode & AI + Restart Option** — Click **Mode & AI** next to **Restart** (in both standard and full-size bars, plus Pause, Level Clear, Game Over, and AI Race Result overlays) to switch between **Timed (60s)**, **Relaxed**, and **vs AI Rival**, or enable **Show this screen on Restart** (saved across sessions) so **Restart** / **`R`** opens it automatically.
+- 💾 **SQLite Decks & Soundtrack** — Create and manage custom SQLite-backed decks alongside curated artwork, plus built-in CC0 arcade soundtracks and SFX.
+
+---
+
+### 📖 6. Built-In User Manual & Dual-Theme Parity
 
 <img src="docs/screenshots/user-manual.png" alt="FrameVault User Manual and Best Practices in calibrated Light mode showing searchable chapters, recommended workflows, and Setup & REST API switch" width="100%" />
 
-- 📚 **Searchable Manual & Playbooks** — Step-by-step guides covering Capture, Gallery, SMB streaming, Video Player, GIF extraction, Photo Editor, Face Sort, and AI recipes.
+- 📚 **Searchable Manual & Playbooks** — Step-by-step guides covering Capture, Gallery, SMB streaming, Video Player, GIF extraction, Photo Editor, Face Sort, AI recipes, and Pixel Blast.
 - ☀️🌙 **Dark & Light Modes** — Switch instantly from the header with calibrated contrast for accurate photo judging.
 
 ---
@@ -132,8 +147,10 @@ Seven darkroom tools sharing one queue strip:
 ### 🌍 Workspace & Gallery
 | Input | Action |
 | :--- | :--- |
-| **`⌘K` / `Ctrl+K`** | Open Command Palette |
-| **`1` – `9`** | Switch studios (`2` Gallery · `8` Online SMB · `9` Settings) |
+| **`⌘K` / `Ctrl+K`** | Open Command Palette + live SQLite global search |
+| **`1` – `8`** | Switch studios (`1` Capture · `2` Gallery · `7` Docs · `8` Settings) |
+| **`9`** | Jump straight to **Gallery · Online SMB** |
+| **`0`** | Open **Pixel Blast** arcade |
 | **Drag Box** | Marquee select across gallery grids |
 | **`Shift + Click` / `Ctrl+Click`** | Range / toggle selection |
 | **`Ctrl/⌘ + A` / `Esc`** | Select all visible / clear, exit fullscreen, or close modal |
@@ -149,6 +166,12 @@ Seven darkroom tools sharing one queue strip:
 | **`<` / `>`** | Speed `0.25×` – `3×` | **`C`** | Toggle `.srt` / `.vtt` captions |
 | **`0` – `9`** | Jump to `0%`–`90%` | **`M` / `P`** | Mute / Picture-in-Picture |
 
+### 🎮 Pixel Blast
+| Key | Action | Key | Action |
+| :---: | :--- | :---: | :--- |
+| **`B`** *(or Right-Click)* | Spend Blast power-up | **`R`** | Restart (or open Mode & AI screen) |
+| **`P`** | Pause / resume | **`M` / `Esc`** | Toggle sound / exit Full Size |
+
 ---
 
 ## 🧠 Tech Stack & Why We Chose It
@@ -157,12 +180,14 @@ Every package is chosen for **local-first speed**, **minimal complexity**, and *
 
 | Layer | Technologies | Why We Chose It |
 | :--- | :--- | :--- |
-| **⚡ Framework & UI** | Next.js 16 · React 19 · TypeScript 7 · Tailwind CSS v4 | One repo for both a snappy SPA UI and co-located `/api/*` routes, strict typing, and zero-runtime dark/light styling. |
-| **✨ Motion & Icons** | Motion 12 · Lucide React | Smooth spring transitions for mobile gestures and viewer chrome paired with crisp, tree-shakable icons. |
+| **⚡ Framework & UI** | Next.js 16 · React 19 · TypeScript 7 · Tailwind CSS v4 | One repo for full-width SPA studios and co-located `/api/*` routes, strict typing, and zero-runtime dark/light styling. |
+| **🚀 Data, Tables & Virtualization** | TanStack Query v5 · TanStack Table v9 · TanStack Virtual v3 | Shared SQLite query caching & deduplication, sortable/filterable link & gallery tables, and silky virtualized album/list scrolling. |
+| **✨ Motion & Icons** | Motion 12 · Lucide React | Smooth compositor-friendly transitions paired with crisp, tree-shakable icons. |
+| **💾 Local Persistence** | SQLite (`node:sqlite`) · WAL · Atomic Backup/Restore | Stores settings, tags, ratings, Virtual Albums, and Pixel Blast decks/cards locally with live search and non-secret JSON backup/restore. |
 | **🎬 Client Media & GIF** | HTML5 Video/Audio · Canvas 2D · Pure TS GIF89a Encoder | Poster frames, hover/seek previews, live adjustments, PNG snapshots, and GIF clip exports run 100% in the browser — instant and FFmpeg-free. |
 | **📡 LAN SMB Streaming** | `@miguel-cagide/smb2` · HTTP Byte Ranges (`206`) | Connects straight to NAS/Windows/macOS shares on port 445 while seeking huge videos without downloading full files. |
 | **🛠️ Capture & Imaging** | `sharp` · `cheerio` · `got-scraping` · `playwright-core` · `jszip` · `@google/genai` | Fast server thumbnails & multi-format conversion, resilient static/JS web scraping, resumable ZIPs, and optional Gemini AI. |
-| **🧪 Testing & Tooling** | Node `node:test` · `tsx` · `tsc --noEmit` | Runs unit tests for video logic, previews, GIF export, and manual search in milliseconds with zero test-framework bloat. |
+| **🧪 Testing & Tooling** | Node `node:test` · `tsx` · `tsc --noEmit` | Runs 92 unit test files (including Pixel Blast AI simulations, TanStack table logic, video player, GIF export, and manual search) in milliseconds. |
 
 ---
 

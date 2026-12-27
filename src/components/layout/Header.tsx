@@ -41,7 +41,6 @@ interface HeaderProps {
 }
 
 const TAB_LABELS: Record<WorkspaceTabId, string> = {
-  home: 'Overview',
   scraper: 'Capture Studio',
   gallery: 'Gallery',
   editor: 'Photo Editor',
@@ -81,7 +80,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
           <button
             type="button"
-            onClick={() => onSelectTab('home')}
+            onClick={() => onSelectTab('scraper')}
             className="md:hidden flex items-center gap-1.5 text-[#111113] dark:text-[#F4F4F6] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
             aria-label="FrameVault Home"
           >
@@ -109,7 +108,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           >
             <button
               type="button"
-              onClick={() => onSelectTab('home')}
+              onClick={() => onSelectTab('scraper')}
               className="font-display font-semibold text-[#111113] dark:text-[#F4F4F6] hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap cursor-pointer"
             >
               FrameVault

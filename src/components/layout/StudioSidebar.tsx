@@ -8,7 +8,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import {
-  Home,
   Globe,
   Images,
   SlidersHorizontal,
@@ -42,17 +41,8 @@ export interface StudioNavEntry {
   icon: React.FC<{ className?: string }>;
 }
 
-/** Canonical ordered studio rail items partitioned across Overview, Web Scrapper, Image Viewer, Tools, Fun, Documentation, and Settings. */
+/** Canonical ordered studio rail items partitioned across Web Scrapper, Image Viewer, Tools, Fun, Documentation, and Settings. */
 export const STUDIO_NAV_ITEMS: StudioNavEntry[] = [
-  {
-    id: 'home',
-    label: 'Overview',
-    compactLabel: 'Home',
-    subtitle: 'Vision, studios & workflows',
-    group: WORKSPACE_SIDEBAR_GROUP_BY_TAB.home,
-    shortcut: 'H',
-    icon: Home,
-  },
   {
     id: 'scraper',
     label: 'Capture Studio',
@@ -177,7 +167,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
       >
         <button
           type="button"
-          onClick={() => onSelectTab('home')}
+          onClick={() => onSelectTab('scraper')}
           className="flex items-center gap-2.5 text-[#111113] dark:text-[#F4F4F6] hover:opacity-85 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6CFF] rounded-md min-w-0"
           aria-label="FrameVault Home"
           title="FrameVault Home"
@@ -355,12 +345,77 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
         })}
       </nav>
 
-      {/* Active Local Profile Chip + Compact Footer Meta */}
-      <SidebarAccountFooter
-        collapsed={collapsed}
-        onOpenSettingsSection={onOpenSettingsSection}
-        onNotify={onNotify}
-      />
+      {/* Pinned Bottom Section: Settings & User Authentication / Account Profile */}
+      <div className="shrink-0 border-t border-[#E2E2DF]/75 dark:border-white/[0.06] pt-2 space-y-1">
+        <div className={collapsed ? 'px-2.5 flex justify-center' : 'px-3'}>
+          <motion.button
+            type="button"
+            role="tab"
+            id="tab-rail-settings"
+            aria-selected={activeTab === 'settings'}
+            aria-controls="tabpanel-settings"
+            aria-label="Settings"
+            title={
+              collapsed
+                ? 'Settings (⌘/8) — Themes, AI engines, presets & studio'
+                : 'Themes, AI engines, presets & studio'
+            }
+            onClick={() => onSelectTab('settings')}
+            onMouseEnter={() => onPrefetchTab?.('settings')}
+            onFocus={() => onPrefetchTab?.('settings')}
+            whileTap={{ scale: 0.985 }}
+            transition={{ duration: 0.1 }}
+            className={`group relative w-full h-9 flex items-center rounded-lg text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3B6CFF] ${
+              collapsed ? 'justify-center px-0' : 'justify-between gap-2.5 px-2.5'
+            } ${
+              activeTab === 'settings'
+                ? 'text-[#111113] dark:text-white'
+                : 'text-[#52525B] dark:text-[#989AA6] hover:bg-[#EEEEEC]/75 dark:hover:bg-white/[0.04] hover:text-[#111113] dark:hover:text-[#F4F4F6]'
+            }`}
+          >
+            {activeTab === 'settings' && (
+              <motion.span
+                layoutId="studio-rail-active-bg"
+                transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
+                className="absolute inset-0 rounded-lg bg-white dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] pointer-events-none"
+              />
+            )}
+            <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+              <Settings
+                className={`w-4 h-4 shrink-0 transition-[color,transform] duration-150 group-hover:scale-105 ${
+                  activeTab === 'settings'
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-[#71717A] dark:text-[#7E808D] group-hover:text-[#111113] dark:group-hover:text-slate-200'
+                }`}
+              />
+              {!collapsed && (
+                <span className="text-[13px] font-semibold leading-tight truncate whitespace-nowrap">
+                  Settings
+                </span>
+              )}
+            </div>
+
+            {!collapsed && (
+              <span
+                className={`relative z-10 text-[10px] font-mono tabular-nums shrink-0 hidden lg:inline transition-opacity ${
+                  activeTab === 'settings'
+                    ? 'text-blue-600 dark:text-blue-400 opacity-90'
+                    : 'text-[#8E909C] dark:text-[#565863] opacity-60 group-hover:opacity-100'
+                }`}
+              >
+                8
+              </span>
+            )}
+          </motion.button>
+        </div>
+
+        {/* Active Local Profile Chip (User Authentication) */}
+        <SidebarAccountFooter
+          collapsed={collapsed}
+          onOpenSettingsSection={onOpenSettingsSection}
+          onNotify={onNotify}
+        />
+      </div>
 
       {!collapsed && (
         <div className="py-2 px-4 border-t border-[var(--fv-border)] text-[10px] text-[#64646D] dark:text-[#7A7C88] flex items-center justify-between">

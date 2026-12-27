@@ -30,6 +30,10 @@ describe('userManualContent', () => {
     assert.match(combinedText, /Virtual Albums/);
     assert.match(combinedText, /Contact Sheet/);
     assert.match(combinedText, /Split Wipe/);
+    assert.match(combinedText, /Pixel Blast/);
+    assert.match(combinedText, /Mode & AI/);
+    assert.match(combinedText, /2-ply/);
+    assert.match(combinedText, /TanStack/);
     assert.doesNotMatch(combinedText, /\bimg2img\b/i);
 
     const allManualText = [
@@ -63,7 +67,11 @@ describe('userManualContent', () => {
     assert.ok(gifHits.some((c) => c.id === 'video-player-and-gif'));
     assert.ok(gifHits.some((c) => c.id === 'gif-motion'));
 
+    const pbHits = filterUserManualChapters('all', 'Pixel Blast');
+    assert.ok(pbHits.some((c) => c.id === 'pixel-blast'));
+
     assert.ok(USER_MANUAL_PLAYBOOKS.some((p) => p.id === 'playbook-video-highlight-gif'));
+    assert.ok(USER_MANUAL_PLAYBOOKS.some((p) => p.id === 'playbook-pixel-blast-race'));
 
     const empty = filterUserManualChapters('studios', 'xyznonexistenttoken999');
     assert.equal(empty.length, 0);

@@ -6,8 +6,10 @@
  */
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { MotionConfig } from 'motion/react';
+import { queryKeys } from '@/utils/core/queryClient';
 import {
   DEFAULT_STUDIO_THEME_CONFIG,
   STUDIO_THEME_PRESETS,
@@ -40,7 +42,6 @@ import {
 import { Header, WorkspaceTabId } from '@/components/layout/Header';
 import { StudioSidebar } from '@/components/layout/StudioSidebar';
 import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
-import { FrameVaultMainPage } from '@/components/home/FrameVaultMainPage';
 import {
   ScraperControls,
   ExtractorMode,
@@ -165,7 +166,7 @@ const studioLoaders = {
 const prefetchedStudioChunks = new Set<WorkspaceTabId>();
 
 function prefetchStudioChunk(tab: WorkspaceTabId): void {
-  if (tab === 'home' || tab === 'scraper' || prefetchedStudioChunks.has(tab)) return;
+  if (tab === 'scraper' || prefetchedStudioChunks.has(tab)) return;
   prefetchedStudioChunks.add(tab);
   const loader = studioLoaders[tab];
   if (loader) {
@@ -227,6 +228,7 @@ const SetupWizardModal = dynamic(
 );
 
 export default function App() {
+  const queryClient = useQueryClient();
   const [themeConfig, setThemeConfig] = useState<StudioThemeConfig>(() => ({
     ...DEFAULT_STUDIO_THEME_CONFIG,
   }));
@@ -237,8 +239,8 @@ export default function App() {
   );
   const theme = effectiveTheme.mode;
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('home');
-  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTabId>>(() => new Set(['home']));
+  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('scraper');
+  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTabId>>(() => new Set(['scraper']));
   const [hasOpenedCommandPalette, setHasOpenedCommandPalette] = useState<boolean>(false);
   const [trayImages, setTrayImages] = useState<ScrapedImage[]>([]);
   const [editorSeedImages, setEditorSeedImages] = useState<ScrapedImage[]>([]);
@@ -485,7 +487,7 @@ export default function App() {
       saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, nextTab, 80);
       try {
         const nextUrl = new URL(window.location.href);
-        if (nextTab === 'home') {
+        if (nextTab === 'scraper') {
           nextUrl.searchParams.delete('tab');
         } else {
           nextUrl.searchParams.set('tab', nextTab);
@@ -526,7 +528,7 @@ export default function App() {
     try {
       const params = new URLSearchParams(window.location.search);
       const resolved = resolveWorkspaceTabFromUrlParam(params.get('tab'));
-      if (resolved.tab !== 'home') {
+      if (resolved.tab !== 'scraper') {
         markTabVisited(resolved.tab);
         setActiveTab(resolved.tab);
         if (resolved.editorTool) {
@@ -559,7 +561,7 @@ export default function App() {
           setIsAssistantOpen(true);
         }
       } catch {
-        setActiveTab('home');
+        setActiveTab('scraper');
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -581,6 +583,10 @@ export default function App() {
       let resolvedWizard = localWizard;
       let restoredTab: WorkspaceTabId | null = null;
       if (state) {
+        queryClient.setQueryData(queryKeys.workspaceState, state);
+        if (Array.isArray(state.albums)) {
+          queryClient.setQueryData(queryKeys.virtualAlbums, state.albums);
+        }
         const s = state.settings;
         const storage = typeof window !== 'undefined' ? window.localStorage : null;
 
@@ -738,10 +744,10 @@ export default function App() {
       if (!hasExplicitTabParam) {
         const targetTab =
           restoredTab ||
-          (resolvedWizard.status === 'completed' && resolvedWizard.startingTab !== 'home'
+          (resolvedWizard.status === 'completed' && resolvedWizard.startingTab !== 'scraper'
             ? resolvedWizard.startingTab
             : null);
-        if (targetTab && targetTab !== 'home') {
+        if (targetTab && targetTab !== 'scraper') {
           markTabVisited(targetTab);
           setActiveTab(targetTab);
         }
@@ -1712,6 +1718,11 @@ export default function App() {
         sourceLabel: sourceLabel || 'FrameVault Studio',
       });
       handleSelectTab('pixelblast');
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
     },
     [handleSelectTab]
   );
@@ -1911,7 +1922,7 @@ export default function App() {
             isMobileMenuOpen={isMobileNavOpen}
           />
 
-          <main className="fv-main-workspace flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+          <main className="fv-main-workspace flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
             <WorkingTrayBar
               items={trayImages}
               onRemoveItem={handleRemoveTrayItem}
@@ -1926,19 +1937,6 @@ export default function App() {
 
             {/* Studio Tab Panels — preserve visited state in memory while lazy-loading secondary studio chunks */}
             <div className="space-y-6">
-              {/* Tab 0: FrameVault Overview & Vision Main Page */}
-              <div
-                id="tabpanel-home"
-                role="tabpanel"
-                hidden={activeTab !== 'home'}
-                className={activeTab === 'home' ? 'space-y-6 animate-panel-enter' : 'hidden'}
-              >
-                <FrameVaultMainPage
-                  onSelectTab={handleSelectTab}
-                  onRunNatureSample={firstSamplePreset ? handleRunNatureSample : undefined}
-                />
-              </div>
-
               {/* Tab 1: Capture Studio */}
               <div
                 id="tabpanel-scraper"
@@ -2372,7 +2370,7 @@ export default function App() {
           />
 
           <footer className="mt-auto border-t border-[#E2E2DF] dark:border-white/[0.07] py-4 px-4 sm:px-6 lg:px-8 bg-[#F6F6F4]/80 dark:bg-[#09090B]/80 backdrop-blur-md transition-colors">
-            <div className="max-w-[1440px] mx-auto sm:pr-16 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#64646D] dark:text-[#8E909C]">
+            <div className="w-full sm:pr-16 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#64646D] dark:text-[#8E909C]">
               <div className="flex items-center gap-2">
                 <span className="font-display font-semibold text-[#111113] dark:text-[#F4F4F6]">
                   FrameVault

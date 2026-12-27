@@ -1090,7 +1090,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
                   setIntakeMode('disk');
                 }
               }}
-              className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 intakeMode === 'browser'
                   ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
@@ -1110,7 +1110,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
                   setIntakeMode('browser');
                 }
               }}
-              className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 intakeMode === 'disk'
                   ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
@@ -1492,7 +1492,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
                     <div
                       key={item.id}
                       onClick={() => setActiveId(item.id)}
-                      className={`group relative rounded-xl border overflow-hidden cursor-pointer transition-all ${
+                      className={`group relative rounded-xl border overflow-hidden cursor-pointer transition-colors ${
                         isActive
                           ? 'border-blue-600 ring-2 ring-blue-600/20 bg-blue-50/30 dark:bg-blue-950/10'
                           : 'border-[#E2E2DF] dark:border-white/[0.08] bg-[#F6F6F4] dark:bg-[#09090B] hover:border-zinc-400 dark:hover:border-white/20'

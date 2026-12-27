@@ -9,20 +9,21 @@ FrameVault is a **local-first, full-stack media workstation** built on Next.js 1
 ```mermaid
 flowchart TB
   subgraph Client["Browser Client (React 19 + TypeScript)"]
-    UI["8 Studios & Unified Gallery\n(Capture, Local/SMB Gallery, Video/Audio Player,\nEditor, GIF89a, Face Sort, AI Gen, Settings)"]
-    Pure["Pure Logic Modules (src/utils/*.ts)\n72 test files via tsx --test"]
+    UI["9 Full-Width Studios & Unified Gallery\n(Capture, Local/SMB Gallery, Video/Audio Player,\nEditor, GIF89a, Face Sort, AI Gen, Pixel Blast, Settings)"]
+    TanStack["TanStack React Layer\nQuery v5 · Table v9 · Virtual v3"]
+    Pure["Pure Logic Modules (src/utils/*.ts)\n92 test files via tsx --test"]
     BrowserAPI["Browser APIs\nCanvas / WebCodecs / Blob URLs\nGIF Encoder & Video Frame Previews"]
-    LocalStore["localStorage (Zero-Setup Defaults)\nGallery stars/ratings/tags · Player prefs,\nresume positions & A-B clip markers"]
+    LocalStore["localStorage (Zero-Setup Defaults)\nGallery stars/ratings/tags · Player prefs,\nPixel Blast records & restart setup toggle"]
     MemToken["In-Memory Bearer Token\n(never saved to localStorage)"]
   end
 
   subgraph Server["Next.js 16 App Router Server (Node.js 22+)"]
-    API["52 API Routes + catch-all\n(/api/* + /api/openapi.json)"]
+    API["69 API Routes + catch-all\n(/api/* + /api/openapi.json)"]
     Auth["Optional Auth & Profile Sync\n(/api/auth/* · /api/profile/sync)\nscrypt + SHA-256 session hashes"]
     Media["Image & Archive Pipelines\nSharp resize/convert/GIF · JSZip"]
     Scraper["Web Capture & Proxy\ngot-scraping · Cheerio · Playwright fallback\nSSRF & URL validation"]
     SMB["SMB2/SMB3 Proxy & Discovery\n(@miguel-cagide/smb2 · mDNS / NetBIOS / WS-Discovery)\nHTTP 206 byte-range streaming"]
-    SQLite[("Local SQLite (node:sqlite)\ndata/framevault.sqlite (WAL)\nusers · sessions · user_profiles")]
+    SQLite[("Local SQLite (node:sqlite)\ndata/framevault.sqlite (WAL)\nusers · sessions · user_profiles\nalbums · settings · pixel_blast_decks/cards")]
     WorkerMgr["Python Worker Manager\n(pythonClassifierWorker.ts)\nJSON-over-stdio RPC"]
   end
 
@@ -58,12 +59,13 @@ flowchart TB
 ## How the Layers Fit Together
 
 1. **Frontend & Client-Side Processing (`src/components/`, `src/utils/`)**
-   - Organizes UI into modular React 19 studios sharing a unified design system and Lightbox media player.
-   - Keeps business logic (sorting, filtering, key generation, GIF export math, URL parsing, SMB path sanitization) in **pure TypeScript modules** decoupled from React so they run directly under `tsx --test` (**72 test files**).
+   - Organizes UI into 9 full-width React 19 studios (opening directly into Capture Studio, with Settings pinned at the bottom above the account footer and Pixel Blast under Fun) sharing a unified design system and Lightbox media player.
+   - Uses **TanStack React Query v5** for deduplicated SQLite workspace caching, **TanStack Table v9** for sortable scraped-link and gallery list tables, and **TanStack Virtual v3** for smooth virtualized album and gallery scrolling.
+   - Keeps business logic (sorting, filtering, key generation, GIF export math, URL parsing, SMB path sanitization, and Pixel Blast's zero-allocation 2-ply AI rival) in **pure TypeScript modules** decoupled from React so they run directly under `tsx --test` (**92 test files**).
    - Handles privacy-sensitive operations directly in the browser: reading local folders via `blob:` URLs, generating video hover previews, clipping GIFs straight from playback, and persisting guest-mode metadata in `localStorage`.
 
 2. **Next.js App Router API Layer (`src/app/api/`, `src/server/`)**
-   - Exposes **52 functional route handlers** (plus `[...notFound]` and `/api/openapi.json`) grouped by domain: scraping/proxy, image processing, local directory tools, SMB2/SMB3, AI integrations, optional auth/profile sync, and project export.
+   - Exposes **69 functional route handlers** (plus `[...notFound]` and `/api/openapi.json`) grouped by domain: scraping/proxy, image processing, local directory tools, SMB2/SMB3, SQLite storage/backup/search, Pixel Blast decks/cards, AI integrations, optional auth/profile sync, and project export.
    - Keeps secrets (API keys, SMB credentials, password hashes) strictly server-side.
 
 3. **Sharp, Scraping & Playwright Services**
@@ -101,7 +103,7 @@ flowchart TB
 | **`localStorage` defaults + optional `node:sqlite`** | Zero-setup privacy and offline usability; works immediately after cloning without running Postgres or Docker. | Not built for multi-device sync or concurrent multi-user writes. `node:sqlite` is also still experimental in Node 22. |
 | **In-memory bearer token (no auth cookie)** | Avoids CSRF risks and works reliably inside sandboxed iframes and `localhost`. | Signing state resets on a full page refresh (users simply sign back in if they want to sync). |
 | **In-memory SMB sessions & synchronous batch routes** | Simple, fast, and avoids external infrastructure dependencies for a single-user local tool. | Won't scale across multiple server instances or serverless cold starts; long jobs lack durable queues/retries. |
-| **Single Next.js monolith (UI + 52 API routes)** | Shared TypeScript types, one dev command (`npm run dev`), and easy navigation for a portfolio app. | Larger blast radius and heavier bundle/dependency footprint than splitting media workers into separate services. |
+| **Single Next.js monolith (UI + 69 API routes)** | Shared TypeScript types, one dev command (`npm run dev`), and easy navigation for a portfolio app. | Larger blast radius and heavier bundle/dependency footprint than splitting media workers into separate services. |
 | **No cloud storage for user media** | Keeps user photos/videos strictly on local disk or LAN shares; avoids egress/storage costs. | Shareable links or cross-device media access aren't available without object storage (e.g., S3/GCS/R2). |
 
 ---

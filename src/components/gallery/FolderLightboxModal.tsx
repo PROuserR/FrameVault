@@ -172,6 +172,13 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
     onCloseRef.current();
   }, []);
 
+  // Close without calling history.back() when immediately navigating to another studio/tab,
+  // preventing the asynchronous popstate event from reverting the new URL/tab state.
+  const closeForNavigation = useCallback(() => {
+    historyPushedRef.current = false;
+    onCloseRef.current();
+  }, []);
+
   // Support Android/iOS hardware & browser back gesture to close the lightbox cleanly
   const isOpen = Boolean(item);
   useEffect(() => {
@@ -937,7 +944,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 type="button"
                 data-testid="folder-lightbox-find-similar"
                 onClick={() => {
-                  requestClose();
+                  closeForNavigation();
                   onFindSimilar(item);
                 }}
                 className="col-span-2 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg bg-blue-600/25 hover:bg-blue-600/40 border border-blue-400/45 text-xs font-semibold text-blue-100 cursor-pointer"
@@ -960,7 +967,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  requestClose();
+                  closeForNavigation();
                   onSendToImageEditor(item);
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-slate-200 cursor-pointer"
@@ -973,7 +980,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  requestClose();
+                  closeForNavigation();
                   onSendToGifMaker(item);
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-slate-200 cursor-pointer"
@@ -986,7 +993,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  requestClose();
+                  closeForNavigation();
                   onSendToHumanClassifier(item);
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-slate-200 cursor-pointer"
@@ -999,7 +1006,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  requestClose();
+                  closeForNavigation();
                   onSendToGemmaCaptioner(item);
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-slate-200 cursor-pointer"
@@ -1012,7 +1019,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  requestClose();
+                  closeForNavigation();
                   onSendToImageGen(item);
                 }}
                 className="col-span-2 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/35 border border-blue-500/40 text-xs font-semibold text-blue-200 cursor-pointer"
@@ -1026,7 +1033,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 type="button"
                 data-testid="folder-lightbox-send-pixelblast"
                 onClick={() => {
-                  requestClose();
+                  closeForNavigation();
                   onSendToPixelBlast(item);
                 }}
                 className="col-span-2 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-semibold text-slate-100 cursor-pointer"
@@ -1088,7 +1095,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           <header
             data-lightbox-chrome="true"
             aria-hidden={isUiHidden}
-            className={`absolute top-0 inset-x-0 z-20 min-h-14 pt-[env(safe-area-inset-top)] px-2.5 sm:px-6 border-b border-white/[0.08] flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-[#0D0D10]/90 backdrop-blur-md transition-all duration-200 ${
+            className={`absolute top-0 inset-x-0 z-20 min-h-14 pt-[env(safe-area-inset-top)] px-2.5 sm:px-6 border-b border-white/[0.08] flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-[#0D0D10]/90 backdrop-blur-md transition-[opacity,transform] duration-200 ${
               isUiHidden
                 ? 'opacity-0 -translate-y-2 pointer-events-none'
                 : 'opacity-100 translate-y-0'
@@ -1174,7 +1181,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    requestClose();
+                    closeForNavigation();
                     onSendToImageEditor(item);
                   }}
                   aria-label="Edit photo in Photo Editor"
@@ -1190,7 +1197,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    requestClose();
+                    closeForNavigation();
                     onSendToGemmaCaptioner(item);
                   }}
                   aria-label="Ask AI Assistant about this image"
@@ -1206,7 +1213,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    requestClose();
+                    closeForNavigation();
                     onSendToImageGen(item);
                   }}
                   aria-label="Send to AI Edit in AI Image Gen"
@@ -1222,7 +1229,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    requestClose();
+                    closeForNavigation();
                     onSendToPixelBlast(item);
                   }}
                   aria-label="Play this image in Pixel Blast"
@@ -1325,7 +1332,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               onPointerCancel={handlePointerCancel}
               onDoubleClick={handleDoubleClick}
               data-testid="lightbox-stage"
-              className={`relative flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-hidden transition-all duration-200 touch-none ${
+              className={`relative flex-1 min-w-0 min-h-0 flex items-center justify-center overflow-hidden transition-[padding] duration-200 touch-none ${
                 isUiHidden
                   ? 'p-0'
                   : isMediaPlayback
@@ -1418,7 +1425,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                       navigateBy(-1);
                     }}
                     aria-label="Previous image"
-                    className={`hidden sm:flex absolute left-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111114]/85 hover:bg-[#27272F] border border-white/[0.12] text-white items-center justify-center backdrop-blur-md transition-all duration-200 cursor-pointer ${
+                    className={`hidden sm:flex absolute left-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111114]/85 hover:bg-[#27272F] border border-white/[0.12] text-white items-center justify-center backdrop-blur-md transition-[opacity,transform,background-color] duration-200 cursor-pointer ${
                       isUiHidden
                         ? 'opacity-0 pointer-events-none scale-95'
                         : 'opacity-100 scale-100'
@@ -1438,7 +1445,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                       navigateBy(1);
                     }}
                     aria-label="Next image"
-                    className={`hidden sm:flex absolute right-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111114]/85 hover:bg-[#27272F] border border-white/[0.12] text-white items-center justify-center backdrop-blur-md transition-all duration-200 cursor-pointer ${
+                    className={`hidden sm:flex absolute right-5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-[#111114]/85 hover:bg-[#27272F] border border-white/[0.12] text-white items-center justify-center backdrop-blur-md transition-[opacity,transform,background-color] duration-200 cursor-pointer ${
                       isUiHidden
                         ? 'opacity-0 pointer-events-none scale-95'
                         : 'opacity-100 scale-100'
@@ -1475,7 +1482,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 onDoubleClick={(e) => e.stopPropagation()}
                 className={`hidden sm:flex absolute ${
                   items.length > 1 ? 'bottom-24' : 'bottom-4'
-                } inset-x-0 z-20 justify-center px-4 pointer-events-none transition-all duration-200 ${
+                } inset-x-0 z-20 justify-center px-4 pointer-events-none transition-[opacity,transform] duration-200 ${
                   isUiHidden ? 'opacity-0 translate-y-2' : 'opacity-100 translate-y-0'
                 }`}
               >
@@ -1691,7 +1698,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
             <div
               data-lightbox-chrome="true"
               aria-hidden={isUiHidden}
-              className={`hidden sm:flex absolute bottom-0 inset-x-0 z-20 h-20 px-4 border-t border-white/[0.08] bg-[#0D0D10]/95 backdrop-blur-md items-center gap-2 overflow-x-auto shrink-0 transition-all duration-200 ${
+              className={`hidden sm:flex absolute bottom-0 inset-x-0 z-20 h-20 px-4 border-t border-white/[0.08] bg-[#0D0D10]/95 backdrop-blur-md items-center gap-2 overflow-x-auto shrink-0 transition-[opacity,transform] duration-200 ${
                 isUiHidden
                   ? 'opacity-0 translate-y-2 pointer-events-none'
                   : 'opacity-100 translate-y-0'
@@ -1711,7 +1718,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                       onSelectItem(thumb);
                     }}
                     aria-label={`View ${thumb.filename}`}
-                    className={`relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition-all cursor-pointer flex items-center justify-center bg-[#18181D] ${
+                    className={`relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition-[border-color,opacity,transform] cursor-pointer flex items-center justify-center bg-[#18181D] ${
                       active
                         ? 'border-blue-500 scale-105 opacity-100'
                         : thumbSelected
@@ -1769,7 +1776,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           <div
             data-lightbox-chrome="true"
             aria-hidden={isUiHidden}
-            className={`sm:hidden absolute bottom-0 inset-x-0 z-20 border-t border-white/[0.08] bg-[#0D0D10]/94 backdrop-blur-md pb-[env(safe-area-inset-bottom)] transition-all duration-200 ${
+            className={`sm:hidden absolute bottom-0 inset-x-0 z-20 border-t border-white/[0.08] bg-[#0D0D10]/94 backdrop-blur-md pb-[env(safe-area-inset-bottom)] transition-[opacity,transform] duration-200 ${
               isUiHidden
                 ? 'opacity-0 translate-y-2 pointer-events-none'
                 : 'opacity-100 translate-y-0'
@@ -1790,7 +1797,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                         onSelectItem(thumb);
                       }}
                       aria-label={`Jump to ${thumb.filename}`}
-                      className={`relative h-10 rounded overflow-hidden shrink-0 border transition-all cursor-pointer flex items-center justify-center bg-[#18181D] ${
+                      className={`relative h-10 rounded overflow-hidden shrink-0 border transition-[border-color,opacity,transform] cursor-pointer flex items-center justify-center bg-[#18181D] ${
                         active
                           ? 'w-12 border-blue-500 ring-1 ring-blue-500/60 opacity-100'
                           : 'w-9 border-transparent opacity-55'
@@ -1850,7 +1857,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    requestClose();
+                    closeForNavigation();
                     onSendToImageEditor(item);
                   }}
                   className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] rounded-xl text-[10px] font-medium text-zinc-300 active:bg-white/[0.08] cursor-pointer"

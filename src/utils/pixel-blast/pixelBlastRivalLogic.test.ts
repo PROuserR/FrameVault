@@ -52,6 +52,49 @@ describe('pixelBlastRivalLogic', () => {
     assert.deepEqual(chooseRivalMove(state, 'medium', () => 0.5), { action: 'none' });
   });
 
+  it('Hard AI conserves Blasts mid-game when safe placements exist', () => {
+    const state = createInitialGameState(12, 'relaxed', () => 0.1);
+    state.activeShapeId = 7; // 1x1
+    state.nextShapeId = 1; // Domino H
+    state.blasts = 3;
+    // Mark ~45% of board revealed so the old AI would have wasted a Blast
+    for (let r = 0; r < 5; r += 1) {
+      for (let c = 0; c < 12; c += 1) {
+        state.board[r][c] = -1;
+      }
+    }
+    const move = chooseRivalMove(state, 'hard', () => 0.01);
+    assert.equal(move.action, 'place');
+  });
+
+  it('Hard AI avoids moves that trap the known nextShapeId when a safe move exists', () => {
+    const state = createInitialGameState(12, 'relaxed', () => 0.1, { rows: 8, cols: 8 });
+    state.blasts = 0;
+    state.activeShapeId = 7; // 1x1
+    state.nextShapeId = 0; // 2x2 square
+    for (let r = 0; r < 8; r += 1) {
+      for (let c = 0; c < 8; c += 1) {
+        state.board[r][c] = 1;
+      }
+    }
+    // Single 2x2 pocket for nextShapeId at (0,0)-(1,1)
+    state.board[0][0] = 0;
+    state.board[0][1] = 0;
+    state.board[1][0] = 0;
+    state.board[1][1] = 0;
+    // Two non-clearing empty cells in row 5 so placing at (5,5) leaves row 5 & col 5 incomplete
+    // yet keeps the 2x2 pocket alive for nextShapeId.
+    state.board[5][5] = 0;
+    state.board[5][6] = 0;
+    state.board[6][5] = 0;
+
+    const move = chooseRivalMove(state, 'hard', () => 0.5);
+    assert.equal(move.action, 'place');
+    if (move.action === 'place') {
+      assert.ok(move.row >= 5 && move.col >= 5, `Expected safe placement outside 2x2 pocket, got (${move.row},${move.col})`);
+    }
+  });
+
   it('formats race stopwatch clocks cleanly as MM:SS', () => {
     assert.equal(formatRaceClock(0), '00:00');
     assert.equal(formatRaceClock(9.8), '00:09');

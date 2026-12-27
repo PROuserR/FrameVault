@@ -5,7 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -16,11 +17,14 @@ import {
   Upload,
 } from 'lucide-react';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
+import { queryKeys } from '@/utils/core/queryClient';
+import {
+  useInvalidateWorkspaceCaches,
+  useSqliteStorageStatsQuery,
+} from '@/hooks/useWorkspaceQueries';
 import {
   downloadSqliteBackupJson,
-  fetchSqliteStorageStats,
   restoreSqliteBackupJson,
-  type WorkspaceStorageStats,
 } from '@/utils/core/workspaceSqliteClient';
 
 interface SqliteBackupSectionProps {
@@ -36,8 +40,15 @@ export const SqliteBackupSection: React.FC<SqliteBackupSectionProps> = ({
   onNotify,
   onRestored,
 }) => {
-  const [stats, setStats] = useState<WorkspaceStorageStats | null>(null);
-  const [isLoadingStats, setIsLoadingStats] = useState<boolean>(true);
+  const queryClient = useQueryClient();
+  const invalidateWorkspaceCaches = useInvalidateWorkspaceCaches();
+  const {
+    data: stats = null,
+    isLoading: isInitialLoadingStats,
+    isFetching: isFetchingStats,
+    refetch: refetchStats,
+  } = useSqliteStorageStatsQuery();
+  const isLoadingStats = isInitialLoadingStats || isFetchingStats;
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isRestoring, setIsRestoring] = useState<boolean>(false);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
@@ -52,19 +63,9 @@ export const SqliteBackupSection: React.FC<SqliteBackupSectionProps> = ({
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadStats = useCallback(async () => {
-    setIsLoadingStats(true);
-    try {
-      const next = await fetchSqliteStorageStats();
-      setStats(next);
-    } finally {
-      setIsLoadingStats(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadStats();
-  }, [loadStats]);
+  const loadStats = async () => {
+    await refetchStats();
+  };
 
   const handleExport = async () => {
     if (isExporting) return;
@@ -142,7 +143,8 @@ export const SqliteBackupSection: React.FC<SqliteBackupSectionProps> = ({
         pendingRestoreFile.payload,
         restoreMode
       );
-      setStats(nextStats);
+      queryClient.setQueryData(queryKeys.sqliteStorageStats, nextStats);
+      void invalidateWorkspaceCaches();
       setPendingRestoreFile(null);
       const pbSummary =
         result.restoredPixelBlastDecks > 0 || result.restoredPixelBlastCards > 0

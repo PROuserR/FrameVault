@@ -32,16 +32,6 @@ export const STUDIO_DIRECTORY_META: Record<
   WorkspaceTabId,
   { name: string; summary: string; keyActions: string[] }
 > = {
-  home: {
-    name: 'Overview & Vision',
-    summary:
-      'Executive workstation hub defining the FrameVault sovereign media OS vision, architectural pillars, studio bento matrix, live telemetry, and quick-start workflows.',
-    keyActions: [
-      'Explore architectural pillars: Local Sovereignty, Master Extraction, Perceptual Intelligence, and Complete Pipeline',
-      'Jump directly to any studio using the interactive Bento Studio Matrix',
-      'Launch curated quick-start workflows including Nature Exhibition Extraction and Duplicate Audits',
-    ],
-  },
   scraper: {
     name: 'Capture Studio',
     summary:

@@ -6,7 +6,6 @@ import {
   Copy,
   Check,
   Download,
-  ExternalLink,
   Search,
   FileText,
   FileCode,
@@ -32,9 +31,7 @@ import {
   getEffectiveDimensions,
 } from '@/utils/scraper/scraperLogic';
 import {
-  downloadFileToDisk,
   triggerTextDownload,
-  buildViewImageUrl,
   ArchiveFormat,
 } from '@/utils/scraper/downloader';
 import {
@@ -43,6 +40,7 @@ import {
   ArchiveDownloadProgress,
 } from '@/utils/scraper/archiveDownloader';
 import { ArchiveDownloadBar } from '@/components/scraper/ArchiveDownloadBar';
+import { ScrapedLinksTable } from '@/components/scraper/ScrapedLinksTable';
 import { FilterChipsRow, BooleanFilterKey, FaceScanStatusSummary } from '@/components/editor/FilterStackBar';
 
 interface FullImageLinksModalProps {
@@ -543,158 +541,13 @@ export const FullImageLinksModal: React.FC<FullImageLinksModalProps> = ({
                 </span>
               </div>
 
-              <div className="overflow-x-auto fv-surface rounded-xl">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-[#EEEEEC] dark:bg-[#18181D] border-b border-[#E2E2DF] dark:border-white/[0.08] text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 font-sans">
-                      <th className="py-2.5 px-3 w-12 text-center">#</th>
-                      <th className="py-2.5 px-3 w-14">Thumb</th>
-                      <th className="py-2.5 px-3">Filename &amp; Dimensions</th>
-                      <th className="py-2.5 px-3">Master Direct Download Link</th>
-                      <th className="py-2.5 px-3">Linked Webpage</th>
-                      <th className="py-2.5 px-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70 text-[11px]">
-                    {filteredImages.map((img, idx) => {
-                      const dims = getEffectiveDimensions(img, previewMap?.[img.id]);
-                      return (
-                        <tr
-                          key={img.id || idx}
-                          className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors"
-                        >
-                          <td className="py-2.5 px-3 text-center text-zinc-400 font-mono tabular-nums">
-                            {idx + 1}
-                          </td>
-
-                          <td className="py-2.5 px-3">
-                            <img
-                              src={img.thumbnailUrl}
-                              alt={img.filename}
-                              loading={idx < 12 ? 'eager' : 'lazy'}
-                              decoding="async"
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                const target = e.currentTarget;
-                                if (target.src !== img.fullUrl) {
-                                  target.src = img.fullUrl;
-                                }
-                              }}
-                              className="w-10 h-10 object-cover rounded bg-zinc-200 dark:bg-zinc-800"
-                            />
-                          </td>
-
-                          <td className="py-2.5 px-3">
-                            <div
-                              className="font-sans font-semibold text-zinc-950 dark:text-zinc-100 truncate max-w-[180px]"
-                              title={img.filename}
-                            >
-                              {img.filename}
-                            </div>
-                            <div className="text-[10px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5 mt-0.5 tabular-nums">
-                              <span className="uppercase font-semibold text-blue-600 dark:text-blue-400">
-                                {img.format}
-                              </span>
-                              <span>·</span>
-                              <span>
-                                {dims.width && dims.height
-                                  ? `${dims.width}×${dims.height} px`
-                                  : dims.tier.toUpperCase()}
-                              </span>
-                            </div>
-                          </td>
-
-                          <td className="py-2.5 px-3">
-                            <div className="flex items-center gap-1.5 max-w-[280px]">
-                              <span
-                                className="truncate text-zinc-700 dark:text-zinc-300"
-                                title={img.fullUrl}
-                              >
-                                {img.fullUrl}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopy(img.fullUrl, `link_${idx}`)}
-                                className="p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 rounded shrink-0 cursor-pointer"
-                                title="Copy Direct Master Link"
-                              >
-                                {copiedKey === `link_${idx}` ? (
-                                  <Check className="w-3.5 h-3.5 text-emerald-500" />
-                                ) : (
-                                  <Copy className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            </div>
-                          </td>
-
-                          <td className="py-2.5 px-3">
-                            {img.linkedPageUrl ? (
-                              <div className="flex items-center gap-1.5 max-w-[220px]">
-                                <a
-                                  href={img.linkedPageUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-blue-600 dark:text-blue-400 hover:underline truncate"
-                                  title={img.linkedPageUrl}
-                                >
-                                  {img.linkedPageUrl}
-                                </a>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopy(img.linkedPageUrl!, `page_${idx}`)}
-                                  className="p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 rounded shrink-0 cursor-pointer"
-                                  title="Copy Linked Webpage URL"
-                                >
-                                  {copiedKey === `page_${idx}` ? (
-                                    <Check className="w-3.5 h-3.5 text-emerald-500" />
-                                  ) : (
-                                    <Copy className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="text-zinc-400 text-[10px]">—</span>
-                            )}
-                          </td>
-
-                          <td className="py-2.5 px-3 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  downloadFileToDisk(img.fullUrl, img.filename, sourceUrl, {
-                                    fallbackUrl: img.fallbackUrl,
-                                    linkedPageUrl: img.linkedPageUrl,
-                                  })
-                                }
-                                className="p-1.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-blue-600 hover:text-white dark:hover:bg-blue-600 text-zinc-700 dark:text-zinc-200 rounded transition-colors cursor-pointer"
-                                title="Download master image file directly"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                              </button>
-
-                              <a
-                                href={buildViewImageUrl({
-                                  fullUrl: img.fullUrl,
-                                  title: img.filename,
-                                  sourcePage: sourceUrl,
-                                  linkedPage: img.linkedPageUrl,
-                                })}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="p-1.5 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 rounded transition-colors"
-                                title="Open full-sized master in standalone webpage"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </a>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <ScrapedLinksTable
+                images={filteredImages}
+                sourceUrl={sourceUrl}
+                previewMap={previewMap}
+                copiedKey={copiedKey}
+                onCopy={handleCopy}
+              />
             </div>
           )}
 

@@ -7,7 +7,7 @@
 
 import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Command, X } from 'lucide-react';
+import { Command, Settings, X } from 'lucide-react';
 import type { WorkspaceTabId } from '@/utils/editor/unifiedEditorLogic';
 import { SIDEBAR_PARTITION_GROUPS } from '@/utils/editor/unifiedEditorLogic';
 import { FrameVaultLogo } from '@/components/layout/FrameVaultLogo';
@@ -111,7 +111,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
             <div className="h-14 px-4 flex items-center justify-between gap-2 border-b border-[var(--fv-border)] shrink-0">
               <button
                 type="button"
-                onClick={() => handleSelect('home')}
+                onClick={() => handleSelect('scraper')}
                 className="flex items-center gap-2.5 text-[#111113] dark:text-[#F4F4F6] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md min-w-0"
                 aria-label="FrameVault Home"
               >
@@ -227,8 +227,51 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
               })}
             </nav>
 
-            {/* Active Local Profile Chip + Compact Footer */}
-            <div className="shrink-0">
+            {/* Pinned Bottom Section: Settings & Active Local Profile Chip */}
+            <div className="shrink-0 border-t border-[#E2E2DF]/75 dark:border-white/[0.06] pt-2 space-y-1.5">
+              <div className="px-3.5">
+                <button
+                  type="button"
+                  id="tab-mobile-settings"
+                  data-testid="mobile-nav-item-settings"
+                  aria-current={activeTab === 'settings' ? 'page' : undefined}
+                  onClick={() => handleSelect('settings')}
+                  onTouchStart={() => onPrefetchTab?.('settings')}
+                  onFocus={() => onPrefetchTab?.('settings')}
+                  className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    activeTab === 'settings'
+                      ? 'bg-white dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.03)] text-[#111113] dark:text-white'
+                      : 'border border-transparent text-[#52525B] dark:text-[#989AA6] hover:bg-[#EEEEEC]/75 dark:hover:bg-white/[0.05] hover:text-[#111113] dark:hover:text-[#F4F4F6]'
+                  }`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      activeTab === 'settings'
+                        ? 'bg-blue-600/12 text-blue-600 dark:text-blue-400'
+                        : 'bg-[#F0F0ED] dark:bg-white/[0.04] text-[#71717A] dark:text-[#8E909C]'
+                    }`}
+                  >
+                    <Settings className="w-4 h-4" />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-semibold leading-tight truncate">
+                      Settings
+                    </div>
+                    <div className="text-[11px] text-[#7A7A84] dark:text-[#787A86] leading-tight truncate mt-0.5">
+                      Themes, AI engines, presets & studio
+                    </div>
+                  </div>
+
+                  {activeTab === 'settings' && (
+                    <span
+                      aria-hidden="true"
+                      className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 shrink-0 mr-1"
+                    />
+                  )}
+                </button>
+              </div>
+
               <SidebarAccountFooter
                 collapsed={false}
                 onOpenSettingsSection={handleOpenSettingsSection}

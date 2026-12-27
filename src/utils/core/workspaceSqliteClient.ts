@@ -9,6 +9,8 @@
  * on `pagehide`, `beforeunload`, and `visibilitychange` so session termination never drops edits.
  */
 
+import { getSharedQueryClient, queryKeys } from '@/utils/core/queryClient';
+
 export interface VirtualAlbum {
   id: string;
   name: string;
@@ -164,10 +166,6 @@ export async function fetchWorkspaceStateFromSqlite(
   if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
   ensureUnloadFlushRegistered();
 
-  if (workspaceStateInFlight && !options?.forceFresh) {
-    return workspaceStateInFlight;
-  }
-
   const run = async (): Promise<SqliteWorkspaceState | null> => {
     try {
       const res = await fetch('/api/storage/state', {
@@ -198,6 +196,22 @@ export async function fetchWorkspaceStateFromSqlite(
     }
   };
 
+  const sharedClient = getSharedQueryClient();
+  if (sharedClient) {
+    try {
+      return await sharedClient.fetchQuery({
+        queryKey: queryKeys.workspaceState,
+        queryFn: run,
+        staleTime: options?.forceFresh ? 0 : 30_000,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  if (workspaceStateInFlight && !options?.forceFresh) {
+    return workspaceStateInFlight;
+  }
   workspaceStateInFlight = run();
   return workspaceStateInFlight;
 }
@@ -271,20 +285,38 @@ export async function fetchGalleryMetaFromSqlite(
   scope?: string
 ): Promise<Record<string, SqliteGalleryMetaEntry> | null> {
   if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
-  try {
-    const query = scope ? `?scope=${encodeURIComponent(scope)}` : '';
-    const res = await fetch(`/api/storage/gallery-meta${query}`, {
-      method: 'GET',
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data?.galleryMeta && typeof data.galleryMeta === 'object'
-      ? (data.galleryMeta as Record<string, SqliteGalleryMetaEntry>)
-      : {};
-  } catch {
-    return null;
+
+  const run = async (): Promise<Record<string, SqliteGalleryMetaEntry> | null> => {
+    try {
+      const query = scope ? `?scope=${encodeURIComponent(scope)}` : '';
+      const res = await fetch(`/api/storage/gallery-meta${query}`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data?.galleryMeta && typeof data.galleryMeta === 'object'
+        ? (data.galleryMeta as Record<string, SqliteGalleryMetaEntry>)
+        : {};
+    } catch {
+      return null;
+    }
+  };
+
+  const sharedClient = getSharedQueryClient();
+  if (sharedClient) {
+    try {
+      return await sharedClient.fetchQuery({
+        queryKey: queryKeys.galleryMeta(scope),
+        queryFn: run,
+        staleTime: 20_000,
+      });
+    } catch {
+      return null;
+    }
   }
+
+  return run();
 }
 
 export function saveGalleryMetaEntriesToSqlite(
@@ -300,6 +332,13 @@ export function saveGalleryMetaEntriesToSqlite(
   if (typeof fetch !== 'function' || typeof window === 'undefined' || entries.length === 0) {
     return;
   }
+  const sharedClient = getSharedQueryClient();
+  if (sharedClient) {
+    const scopes = new Set(entries.map((e) => e.scope));
+    scopes.forEach((s) => {
+      void sharedClient.invalidateQueries({ queryKey: queryKeys.galleryMeta(s) });
+    });
+  }
   void fetch('/api/storage/gallery-meta', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -310,10 +349,28 @@ export function saveGalleryMetaEntriesToSqlite(
 
 export async function listVirtualAlbums(): Promise<VirtualAlbum[]> {
   if (typeof fetch !== 'function' || typeof window === 'undefined') return [];
-  const res = await fetch('/api/storage/albums', { cache: 'no-store' });
-  if (!res.ok) return [];
-  const data = await res.json();
-  return Array.isArray(data?.albums) ? (data.albums as VirtualAlbum[]) : [];
+
+  const run = async (): Promise<VirtualAlbum[]> => {
+    const res = await fetch('/api/storage/albums', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.albums) ? (data.albums as VirtualAlbum[]) : [];
+  };
+
+  const sharedClient = getSharedQueryClient();
+  if (sharedClient) {
+    try {
+      return await sharedClient.fetchQuery({
+        queryKey: queryKeys.virtualAlbums,
+        queryFn: run,
+        staleTime: 30_000,
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  return run();
 }
 
 export async function createVirtualAlbum(input: {

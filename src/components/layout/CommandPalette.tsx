@@ -30,10 +30,7 @@ import {
 } from 'lucide-react';
 import { WorkspaceTabId } from '@/components/layout/Header';
 import { STUDIO_NAV_ITEMS } from '@/components/layout/StudioSidebar';
-import {
-  searchWorkspaceSqlite,
-  type WorkspaceSearchResult,
-} from '@/utils/core/workspaceSqliteClient';
+import { useWorkspaceSearchQuery } from '@/hooks/useWorkspaceQueries';
 
 interface CommandAction {
   id: string;
@@ -88,9 +85,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [globalResults, setGlobalResults] = useState<WorkspaceSearchResult[]>([]);
-  const [isSearchingGlobal, setIsSearchingGlobal] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const { results: globalResults, isSearching: isSearchingGlobal } = useWorkspaceSearchQuery(
+    query,
+    isOpen
+  );
 
   const actions: CommandAction[] = useMemo(() => {
     const studioItems: CommandAction[] = STUDIO_NAV_ITEMS.map((item) => ({
@@ -389,41 +388,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [actions, globalActions, query]);
 
   useEffect(() => {
-    if (!isOpen) return;
-    const q = query.trim();
-    if (q.length < 1) {
-      setGlobalResults([]);
-      setIsSearchingGlobal(false);
-      return;
-    }
-    const controller = new AbortController();
-    setIsSearchingGlobal(true);
-    const timer = window.setTimeout(() => {
-      void searchWorkspaceSqlite(q, controller.signal)
-        .then((res) => {
-          if (!controller.signal.aborted) {
-            setGlobalResults(res);
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setGlobalResults([]);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setIsSearchingGlobal(false);
-        });
-    }, 150);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [isOpen, query]);
-
-  useEffect(() => {
     if (isOpen) {
       setQuery('');
       setSelectedIdx(0);
-      setGlobalResults([]);
-      setIsSearchingGlobal(false);
       const t = setTimeout(() => inputRef.current?.focus(), 20);
       return () => clearTimeout(t);
     }

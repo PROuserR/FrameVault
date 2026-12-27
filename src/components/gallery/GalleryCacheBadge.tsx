@@ -5,15 +5,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { HardDrive, Loader2, Trash2 } from 'lucide-react';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
+import { queryKeys } from '@/utils/core/queryClient';
+import {
+  useClearGalleryCacheMutation,
+  useGalleryCacheStatsQuery,
+} from '@/hooks/useWorkspaceQueries';
 import {
   GALLERY_CACHE_CHANGED_EVENT,
   GALLERY_CACHE_CLEARED_EVENT,
-  clearGalleryFolderFilesDetailed,
-  fetchGalleryCacheStats,
-  type GalleryFolderCacheStats,
 } from '@/utils/core/workspaceSqliteClient';
 
 interface GalleryCacheBadgeProps {
@@ -25,45 +28,35 @@ interface GalleryCacheBadgeProps {
  * Clearing removes only cached local folder binaries in SQLite; tags, ratings, and albums stay intact.
  */
 export const GalleryCacheBadge: React.FC<GalleryCacheBadgeProps> = ({ onNotify }) => {
-  const [stats, setStats] = useState<GalleryFolderCacheStats | null>(null);
-  const [isClearing, setIsClearing] = useState(false);
-
-  const refreshStats = useCallback(async () => {
-    const next = await fetchGalleryCacheStats();
-    if (next) setStats(next);
-  }, []);
+  const queryClient = useQueryClient();
+  const { data: stats = null } = useGalleryCacheStatsQuery();
+  const clearMutation = useClearGalleryCacheMutation();
+  const isClearing = clearMutation.isPending;
 
   useEffect(() => {
-    void refreshStats();
     const handleChanged = () => {
-      void refreshStats();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.galleryCacheStats });
     };
     window.addEventListener(GALLERY_CACHE_CHANGED_EVENT, handleChanged);
     return () => {
       window.removeEventListener(GALLERY_CACHE_CHANGED_EVENT, handleChanged);
     };
-  }, [refreshStats]);
+  }, [queryClient]);
 
   const handleClear = async () => {
     if (isClearing || !stats || stats.fileCount === 0) return;
     const prevBytes = stats.totalBytes;
     const prevFiles = stats.fileCount;
-    setIsClearing(true);
-    try {
-      const result = await clearGalleryFolderFilesDetailed();
-      if (!result.ok) {
-        onNotify?.('Could not clear cached Gallery files.');
-        return;
-      }
-      const clearedCount = result.cleared || prevFiles;
-      setStats({ fileCount: 0, totalBytes: 0 });
-      window.dispatchEvent(new CustomEvent(GALLERY_CACHE_CLEARED_EVENT));
-      onNotify?.(
-        `Cleared ${clearedCount} cached ${clearedCount === 1 ? 'file' : 'files'} (${formatBytesCompact(prevBytes)}). Tags, ratings, and albums kept.`
-      );
-    } finally {
-      setIsClearing(false);
+    const result = await clearMutation.mutateAsync();
+    if (!result.ok) {
+      onNotify?.('Could not clear cached Gallery files.');
+      return;
     }
+    const clearedCount = result.cleared || prevFiles;
+    window.dispatchEvent(new CustomEvent(GALLERY_CACHE_CLEARED_EVENT));
+    onNotify?.(
+      `Cleared ${clearedCount} cached ${clearedCount === 1 ? 'file' : 'files'} (${formatBytesCompact(prevBytes)}). Tags, ratings, and albums kept.`
+    );
   };
 
   const hasFiles = Boolean(stats && stats.fileCount > 0);

@@ -45,11 +45,11 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
     order: '01',
     category: 'getting-started',
     title: 'How FrameVault Works & Workspace Navigation',
-    subtitle: 'Web Scrapper · Gallery · Tools · Documentation · Settings',
+    subtitle: 'Web Scrapper · Gallery · Tools · Fun · Documentation · Settings',
     summary:
-      'FrameVault organizes every stage of visual production into one cohesive workspace — including a unified Gallery for local folders and LAN SMB shares — without forcing uploads to external clouds.',
+      'FrameVault opens directly into Capture Studio with full-width workspace pages across every studio — Capture, unified Local/SMB Gallery, creative Tools, Pixel Blast arcade, User Manual & Docs, and Settings pinned at the bottom above the account footer.',
     whenToUse:
-      'Use number keys 1–8 to switch studios instantly (2 opens Gallery, 8 opens Settings, 9 jumps straight to Online SMB inside Gallery), or press Cmd/Ctrl+K to open the Command Palette and live-search SQLite Virtual Albums, tags, and saved files from anywhere.',
+      'Use number keys 1–8 to switch studios instantly (2 opens Gallery, 8 opens Settings, 9 jumps straight to Online SMB inside Gallery, and 0 opens Pixel Blast), or press Cmd/Ctrl+K to open the Command Palette and live-search SQLite Virtual Albums, tags, and saved files from anywhere.',
     bestResultsTips: [
       {
         title: 'Live Global Search & SQLite Backup / Restore',
@@ -57,9 +57,14 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
           'Press Cmd/Ctrl+K to search studios, Virtual Albums, tags, and saved files across folders directly from SQLite. Under Settings (key 8) → Storage & Maintenance, inspect live DB size/counts, export non-secret JSON backups, or restore in Merge / Replace mode.',
       },
       {
+        title: 'Fast Cached Data with TanStack Query, Table & Virtual',
+        detail:
+          'Workspace state, gallery SQLite caches, sortable link/list tables, and large Virtual Album strips run on TanStack React Query, Table v9, and Virtual so switching tabs, sorting hundreds of rows, and scrolling big libraries stay instant and smooth.',
+      },
+      {
         title: 'Move selections effortlessly with + Tray',
         detail:
-          'Stage favorite images in the floating Staging Tray from Capture Studio or Gallery, then dispatch them together into Photo Editor, GIF89a Motion, or Batch AI Edit.',
+          'Stage favorite images in the floating Staging Tray from Capture Studio or Gallery, then dispatch them together into Photo Editor, GIF89a Motion, Batch AI Edit, or Pixel Blast.',
       },
       {
         title: 'Select groups like a desktop file manager',
@@ -327,6 +332,40 @@ export const USER_MANUAL_CHAPTERS: ReadonlyArray<UserManualChapter> = [
       'Qwen 2.1 Turbo: 8 steps · CFG 2.0 · euler | Flux Schnell: 4 steps · CFG 1.0 | SDXL: 28 steps · CFG 6.5',
   },
   {
+    id: 'pixel-blast',
+    order: '07b',
+    category: 'studios',
+    title: 'Pixel Blast: Arcade Puzzle & Smart AI Rival',
+    subtitle: 'Send-and-play · Smart aspect grids · 2-ply AI rival · Mode & AI restart',
+    summary:
+      'Turn any curated artwork, local photo, Capture Studio image, SMB item, or Working Tray pick into a playable code-rain block puzzle under Fun (key 0). Race Solo (Timed 60s / Relaxed) or challenge an upgraded AI Rival across Easy, Medium, and Hard difficulties.',
+    whenToUse:
+      'Take a quick creative break or click Play in Pixel Blast from any gallery or lightbox — FrameVault switches directly to Pixel Blast, scrolls to the board, loads the image (with automatic proxy fallback for remote URLs), and launches a game sized to its aspect ratio.',
+    bestResultsTips: [
+      {
+        title: 'Switch modes or show difficulty screen on Restart',
+        detail:
+          'Click Mode & AI next to Restart in the top bar, full-screen bar, or on the Pause, Level Clear, Game Over, and AI Race Result overlays to change Grid Size (12×12, 16×16, 20×20), Timed/Relaxed, or vs AI Rival difficulty. Check "Show this screen on Restart" inside the setup screen to make Restart and the R key open it automatically.',
+      },
+      {
+        title: 'Race a genuinely smarter 2-ply AI Rival',
+        detail:
+          'The AI evaluates every legal placement using the exact same rules, avoids trapping isolated empty pockets, preserves landing zones for 2×2 squares and corners, looks ahead using the upcoming piece, and conserves Blast power-ups for emergencies or guaranteed finishes.',
+      },
+      {
+        title: 'Keep Aspect Ratio & SQLite Image Decks',
+        detail:
+          'Toggle Keep Aspect vs Square Crop to play on square-cell grids matched to wide landscapes or tall portraits. Create, rename, and organize custom SQLite-backed decks alongside your Capture and Tray tabs.',
+      },
+      {
+        title: 'Chain Double Blasts & Super Frenzy for extra Blasts',
+        detail:
+          'Clearing a row and column together triggers a Double Blast (+500 pts), and every 1,000 points awards a Super Frenzy (+1 Blast and +5s in Timed mode) — right-click or press B to spend a Blast when cornered.',
+      },
+    ],
+    recommendedSettings: 'Keys: 0 open Pixel Blast · B blast · P pause · R restart/setup · M sound · Esc exit Full Size',
+  },
+  {
     id: 'prompt-and-hardware-best-practices',
     order: '08',
     category: 'best-practices',
@@ -404,6 +443,17 @@ export const USER_MANUAL_PLAYBOOKS: ReadonlyArray<UserManualPlaybook> = [
       'Choose Outpaint, click a 16:9 preset or dial Left/Right edge padding, and prompt the surrounding scene.',
       'Click Send to Photo Editor on the generated result.',
       'Apply a balanced Curve/Golden Hour look and export exact target dimensions.',
+    ],
+  },
+  {
+    id: 'playbook-pixel-blast-race',
+    title: 'Send Any Photo to Pixel Blast & Race the AI',
+    goal: 'Launch an instant game from your own photo and dial in Solo or AI Rival difficulty.',
+    steps: [
+      'Open any photo in Capture Studio, Gallery, or a Lightbox and click Play in Pixel Blast — FrameVault moves straight there and starts immediately.',
+      'Click Mode & AI next to Restart whenever you want to switch between Timed (60s), Relaxed, or vs AI Rival (Easy, Medium, or Hard) and pick 12×12, 16×16, or 20×20.',
+      'Enable "Show this screen on Restart" inside the setup overlay if you want Restart or key R to always open mode selection.',
+      'Save Blasts (key B or right-click) for tight spots and chain row + column Double Blasts to trigger Super Frenzy refills.',
     ],
   },
 ];

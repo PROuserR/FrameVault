@@ -34,6 +34,7 @@ const fraunces = Fraunces({
   weight: ['500', '600', '700'],
   variable: '--font-fraunces',
   display: 'swap',
+  preload: false,
 });
 
 const manrope = Manrope({
@@ -41,6 +42,7 @@ const manrope = Manrope({
   weight: ['400', '500', '600', '700'],
   variable: '--font-manrope',
   display: 'swap',
+  preload: false,
 });
 
 const SITE_TITLE = 'FrameVault — Capture, Local AI Synthesis & Grading Studio';

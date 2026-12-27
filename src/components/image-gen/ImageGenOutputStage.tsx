@@ -461,7 +461,7 @@ export const ImageGenOutputStage: React.FC<ImageGenOutputStageProps> = React.mem
                     key={item.id}
                     type="button"
                     onClick={() => onSelectArtifactId(item.id)}
-                    className={`fv-card-contain group relative aspect-square rounded-xl overflow-hidden border text-left transition-all cursor-pointer bg-[#EEEEEC] dark:bg-[#09090B] ${
+                    className={`fv-card-contain group relative aspect-square rounded-xl overflow-hidden border text-left transition-[border-color,box-shadow,transform] cursor-pointer bg-[#EEEEEC] dark:bg-[#09090B] ${
                       isSelected
                         ? 'border-blue-600 ring-2 ring-blue-600/40'
                         : 'border-[#E2E2DF] dark:border-white/[0.08] hover:border-slate-400 dark:hover:border-white/25'

@@ -58,23 +58,37 @@ export const InteractiveCropCanvas: React.FC<InteractiveCropCanvasProps> = ({
     const el = stageRef.current;
     if (!el) return;
 
-    const updateBounds = () => {
+    let rafId = 0;
+    const measure = () => {
       const rect = el.getBoundingClientRect();
       // Reserve 20px inset per side so outer crop handles never touch stage edges
       const availW = Math.max(120, Math.floor(rect.width - 40));
       const availH = Math.max(120, Math.floor(rect.height - 40));
-      setStageBounds({ width: availW, height: availH });
+      setStageBounds((prev) =>
+        prev.width === availW && prev.height === availH ? prev : { width: availW, height: availH }
+      );
     };
 
-    updateBounds();
+    const updateBounds = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(measure);
+    };
+
+    measure();
 
     if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(updateBounds);
       observer.observe(el);
-      return () => observer.disconnect();
+      return () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        observer.disconnect();
+      };
     }
-    window.addEventListener('resize', updateBounds);
-    return () => window.removeEventListener('resize', updateBounds);
+    window.addEventListener('resize', updateBounds, { passive: true });
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', updateBounds);
+    };
   }, []);
 
   // Compute exact aspect-fitted box within stageBounds so neither portrait nor landscape overflows

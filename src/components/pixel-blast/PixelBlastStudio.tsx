@@ -373,6 +373,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   const [viewMode, setViewMode] = useState<PixelBlastViewMode>('standard');
   const [opponentMode, setOpponentMode] = useState<PixelBlastOpponentMode>('solo');
   const [rivalDifficulty, setRivalDifficulty] = useState<RivalDifficulty>('medium');
+  const [showSetupOnRestart, setShowSetupOnRestart] = useState<boolean>(false);
   const [rivalState, setRivalState] = useState<PixelBlastGameState | null>(null);
   const [raceElapsedSec, setRaceElapsedSec] = useState<number>(0);
   const [raceWinner, setRaceWinner] = useState<'player' | 'rival' | null>(null);
@@ -470,11 +471,21 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
   uploadedItemsRef.current = uploadedItems;
   const activeDeckIdRef = useRef<string>(activeDeckId);
   activeDeckIdRef.current = activeDeckId;
+  const showSetupOnRestartRef = useRef<boolean>(showSetupOnRestart);
+  showSetupOnRestartRef.current = showSetupOnRestart;
 
   // Hydrate persisted records, music preferences, saved decks & image cards, and game session from localStorage + SQLite
   useEffect(() => {
     setRecords(readPixelBlastRecords());
     setMusicPrefs(readPixelBlastMusicPrefs());
+    try {
+      const savedRestartPref = window.localStorage.getItem('fv_pixel_blast_setup_on_restart_v1');
+      if (savedRestartPref === 'true') {
+        setShowSetupOnRestart(true);
+      }
+    } catch {
+      // ignore storage access errors
+    }
 
     let cancelled = false;
     void Promise.all([
@@ -622,6 +633,16 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
             } else if (restoredCards[0]) {
               setSelectedImageId(restoredCards[0].id);
             }
+          } else {
+            // Preserve saved decks and cards non-destructively without disturbing an active incoming game
+            setDecks(restoredDecks);
+            if (restoredCards.length > 0) {
+              setUploadedItems((prev) => {
+                const seenIds = new Set(prev.map((c) => c.id));
+                const extras = restoredCards.filter((c) => !seenIds.has(c.id));
+                return extras.length > 0 ? [...prev, ...extras] : prev;
+              });
+            }
           }
         } else if (lastIncomingNonceRef.current === 0) {
           const resolvedDeckId = resolveActiveDeckId(restoredDecks, 'default');
@@ -631,6 +652,15 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
             setUploadedItems(restoredCards);
             const activeDeckCards = filterCardsForDeck(restoredCards, resolvedDeckId);
             setSelectedImageId((activeDeckCards[0] || restoredCards[0]).id);
+          }
+        } else {
+          setDecks(restoredDecks);
+          if (restoredCards.length > 0) {
+            setUploadedItems((prev) => {
+              const seenIds = new Set(prev.map((c) => c.id));
+              const extras = restoredCards.filter((c) => !seenIds.has(c.id));
+              return extras.length > 0 ? [...prev, ...extras] : prev;
+            });
           }
         }
 
@@ -826,14 +856,41 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     setDeckTab('curated');
     particlesRef.current = [];
     setCalloutBanner(null);
+    setIsMusicPreviewing(false);
     setRaceWinner(null);
+    setRaceEndReason(null);
+    raceWinnerRef.current = null;
     setRaceElapsedSec(0);
-    setRivalState(null);
-    setGameState({
-      ...createInitialGameState(gridSize, opponentModeRef.current === 'rival' ? 'relaxed' : mode),
-      phase: 'TITLE',
+    const isRival = opponentModeRef.current === 'rival';
+    const effectiveMode: PixelBlastMode = isRival ? 'relaxed' : mode;
+    const incomingDims =
+      mapped.width && mapped.height && mapped.width > 0 && mapped.height > 0
+        ? { width: mapped.width, height: mapped.height }
+        : { width: 1, height: 1 };
+    const geom = computeSmartBoardGeometry({
+      baseGridSize: gridSize,
+      imageWidth: incomingDims.width,
+      imageHeight: incomingDims.height,
+      keepAspectRatio: keepAspectRatioRef.current,
+      maxCanvasSide: 640,
     });
-    onNotify?.(`Loaded "${mapped.title}" into Pixel Blast!`);
+    setGameState(
+      createInitialGameState(gridSize, effectiveMode, Math.random, {
+        rows: geom.rows,
+        cols: geom.cols,
+      })
+    );
+    if (isRival) {
+      setRivalState(
+        createInitialGameState(gridSize, 'relaxed', Math.random, {
+          rows: geom.rows,
+          cols: geom.cols,
+        })
+      );
+    } else {
+      setRivalState(null);
+    }
+    onNotify?.(`Started Pixel Blast with "${mapped.title}"!`);
 
     // Persist sent image into SQLite pixel_blast_cards scoped to targetDeckId
     const rawUrl = mapped.url;
@@ -962,45 +1019,87 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     document.body.style.overflow = 'hidden';
 
     const el = fullStageRef.current;
-    const updateSize = () => {
+    let rafId = 0;
+    const measure = () => {
       if (!el) return;
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setFullStageSize({ w: Math.floor(rect.width), h: Math.floor(rect.height) });
+        const w = Math.floor(rect.width);
+        const h = Math.floor(rect.height);
+        setFullStageSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
       }
     };
-    updateSize();
+    const updateSize = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(measure);
+    };
+    measure();
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSize) : null;
     if (ro && el) ro.observe(el);
-    window.addEventListener('resize', updateSize);
+    window.addEventListener('resize', updateSize, { passive: true });
 
     return () => {
       document.body.style.overflow = prevOverflow;
+      if (rafId) cancelAnimationFrame(rafId);
       ro?.disconnect();
       window.removeEventListener('resize', updateSize);
     };
   }, [viewMode]);
 
   // Load current HTMLImageElement for crisp canvas painting and natural aspect detection
+  // Falls back through /api/proxy for remote URLs lacking CORS headers.
   useEffect(() => {
     setImageLoadFailed(false);
     setLoadedImageDims(null);
     loadedImageRef.current = null;
-    if (!currentImage?.url) return;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.referrerPolicy = 'no-referrer';
-    img.onload = () => {
-      loadedImageRef.current = img;
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        setLoadedImageDims({ width: img.naturalWidth, height: img.naturalHeight });
+    const rawUrl = currentImage?.url;
+    if (!rawUrl) return;
+
+    let cancelled = false;
+    const isRemoteHttp = rawUrl.startsWith('http://') || rawUrl.startsWith('https://');
+    const attempts: Array<{ src: string; crossOrigin: string | null }> = [
+      { src: rawUrl, crossOrigin: 'anonymous' },
+      ...(isRemoteHttp
+        ? [
+            {
+              src: `/api/proxy?url=${encodeURIComponent(rawUrl)}`,
+              crossOrigin: 'anonymous',
+            },
+          ]
+        : []),
+      { src: rawUrl, crossOrigin: null },
+    ];
+
+    const tryAttempt = (index: number) => {
+      if (cancelled) return;
+      if (index >= attempts.length) {
+        setImageLoadFailed(true);
+        return;
       }
+      const attempt = attempts[index];
+      const img = new Image();
+      if (attempt.crossOrigin) {
+        img.crossOrigin = attempt.crossOrigin;
+      }
+      img.referrerPolicy = 'no-referrer';
+      img.onload = () => {
+        if (cancelled) return;
+        loadedImageRef.current = img;
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          setLoadedImageDims({ width: img.naturalWidth, height: img.naturalHeight });
+        }
+      };
+      img.onerror = () => {
+        tryAttempt(index + 1);
+      };
+      img.src = attempt.src;
     };
-    img.onerror = () => {
-      setImageLoadFailed(true);
+
+    tryAttempt(0);
+    return () => {
+      cancelled = true;
     };
-    img.src = currentImage.url;
   }, [currentImage?.url]);
 
   // Keep untouched boards automatically matched to the active image's smart aspect ratio
@@ -1162,6 +1261,42 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     }
     if (recordsRef.current.soundEnabled) pixelBlastAudio.playPlace();
   }, [gridSize, mode, boardGeometry.rows, boardGeometry.cols]);
+
+  const handleOpenSetup = useCallback(() => {
+    particlesRef.current = [];
+    setCalloutBanner(null);
+    setIsMusicPreviewing(false);
+    setRaceElapsedSec(0);
+    setRaceWinner(null);
+    setRaceEndReason(null);
+    raceWinnerRef.current = null;
+    setRivalState(null);
+    const effectiveMode: PixelBlastMode = opponentModeRef.current === 'rival' ? 'relaxed' : mode;
+    setGameState({
+      ...createInitialGameState(gridSize, effectiveMode, Math.random, {
+        rows: boardGeometry.rows,
+        cols: boardGeometry.cols,
+      }),
+      phase: 'TITLE',
+    });
+  }, [gridSize, mode, boardGeometry.rows, boardGeometry.cols]);
+
+  const handleRestart = useCallback(() => {
+    if (showSetupOnRestartRef.current) {
+      handleOpenSetup();
+    } else {
+      handleStartGame();
+    }
+  }, [handleOpenSetup, handleStartGame]);
+
+  const handleToggleShowSetupOnRestart = useCallback((checked: boolean) => {
+    setShowSetupOnRestart(checked);
+    try {
+      window.localStorage.setItem('fv_pixel_blast_setup_on_restart_v1', checked ? 'true' : 'false');
+    } catch {
+      // ignore storage access errors
+    }
+  }, []);
 
   const handleToggleAspectRatio = useCallback(() => {
     const next = !keepAspectRatioRef.current;
@@ -1585,7 +1720,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
         handleTogglePause();
       } else if (key === 'r' && stateRef.current.phase !== 'TITLE') {
         ev.preventDefault();
-        handleStartGame();
+        handleRestart();
       } else if (key === 'm') {
         ev.preventDefault();
         handleToggleSound();
@@ -1595,7 +1730,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTriggerBlast, handleTogglePause, handleStartGame, handleToggleSound]);
+  }, [handleTriggerBlast, handleTogglePause, handleRestart, handleToggleSound]);
 
   // Main canvas render loop (caches code-rain text layer onto an offscreen canvas refreshed every 120ms for silky performance)
   useEffect(() => {
@@ -2562,7 +2697,23 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handleStartGame}
+                  data-testid="pb-open-setup-btn"
+                  onClick={handleOpenSetup}
+                  title="Choose grid size, Timed, Relaxed, or vs AI Rival"
+                  className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 cursor-pointer whitespace-nowrap"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Mode & AI</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="pb-restart-btn"
+                  onClick={handleRestart}
+                  title={
+                    showSetupOnRestart
+                      ? 'Open mode & difficulty screen (R)'
+                      : 'Restart game with current mode (R)'
+                  }
                   className="h-9 px-3 rounded-xl border border-[var(--fv-border)] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-blue-500/50 cursor-pointer whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -2704,7 +2855,18 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={handleStartGame}
+                      data-testid="pb-fullscreen-open-setup-btn"
+                      onClick={handleOpenSetup}
+                      title="Choose grid size, Timed, Relaxed, or vs AI Rival"
+                      className="h-8 px-2.5 rounded-lg border border-white/15 text-zinc-200 hover:border-blue-500/50 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>Mode & AI</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="pb-fullscreen-restart-btn"
+                      onClick={handleRestart}
                       className="h-8 px-2.5 rounded-lg border border-white/15 text-zinc-200 hover:border-blue-500/50 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
                       <RotateCcw className="w-3 h-3" />
@@ -3043,6 +3205,18 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                       ))}
                     </div>
                   )}
+
+                  {/* Restart behavior option */}
+                  <label className="flex items-center justify-center gap-2 pt-0.5 text-[11px] text-zinc-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      data-testid="pb-setup-on-restart-toggle"
+                      checked={showSetupOnRestart}
+                      onChange={(e) => handleToggleShowSetupOnRestart(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded accent-blue-500 cursor-pointer"
+                    />
+                    <span>Show this screen on Restart</span>
+                  </label>
                 </div>
 
                 <button
@@ -3063,7 +3237,7 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
             {gameState.phase === 'PAUSED' && !raceWinner && (
               <div className="absolute inset-0 bg-black/78 flex flex-col items-center justify-center p-6 gap-4 text-center">
                 <h2 className="font-display text-2xl font-bold text-white">Paused</h2>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     type="button"
                     onClick={handleTogglePause}
@@ -3073,10 +3247,18 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={handleStartGame}
+                    onClick={handleRestart}
                     className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer"
                   >
                     Restart
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenSetup}
+                    className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Mode & AI</span>
                   </button>
                 </div>
               </div>
@@ -3151,6 +3333,14 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                   >
                     Next Image
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenSetup}
+                    className="h-10 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Mode & AI</span>
+                  </button>
                   {raceWinner === 'player' && currentImage && (
                     <button
                       type="button"
@@ -3185,6 +3375,14 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                     className="h-10 px-5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
                   >
                     Next Level (+3 Blasts)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenSetup}
+                    className="h-10 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Mode & AI</span>
                   </button>
                   {currentImage && (
                     <>
@@ -3236,14 +3434,24 @@ export const PixelBlastStudio: React.FC<PixelBlastStudioProps> = ({
                     <div className="text-lg font-bold">{gameState.level}</div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleStartGame}
-                  className="h-10 px-6 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Play Again</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleStartGame}
+                    className="h-10 px-6 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Play Again</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenSetup}
+                    className="h-10 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Mode & AI</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>

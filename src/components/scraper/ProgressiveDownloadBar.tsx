@@ -299,7 +299,7 @@ export const ProgressiveDownloadBar: React.FC<ProgressiveDownloadBarProps> = ({
         className={`${isCollapsed ? 'mt-2' : 'mt-2.5'} w-full h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden`}
       >
         <div
-          className={`h-full transition-all duration-200 ${
+          className={`h-full transition-[width,background-color] duration-200 ${
             isRunning
               ? 'bg-blue-600'
               : isPaused || hasFailures || isCancelled

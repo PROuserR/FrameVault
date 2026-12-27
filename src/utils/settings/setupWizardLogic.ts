@@ -37,7 +37,6 @@ export type SetupWizardProfileId =
   | 'speed-saver';
 
 export type WizardStartingTab =
-  | 'home'
   | 'scraper'
   | 'gallery'
   | 'editor'
@@ -81,11 +80,6 @@ export const WIZARD_STARTING_TAB_OPTIONS: ReadonlyArray<{
   label: string;
   description: string;
 }> = [
-  {
-    id: 'home',
-    label: 'Overview & Vision',
-    description: 'Workstation manifesto, studio map & quick workflows',
-  },
   {
     id: 'scraper',
     label: 'Capture Studio',

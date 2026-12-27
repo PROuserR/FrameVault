@@ -56,7 +56,6 @@ export const SQLITE_KV_KEYS = {
 } as const;
 
 export const VALID_WORKSPACE_TAB_IDS = new Set([
-  'home',
   'scraper',
   'gallery',
   'editor',
@@ -69,7 +68,6 @@ export const VALID_WORKSPACE_TAB_IDS = new Set([
 ] as const);
 
 export type ValidWorkspaceTabId =
-  | 'home'
   | 'scraper'
   | 'gallery'
   | 'editor'

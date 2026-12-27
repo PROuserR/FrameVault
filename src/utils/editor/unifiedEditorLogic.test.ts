@@ -50,15 +50,15 @@ test('resolveWorkspaceTabFromUrlParam routes ?tab=crop, ?tab=filters, and ?tab=c
     editorTool: 'convert',
   });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('gemma'), {
-    tab: 'home',
+    tab: 'scraper',
     openAssistant: true,
   });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('assistant'), {
-    tab: 'home',
+    tab: 'scraper',
     openAssistant: true,
   });
-  assert.deepEqual(resolveWorkspaceTabFromUrlParam('home'), { tab: 'home' });
-  assert.deepEqual(resolveWorkspaceTabFromUrlParam('overview'), { tab: 'home' });
+  assert.deepEqual(resolveWorkspaceTabFromUrlParam('home'), { tab: 'scraper' });
+  assert.deepEqual(resolveWorkspaceTabFromUrlParam('overview'), { tab: 'scraper' });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('scraper'), { tab: 'scraper' });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('capture'), { tab: 'scraper' });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('editor'), { tab: 'editor' });
@@ -76,8 +76,8 @@ test('resolveWorkspaceTabFromUrlParam routes ?tab=crop, ?tab=filters, and ?tab=c
     gallerySource: 'local',
   });
   assert.deepEqual(resolveWorkspaceTabFromUrlParam('settings'), { tab: 'settings' });
-  assert.deepEqual(resolveWorkspaceTabFromUrlParam('unknown'), { tab: 'home' });
-  assert.deepEqual(resolveWorkspaceTabFromUrlParam(null), { tab: 'home' });
+  assert.deepEqual(resolveWorkspaceTabFromUrlParam('unknown'), { tab: 'scraper' });
+  assert.deepEqual(resolveWorkspaceTabFromUrlParam(null), { tab: 'scraper' });
 });
 
 test('isMarkupEditorTool and mode mapping helpers align markup tools cleanly', () => {
@@ -113,24 +113,22 @@ test('mergeEditorPhotoQueues deduplicates by fullUrl + filename without mutating
   );
 });
 
-test('SIDEBAR_PARTITION_GROUPS partitions every studio into Overview, Web Scrapper, Image Viewer, Tools, Fun, Documentation, and Settings', () => {
+test('SIDEBAR_PARTITION_GROUPS partitions primary studios into Web Scrapper, Image Viewer, Tools, Fun, and Documentation (Settings pinned at bottom near auth)', () => {
   assert.deepEqual([...SIDEBAR_PARTITION_GROUPS], [
-    'Overview',
     'Web Scrapper',
     'Image Viewer',
     'Tools',
     'Fun',
     'Documentation',
-    'Settings',
   ]);
-  for (const tab of WORKSPACE_TABS) {
-    assert.ok(SIDEBAR_PARTITION_GROUPS.includes(WORKSPACE_SIDEBAR_GROUP_BY_TAB[tab]));
+  const primaryTabs = WORKSPACE_TABS.filter((t) => t !== 'settings');
+  for (const tab of primaryTabs) {
+    assert.ok((SIDEBAR_PARTITION_GROUPS as readonly string[]).includes(WORKSPACE_SIDEBAR_GROUP_BY_TAB[tab]));
   }
   for (const group of SIDEBAR_PARTITION_GROUPS) {
     const count = WORKSPACE_TABS.filter((t) => WORKSPACE_SIDEBAR_GROUP_BY_TAB[t] === group).length;
     assert.ok(count >= 1, `Expected partition ${group} to contain at least 1 studio`);
   }
-  assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.home, 'Overview');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.scraper, 'Web Scrapper');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.gallery, 'Image Viewer');
   assert.equal(WORKSPACE_SIDEBAR_GROUP_BY_TAB.editor, 'Tools');

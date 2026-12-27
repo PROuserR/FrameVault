@@ -6,13 +6,15 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { getGalleryMediaKind, type FolderGalleryItem } from '@/utils/gallery/folderGalleryLogic';
 import { buildGalleryMetaKey } from '@/utils/gallery/galleryMetadataStore';
+import { queryKeys } from '@/utils/core/queryClient';
+import { useVirtualAlbumsQuery } from '@/hooks/useWorkspaceQueries';
 import {
   addItemsToVirtualAlbum,
   createVirtualAlbum,
   deleteVirtualAlbum,
-  listVirtualAlbums,
   type VirtualAlbum,
 } from '@/utils/core/workspaceSqliteClient';
 
@@ -33,6 +35,7 @@ interface UseVirtualAlbumsOptions {
 /**
  * Shared hook managing SQLite-backed cross-folder virtual albums and
  * global `⌘K` search focus events across both Local Folder and Online SMB galleries.
+ * Backed by TanStack Query so album mutations stay synchronized between views.
  */
 export function useVirtualAlbums({
   source,
@@ -42,19 +45,33 @@ export function useVirtualAlbums({
   onApplyFocusFilter,
   skipInitialFetch = false,
 }: UseVirtualAlbumsOptions) {
-  const [albums, setAlbums] = useState<VirtualAlbum[]>([]);
+  const queryClient = useQueryClient();
+  const { data: cachedAlbums = [] } = useVirtualAlbumsQuery(!skipInitialFetch);
+  const [localAlbums, setLocalAlbums] = useState<VirtualAlbum[] | null>(null);
   const [activeAlbumId, setActiveAlbumId] = useState<string | null>(null);
 
+  const albums = localAlbums ?? cachedAlbums;
+  const albumsRef = { current: albums };
+
+  const setAlbums = useCallback(
+    (updater: VirtualAlbum[] | ((prev: VirtualAlbum[]) => VirtualAlbum[])) => {
+      const current =
+        queryClient.getQueryData<VirtualAlbum[]>(queryKeys.virtualAlbums) ?? albumsRef.current;
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      queryClient.setQueryData<VirtualAlbum[]>(queryKeys.virtualAlbums, next);
+      setLocalAlbums(next);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [queryClient]
+  );
+
+  // Sync local override when shared query updates from another studio
   useEffect(() => {
-    if (skipInitialFetch) return;
-    let cancelled = false;
-    void listVirtualAlbums().then((remote) => {
-      if (!cancelled) setAlbums(remote);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [skipInitialFetch]);
+    if (!skipInitialFetch && localAlbums !== null && cachedAlbums !== localAlbums) {
+      setLocalAlbums(cachedAlbums);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cachedAlbums, skipInitialFetch]);
 
   useEffect(() => {
     const onFocusFilter = (event: Event) => {
@@ -97,12 +114,13 @@ export function useVirtualAlbums({
       try {
         const created = await createVirtualAlbum(input);
         setAlbums((prev) => [created, ...prev]);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sqliteStorageStats });
         onNotify?.(`Created album "${created.name}".`);
       } catch (err) {
         onNotify?.(err instanceof Error ? err.message : 'Could not create album.');
       }
     },
-    [onNotify]
+    [onNotify, queryClient, setAlbums]
   );
 
   const handleDeleteAlbum = useCallback(
@@ -115,9 +133,10 @@ export function useVirtualAlbums({
       }
       setAlbums((prev) => prev.filter((a) => a.id !== albumId));
       setActiveAlbumId((prev) => (prev === albumId ? null : prev));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sqliteStorageStats });
       if (target) onNotify?.(`Deleted album "${target.name}".`);
     },
-    [albums, onNotify]
+    [albums, onNotify, queryClient, setAlbums]
   );
 
   const handleAddSelectionToAlbum = useCallback(
@@ -138,12 +157,13 @@ export function useVirtualAlbums({
           }))
         );
         setAlbums((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sqliteStorageStats });
         onNotify?.(`Saved ${picks.length} item(s) to "${updated.name}".`);
       } catch (err) {
         onNotify?.(err instanceof Error ? err.message : 'Could not add items to album.');
       }
     },
-    [actionTargetsRef, getScope, onNotify]
+    [actionTargetsRef, getScope, onNotify, queryClient, setAlbums]
   );
 
   return {

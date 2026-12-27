@@ -95,16 +95,32 @@ html[data-fv-radius="editorial"] {
   ::-webkit-scrollbar-thumb:hover {
     background: rgba(113, 113, 122, 0.48);
   }
+  button,
+  a,
+  [role="tab"] {
+    touch-action: manipulation;
+  }
 }
 
-/* Spatial Atelier Canvas driven by active theme CSS tokens */
+/* Spatial Atelier Canvas driven by active theme CSS tokens.
+ * Uses a GPU-composited fixed ::before layer instead of background-attachment: fixed
+ * so scrolling never forces full-viewport gradient repaints. */
 .studio-canvas-bg {
+  position: relative;
   background-color: var(--fv-canvas);
+  transition: background-color 220ms ease;
+}
+
+.studio-canvas-bg::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background-image:
     radial-gradient(ellipse 85% 42% at 50% -10%, var(--fv-glow-1), transparent 72%),
     radial-gradient(ellipse 55% 32% at 88% 4%, var(--fv-glow-2), transparent 65%);
-  background-attachment: fixed;
-  transition: background-color 220ms ease;
+  transform: translateZ(0);
 }
 
 /* Tactile 1px surface specular sheen for spatial depth without heavy drop shadows */
@@ -171,24 +187,28 @@ html[data-fv-theme="liquid-glass-dark"] {
 /* Layered atmospheric color field behind floating translucent glass planes */
 html[data-fv-theme="liquid-glass"] body.studio-canvas-bg {
   background-color: #E7EEF9;
+}
+
+html[data-fv-theme="liquid-glass"] body.studio-canvas-bg::before {
   background-image:
     radial-gradient(ellipse 68% 55% at 12% 8%, rgba(56, 189, 248, 0.34), transparent 62%),
     radial-gradient(ellipse 60% 48% at 88% 12%, rgba(168, 85, 247, 0.24), transparent 60%),
     radial-gradient(ellipse 56% 52% at 76% 88%, rgba(251, 146, 60, 0.16), transparent 64%),
     radial-gradient(ellipse 62% 54% at 18% 85%, rgba(59, 130, 246, 0.22), transparent 65%),
     linear-gradient(145deg, #F0F5FF 0%, #E6ECF8 48%, #EEEAF9 100%);
-  background-attachment: fixed;
 }
 
 html[data-fv-theme="liquid-glass-dark"] body.studio-canvas-bg {
   background-color: #050814;
+}
+
+html[data-fv-theme="liquid-glass-dark"] body.studio-canvas-bg::before {
   background-image:
     radial-gradient(ellipse 64% 52% at 10% 10%, rgba(10, 132, 255, 0.30), transparent 62%),
     radial-gradient(ellipse 58% 46% at 90% 14%, rgba(147, 51, 234, 0.26), transparent 62%),
     radial-gradient(ellipse 54% 48% at 74% 92%, rgba(14, 165, 233, 0.18), transparent 64%),
     radial-gradient(ellipse 52% 48% at 22% 88%, rgba(79, 70, 229, 0.22), transparent 64%),
     linear-gradient(145deg, #050814 0%, #091024 52%, #0C0A1F 100%);
-  background-attachment: fixed;
 }
 
 /* Primary Liquid Glass cards & surfaces — translucent with optical rim sheen */
