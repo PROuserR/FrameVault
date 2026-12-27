@@ -51,6 +51,7 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
       { name: 'AI Generation & Workflows', description: 'Online Gemini & local Diffusion image synthesis, prompt enhancement, and automated gallery workflows' },
       { name: 'Auth & Profiles', description: 'Local SQLite user accounts, Bearer sessions, and synced user preferences' },
       { name: 'Local Storage', description: 'Persistent SQLite workspace state, virtual albums, gallery file store, backups, and Pixel Blast decks' },
+      { name: 'Background Jobs', description: 'Async background worker queue with SSE live progress streaming, cancellation, and ZIP artifacts' },
     ],
     paths: {
       '/api/health': {
@@ -1069,6 +1070,51 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
           tags: ['Local Storage'],
           summary: 'Serve persisted Pixel Blast card image bytes from SQLite',
           responses: { '200': { description: 'Binary image stream.' } },
+        },
+      },
+
+      // --- Background Jobs ---
+      '/api/jobs': {
+        get: {
+          tags: ['Background Jobs'],
+          summary: 'List recent and active background worker jobs with current progress snapshots',
+          responses: { '200': { description: 'Job queue snapshot list.' } },
+        },
+        post: {
+          tags: ['Background Jobs'],
+          summary: 'Enqueue an asynchronous background job (batch image process, gallery WebP ZIP export, or workspace task)',
+          requestBody: jsonBody({
+            type: 'object',
+            required: ['kind', 'payload'],
+            properties: {
+              kind: { type: 'string', enum: ['batch-image-process', 'gallery-batch-export', 'workspace-task'] },
+              title: { type: 'string' },
+              payload: { type: 'object' },
+            },
+          }),
+          responses: { '202': { description: 'Accepted job snapshot and SSE stream URL.' } },
+        },
+      },
+      '/api/jobs/[id]': {
+        get: {
+          tags: ['Background Jobs'],
+          summary: 'Fetch a background job snapshot or download its generated ZIP artifact (?download=1)',
+          parameters: [
+            { name: 'download', in: 'query', required: false, schema: { type: 'string', enum: ['1'] } },
+          ],
+          responses: { '200': { description: 'Job snapshot JSON or downloadable archive binary.' } },
+        },
+        delete: {
+          tags: ['Background Jobs'],
+          summary: 'Cancel a queued or running background job via AbortController',
+          responses: { '200': { description: 'Updated cancelled job snapshot.' } },
+        },
+      },
+      '/api/jobs/[id]/stream': {
+        get: {
+          tags: ['Background Jobs'],
+          summary: 'Subscribe to Server-Sent Events (SSE) progress and completion updates for a job',
+          responses: { '200': { description: 'text/event-stream emitting snapshot, progress, completed, failed, and cancelled events.' } },
         },
       },
     },

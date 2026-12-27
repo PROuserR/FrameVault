@@ -312,22 +312,22 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
         <div
           className={`${
             compactHeader ? 'lg:col-span-12' : 'lg:col-span-7 xl:col-span-8'
-          } fv-surface rounded-2xl p-6 sm:p-7 flex flex-col justify-between transition-colors`}
+          } fv-surface rounded-2xl p-4 sm:p-7 flex flex-col justify-between transition-colors`}
         >
           <div>
             {!compactHeader ? (
-              <div className="mb-6">
-                <div className="text-[11px] font-mono uppercase tracking-[0.1em] text-[#71717A] dark:text-[#71717A] flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-2.5">
-                  <span className="font-semibold text-[#2F6BFF] dark:text-[#3B6CFF] whitespace-nowrap">
+              <div className="mb-5 sm:mb-6">
+                <div className="text-[11px] font-mono uppercase tracking-[0.08em] sm:tracking-[0.1em] text-[#71717A] dark:text-[#71717A] flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-2.5">
+                  <span className="font-semibold text-[#2F6BFF] dark:text-[#3B6CFF]">
                     Web Scraper &amp; Media Extractor
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span className="whitespace-nowrap">Master Un-Shrink Engine · Deep Resolve</span>
+                  <span>Master Un-Shrink Engine · Deep Resolve</span>
                 </div>
-                <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-[-0.035em] leading-[1.08] [text-wrap:balance]">
+                <h1 className="font-display text-2xl sm:text-4xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-[-0.03em] sm:tracking-[-0.035em] leading-[1.1] sm:leading-[1.08] [text-wrap:balance]">
                   Extract full-resolution master media from any web source.
                 </h1>
-                <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed mt-2.5 max-w-2xl">
+                <p className="text-xs sm:text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed mt-2.5 max-w-2xl">
                   Extract full-resolution images from webpages, Instagram profiles, nested gallery hubs, or sequential URL queues. Automatically bypass CDN thumbnails, resolve high-res master links, and batch-download pristine ZIP archives.
                 </p>
               </div>
@@ -381,7 +381,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
                     aria-selected={isSelected}
                     onClick={() => setMode(item.id)}
                     onKeyDown={handleModeTabKeyDown}
-                    className={`relative flex items-center gap-1.5 px-2 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`relative flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-2.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       isSelected
                         ? 'text-[#111113] dark:text-[#F4F4F6]'
                         : item.alert

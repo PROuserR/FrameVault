@@ -132,7 +132,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                   onClick={onClose}
                   data-testid="mobile-nav-close"
                   aria-label="Close studio navigation menu"
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[#52525B] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  className="w-10 h-10 rounded-lg flex items-center justify-center text-[#52525B] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -145,7 +145,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                 type="button"
                 onClick={handleQuickJump}
                 data-testid="mobile-nav-quick-jump"
-                className="w-full h-9 px-3 flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#141418] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-medium text-[#64646D] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
+                className="w-full min-h-[44px] px-3 flex items-center justify-between gap-2 rounded-xl bg-white dark:bg-[#141418] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-medium text-[#64646D] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2 truncate">
                   <Command className="w-3.5 h-3.5 opacity-75 shrink-0" />
@@ -188,7 +188,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                           onClick={() => handleSelect(item.id)}
                           onTouchStart={() => onPrefetchTab?.(item.id)}
                           onFocus={() => onPrefetchTab?.(item.id)}
-                          className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                          className={`w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                             isActive
                               ? 'bg-white dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.03)] text-[#111113] dark:text-white'
                               : 'border border-transparent text-[#52525B] dark:text-[#989AA6] hover:bg-[#EEEEEC]/75 dark:hover:bg-white/[0.05] hover:text-[#111113] dark:hover:text-[#F4F4F6]'
@@ -238,7 +238,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                   onClick={() => handleSelect('settings')}
                   onTouchStart={() => onPrefetchTab?.('settings')}
                   onFocus={() => onPrefetchTab?.('settings')}
-                  className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  className={`w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                     activeTab === 'settings'
                       ? 'bg-white dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.03)] text-[#111113] dark:text-white'
                       : 'border border-transparent text-[#52525B] dark:text-[#989AA6] hover:bg-[#EEEEEC]/75 dark:hover:bg-white/[0.05] hover:text-[#111113] dark:hover:text-[#F4F4F6]'

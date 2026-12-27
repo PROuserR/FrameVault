@@ -63,7 +63,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 }) => {
   return (
     <header className="sticky top-0 z-40 bg-[var(--fv-header-bg)] backdrop-blur-xl border-b border-[var(--fv-border)] transition-colors">
-      <div className="px-3 sm:px-6 lg:px-8 h-13 md:h-14 flex items-center justify-between gap-2 sm:gap-4">
+      <div className="px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
         {/* Left: Mobile Drawer Trigger + Active Studio OR Desktop Contextual Breadcrumb */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
@@ -73,7 +73,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             aria-label="Open studio navigation menu"
             aria-haspopup="dialog"
             aria-expanded={isMobileMenuOpen}
-            className="md:hidden w-8 h-8 flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#111113] dark:text-[#F4F4F6] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="md:hidden w-10 h-10 flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#111113] dark:text-[#F4F4F6] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
             <Menu className="w-4 h-4" />
           </button>
@@ -135,16 +135,16 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             type="button"
             onClick={onOpenCommandPalette}
             aria-label="Open quick studio switcher"
-            className="md:hidden w-8 h-8 flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#52525B] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+            className="md:hidden w-10 h-10 flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#52525B] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
           >
-            <Command className="w-3.5 h-3.5" />
+            <Command className="w-4 h-4" />
           </button>
 
           <motion.button
             type="button"
             onClick={onToggleTheme}
             whileTap={{ scale: 0.92 }}
-            className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center text-[#52525B] hover:text-[#111113] dark:text-[#989AA6] dark:hover:text-white rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer shrink-0 overflow-hidden"
+            className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center text-[#52525B] hover:text-[#111113] dark:text-[#989AA6] dark:hover:text-white rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer shrink-0 overflow-hidden"
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
           >
             <AnimatePresence mode="wait" initial={false}>
@@ -168,7 +168,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             data-testid="header-github-link"
             aria-label="Open FrameVault GitHub repository"
             title="View repository on GitHub"
-            className="flex items-center justify-center gap-1.5 sm:gap-2 w-8 sm:w-auto sm:px-3.5 h-8 sm:h-9 text-xs font-semibold text-white bg-[#111113] hover:bg-[#27272B] dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+            className="flex items-center justify-center gap-1.5 sm:gap-2 w-10 sm:w-auto sm:px-3.5 h-10 sm:h-9 text-xs font-semibold text-white bg-[#111113] hover:bg-[#27272B] dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
           >
             <GitHubIcon className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">GitHub</span>

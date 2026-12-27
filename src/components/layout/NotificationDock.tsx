@@ -11,13 +11,21 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  Cpu,
+  Download,
   Info,
+  Loader2,
   X,
 } from 'lucide-react';
 import type {
   NotificationItem,
   NotificationVariant,
 } from '@/utils/core/notificationLogic';
+import {
+  isTerminalJobStatus,
+  type BackgroundJobSnapshot,
+} from '@/utils/core/backgroundJobTypes';
+import { useBackgroundJobs } from '@/hooks/useBackgroundJobs';
 import type { ArchiveDownloadProgress } from '@/utils/scraper/archiveDownloader';
 import type { ProgressiveDownloadProgress } from '@/utils/scraper/progressiveDownloader';
 import { ArchiveDownloadBar } from '@/components/scraper/ArchiveDownloadBar';
@@ -226,10 +234,113 @@ const ToastCard: React.FC<ToastCardProps> = ({ item, onDismiss }) => {
   );
 };
 
-/**
- * Fixed floating corner dock for workspace notifications and active/resumable downloads.
- * Keeps `<main>` completely immune to vertical layout shift whenever messages or progress bars appear.
- */
+interface BackgroundJobCardProps {
+  job: BackgroundJobSnapshot;
+  onCancel: (id: string) => void;
+  onDismiss: (id: string) => void;
+}
+
+const BackgroundJobCard: React.FC<BackgroundJobCardProps> = ({
+  job,
+  onCancel,
+  onDismiss,
+}) => {
+  const terminal = isTerminalJobStatus(job.status);
+  const isCompleted = job.status === 'completed';
+  const isFailed = job.status === 'failed';
+  const isCancelled = job.status === 'cancelled';
+
+  return (
+    <div
+      data-testid={`background-job-card-${job.id}`}
+      data-job-status={job.status}
+      className="pointer-events-auto relative overflow-hidden bg-white/95 dark:bg-[#141418]/95 backdrop-blur-md border border-[#E2E2DF] dark:border-white/[0.14] rounded-xl px-3 py-2.5 text-xs text-[#111113] dark:text-[#F4F4F6] shadow-xl space-y-2"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-2 min-w-0">
+          {isCompleted ? (
+            <CheckCircle2 className="w-4 h-4 mt-0.5 text-emerald-500 shrink-0" />
+          ) : isFailed || isCancelled ? (
+            <AlertTriangle className="w-4 h-4 mt-0.5 text-amber-500 shrink-0" />
+          ) : (
+            <Loader2 className="w-4 h-4 mt-0.5 text-blue-500 animate-spin shrink-0" />
+          )}
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-semibold truncate">{job.title}</span>
+              <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-zinc-600 dark:text-zinc-300 shrink-0">
+                {job.progress}%
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate">
+              {job.message}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {!terminal ? (
+            <button
+              type="button"
+              onClick={() => onCancel(job.id)}
+              data-testid="background-job-cancel-btn"
+              className="min-h-[32px] px-2 py-1 rounded-lg border border-[#E2E2DF] dark:border-white/[0.12] hover:border-rose-500/50 text-[11px] font-semibold text-rose-600 dark:text-rose-400 cursor-pointer"
+            >
+              Cancel
+            </button>
+          ) : (
+            <>
+              {isCompleted && job.result?.downloadUrl && (
+                <a
+                  href={job.result.downloadUrl}
+                  download={job.result.downloadFilename || 'framevault_batch.zip'}
+                  data-testid="background-job-download-link"
+                  className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>ZIP</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => onDismiss(job.id)}
+                aria-label="Dismiss background job"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        <div className="h-1.5 w-full rounded-full bg-zinc-200 dark:bg-white/[0.08] overflow-hidden">
+          <div
+            className={`h-full transition-[width] duration-200 ${
+              isCompleted
+                ? 'bg-emerald-500'
+                : isFailed || isCancelled
+                  ? 'bg-amber-500'
+                  : 'bg-blue-600'
+            }`}
+            style={{ width: `${Math.max(4, job.progress)}%` }}
+          />
+        </div>
+        <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
+          <span className="inline-flex items-center gap-1 truncate">
+            <Cpu className="w-3 h-3 shrink-0" />
+            <span>
+              {job.completedItems}/{job.totalItems} item{job.totalItems === 1 ? '' : 's'}
+            </span>
+          </span>
+          {job.currentItem && <span className="truncate max-w-[160px]">{job.currentItem}</span>}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const NotificationDock: React.FC<NotificationDockProps> = ({
   notifications,
   onDismissNotification,
@@ -254,9 +365,14 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
 }) => {
   const [isArchiveCollapsed, setIsArchiveCollapsed] = useState(false);
   const [isDirectCollapsed, setIsDirectCollapsed] = useState(false);
+  const { jobs: backgroundJobs, cancelJob, dismissJob } = useBackgroundJobs();
 
+  const visibleBackgroundJobs = backgroundJobs.slice(0, 2);
   const hasContent =
-    notifications.length > 0 || Boolean(archiveProgress) || Boolean(progressiveState);
+    notifications.length > 0 ||
+    Boolean(archiveProgress) ||
+    Boolean(progressiveState) ||
+    visibleBackgroundJobs.length > 0;
 
   if (!hasContent) return null;
 
@@ -349,6 +465,24 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
             />
           </motion.div>
         )}
+
+        {visibleBackgroundJobs.map((job) => (
+          <motion.div
+            key={`dock-job-${job.id}`}
+            layout
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.97 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            data-testid="notification-dock-jobs"
+          >
+            <BackgroundJobCard
+              job={job}
+              onCancel={(id) => void cancelJob(id)}
+              onDismiss={dismissJob}
+            />
+          </motion.div>
+        ))}
 
         {visibleNotifications.map((item) => (
           <ToastCard
