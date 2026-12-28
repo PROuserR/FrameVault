@@ -2,13 +2,17 @@
 
 import React from 'react';
 import { motion } from 'motion/react';
-import { FolderOpen, ImagePlus, Loader2, Network, Sparkles } from 'lucide-react';
+import { FolderOpen, ImagePlus, Loader2, Network, RefreshCw, Sparkles, X } from 'lucide-react';
 import { SAMPLE_FOLDER_BLUEPRINT } from '@/utils/gallery/folderGalleryHelpers';
+import type { PendingFolderReconnect } from '@/hooks/gallery/useFolderGallerySession';
 
 interface FolderGalleryEmptyStateProps {
   embedded: boolean;
   isDragActive: boolean;
   isReadingFolder: boolean;
+  pendingReconnect?: PendingFolderReconnect | null;
+  onReconnectFolder?: () => void;
+  onDismissReconnect?: () => void;
   onPickFolder: () => void;
   onPickFiles: () => void;
   onOpenSmbGallery?: () => void;
@@ -19,6 +23,9 @@ export const FolderGalleryEmptyState: React.FC<FolderGalleryEmptyStateProps> = (
   embedded,
   isDragActive,
   isReadingFolder,
+  pendingReconnect = null,
+  onReconnectFolder,
+  onDismissReconnect,
   onPickFolder,
   onPickFiles,
   onOpenSmbGallery,
@@ -34,6 +41,51 @@ export const FolderGalleryEmptyState: React.FC<FolderGalleryEmptyStateProps> = (
           : 'border-[#E2E2DF] dark:border-white/[0.08]'
       }`}
     >
+      {pendingReconnect && onReconnectFolder && (
+        <div
+          data-testid="folder-reconnect-banner"
+          className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <RefreshCw className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-semibold text-[#111113] dark:text-[#F4F4F6] truncate">
+                {pendingReconnect.kind === 'handle'
+                  ? `Reload "${pendingReconnect.folderName}" from disk`
+                  : `Last opened folder: "${pendingReconnect.folderName}"`}
+              </p>
+              <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                {pendingReconnect.kind === 'handle'
+                  ? 'Your browser paused folder access on refresh. Confirm once to read every file directly from the filesystem—no caching.'
+                  : 'This folder was opened via file-input fallback, so your browser requires selecting it again to read the files from disk.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onReconnectFolder}
+              disabled={isReadingFolder}
+              data-testid="folder-reconnect-btn"
+              className="fv-press inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isReadingFolder ? 'animate-spin' : ''}`} />
+              <span>{pendingReconnect.kind === 'handle' ? 'Reload Folder' : 'Reopen Folder'}</span>
+            </button>
+            {onDismissReconnect && (
+              <button
+                type="button"
+                onClick={onDismissReconnect}
+                aria-label="Dismiss folder reconnect prompt"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-zinc-500 hover:text-[#111113] dark:text-zinc-400 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-center">
         <div className="lg:col-span-7 space-y-5">
           <div className="space-y-2.5">

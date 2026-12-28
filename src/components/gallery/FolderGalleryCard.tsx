@@ -267,11 +267,6 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
                 <span className="text-[11px] font-medium truncate max-w-full px-2">
                   {item.filename}
                 </span>
-                {item.hasBinary === false && (
-                  <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500">
-                    Preview not cached
-                  </span>
-                )}
               </div>
             ) : (
               /* eslint-disable-next-line @next/next/no-img-element */

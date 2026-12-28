@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderOpen, FolderX, ImagePlus } from 'lucide-react';
+import { FolderOpen, FolderX, ImagePlus, RefreshCw } from 'lucide-react';
 import { FolderGalleryItem, getGalleryMediaKind } from '@/utils/gallery/folderGalleryLogic';
 import type { FolderBrowseMode, LocalOtherFileRecord } from '@/utils/gallery/folderTreeLogic';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
@@ -314,7 +314,14 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
           embedded={embedded}
           isDragActive={session.isDragActive}
           isReadingFolder={session.isReadingFolder}
-          onPickFolder={() => folderInputRef.current?.click()}
+          pendingReconnect={session.pendingReconnect}
+          onReconnectFolder={() =>
+            void session.handleReconnectPendingFolder(() => folderInputRef.current?.click())
+          }
+          onDismissReconnect={session.handleDismissPendingReconnect}
+          onPickFolder={() =>
+            void session.handlePickFolder(() => folderInputRef.current?.click())
+          }
           onPickFiles={() => fileInputRef.current?.click()}
           onOpenSmbGallery={onOpenSmbGallery}
           onLoadSampleFolder={() => void session.handleLoadSampleFolder()}
@@ -347,9 +354,28 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {session.hasActiveHandle && (
+                <button
+                  type="button"
+                  onClick={() => void session.handleReloadActiveFolder()}
+                  disabled={session.isReadingFolder}
+                  title="Rescan this folder directly from the filesystem"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-2 bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 disabled:opacity-50 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 text-blue-600 dark:text-blue-400 ${
+                      session.isReadingFolder ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>Reload</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => folderInputRef.current?.click()}
+                onClick={() =>
+                  void session.handlePickFolder(() => folderInputRef.current?.click())
+                }
                 disabled={session.isReadingFolder}
                 className="fv-press inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-0 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >

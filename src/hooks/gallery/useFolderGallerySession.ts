@@ -31,7 +31,6 @@ import {
 } from '@/utils/gallery/folderTreeLogic';
 import {
   clearLocalFolderBlobs,
-  encodeCompactStorageThumbnail,
   extractDimensionsAndThumbnail,
   getCachedThumbnailMeta,
   registerLocalFolderBlob,
@@ -44,31 +43,42 @@ import {
 import {
   SQLITE_KV_KEYS,
   mergeLocalGallerySessionWithView,
-  reconstructLocalGalleryFromCachedFiles,
   sanitizeLocalGallerySessionSnapshot,
   sanitizeLocalGalleryViewStateSnapshot,
-  type LocalGallerySessionSnapshot,
   type LocalGalleryViewStateSnapshot,
 } from '@/utils/core/workspacePersistenceLogic';
 import {
   GALLERY_CACHE_CLEARED_EVENT,
   clearGalleryFolderFilesFromSqlite,
   deleteWorkspaceSettingsFromSqlite,
-  fetchGalleryFolderFilesListFromSqlite,
   fetchWorkspaceStateFromSqlite,
   getCachedSqliteSetting,
-  saveGalleryFolderFilesToSqlite,
-  saveGalleryFolderManifestToSqlite,
   saveWorkspaceSettingToSqlite,
-  type SqliteGalleryFolderManifestEntry,
 } from '@/utils/core/workspaceSqliteClient';
 import {
   SAMPLE_FOLDER_BLUEPRINT,
   collectDroppedEntryFiles,
   type DropFileWithPath,
 } from '@/utils/gallery/folderGalleryHelpers';
+import {
+  canUseDirectoryPicker,
+  clearLocalFolderHandle,
+  isAbortError,
+  loadLocalFolderHandle,
+  queryHandleReadPermission,
+  readDirectoryHandleEntries,
+  requestHandleReadPermission,
+  resolveReloadRecoveryPlan,
+  saveLocalFolderHandle,
+  shouldFallbackFromPickerError,
+  type MinimalDirectoryHandle,
+} from '@/utils/gallery/localFolderHandleStore';
 import type { SmartGalleryFilterState } from '@/utils/gallery/galleryToolsLogic';
 import type { FaceScanResult } from '@/utils/scraper/scraperLogic';
+
+export type PendingFolderReconnect =
+  | { kind: 'handle'; folderName: string; handle: MinimalDirectoryHandle }
+  | { kind: 'repick'; folderName: string };
 
 export interface GallerySessionViewSnapshotFields {
   browseMode: FolderBrowseMode;
@@ -120,6 +130,9 @@ export interface UseFolderGallerySessionParams {
   onNotify?: (msg: string) => void;
 }
 
+const SAMPLE_FOLDER_NAME = 'Curated_Atelier';
+const MAX_INLINE_THUMB_HYDRATION = 250;
+
 export function useFolderGallerySession({
   items,
   setItems,
@@ -143,8 +156,11 @@ export function useFolderGallerySession({
 }: UseFolderGallerySessionParams) {
   const [isReadingFolder, setIsReadingFolder] = useState<boolean>(false);
   const [isDragActive, setIsDragActive] = useState<boolean>(false);
+  const [pendingReconnect, setPendingReconnect] = useState<PendingFolderReconnect | null>(null);
+  const [hasActiveHandle, setHasActiveHandle] = useState<boolean>(false);
 
   const objectUrlsRef = useRef<string[]>([]);
+  const activeHandleRef = useRef<MinimalDirectoryHandle | null>(null);
   const ingestGenerationRef = useRef<number>(0);
   const itemsRef = useRef<FolderGalleryItem[]>(items);
   itemsRef.current = items;
@@ -156,9 +172,7 @@ export function useFolderGallerySession({
   faceScanMapRef.current = faceScanMap;
   const hasHydratedSessionRef = useRef<boolean>(false);
   const skipNextViewSaveRef = useRef<boolean>(false);
-  const skipNextSessionSaveRef = useRef<boolean>(false);
-  const isBackedByGalleryFilesRef = useRef<boolean>(false);
-  const isPersistingRef = useRef<boolean>(false);
+  const isSampleFolderRef = useRef<boolean>(false);
 
   const revokeStoredObjectUrls = useCallback(() => {
     for (const url of objectUrlsRef.current) {
@@ -207,58 +221,6 @@ export function useFolderGallerySession({
     [viewFields]
   );
 
-  const buildCurrentSessionSnapshot = useCallback(
-    (overrides?: {
-      folderName?: string;
-      items?: FolderGalleryItem[];
-      otherFiles?: LocalOtherFileRecord[];
-      expandedFolderPaths?: string[];
-      faceScanMap?: Record<string, FaceScanResult>;
-      backedByGalleryFiles?: boolean;
-      expectedItemCount?: number;
-    }) =>
-      sanitizeLocalGallerySessionSnapshot({
-        folderName: overrides?.folderName ?? folderNameRef.current,
-        items: overrides?.items ?? itemsRef.current,
-        otherFiles: overrides?.otherFiles ?? otherFilesRef.current,
-        ...(typeof overrides?.backedByGalleryFiles === 'boolean'
-          ? { backedByGalleryFiles: overrides.backedByGalleryFiles }
-          : {}),
-        ...(typeof overrides?.expectedItemCount === 'number'
-          ? { expectedItemCount: overrides.expectedItemCount }
-          : {}),
-        browseMode: viewFields.browseMode,
-        currentFolderPath: viewFields.currentFolderPath,
-        includeNestedInFolder: viewFields.includeNestedInFolder,
-        showFolderSidebar: viewFields.showFolderSidebar,
-        expandedFolderPaths:
-          overrides?.expandedFolderPaths ?? Array.from(viewFields.expandedFolderPaths),
-        layoutMode: viewFields.layoutMode,
-        gridZoom: viewFields.gridZoom,
-        gridFitMode: viewFields.gridFitMode,
-        sortField: viewFields.sortField,
-        sortDirection: viewFields.sortDirection,
-        searchQuery: viewFields.searchQuery,
-        subfolderFilter: viewFields.subfolderFilter,
-        formatFilter: viewFields.formatFilter,
-        mediaKindFilter: viewFields.mediaKindFilter,
-        orientationFilter: viewFields.orientationFilter,
-        favoritesOnly: viewFields.favoritesOnly,
-        ratingFilter: viewFields.ratingFilter,
-        tagFilter: viewFields.tagFilter,
-        smartFilters: viewFields.smartFilters,
-        showSmartFilters: viewFields.showSmartFilters,
-        onlyHumanFaces: viewFields.onlyHumanFaces,
-        activeAlbumId: viewFields.activeAlbumId,
-        selectedIds: Array.from(viewFields.selectedIds),
-        lightboxItemId: viewFields.lightboxItemId,
-        visibleLimit: viewFields.visibleLimit,
-        faceScanMap: overrides?.faceScanMap ?? faceScanMapRef.current,
-        savedAt: Date.now(),
-      }),
-    [viewFields]
-  );
-
   useEffect(() => {
     return () => {
       ingestGenerationRef.current += 1;
@@ -266,12 +228,15 @@ export function useFolderGallerySession({
     };
   }, [revokeStoredObjectUrls]);
 
+  // Light non-blocking dimension decoding for small/medium folders only;
+  // large folders render straight from native blob: URLs with browser lazy loading.
   const runThumbnailHydration = useCallback(
     async (targets: Array<{ item: FolderGalleryItem; file?: Blob }>, genId: number) => {
+      const capped = targets.slice(0, MAX_INLINE_THUMB_HYDRATION);
       const batchSize = 8;
-      for (let i = 0; i < targets.length; i += batchSize) {
+      for (let i = 0; i < capped.length; i += batchSize) {
         if (ingestGenerationRef.current !== genId) return;
-        const slice = targets.slice(i, i + batchSize);
+        const slice = capped.slice(i, i + batchSize);
         const resolved = await Promise.all(
           slice.map(async ({ item, file }) => {
             const signature = item.fileSignature || item.relativePath || item.id;
@@ -309,276 +274,16 @@ export function useFolderGallerySession({
     [setItems]
   );
 
-  // Hydrate persisted Local Folder session + view state (with gallery_folder_files reconstruction fallback)
-  useEffect(() => {
-    let cancelled = false;
-    const genId = ingestGenerationRef.current;
-
-    const hydrate = async () => {
-      try {
-        const [workspaceState, , filesRes] = await Promise.all([
-          fetchWorkspaceStateFromSqlite(),
-          hydrateGalleryMetadataFromSqlite('local'),
-          fetchGalleryFolderFilesListFromSqlite(),
-        ]);
-        if (cancelled || ingestGenerationRef.current !== genId) return;
-
-        // Do not clobber if the user already loaded a folder while hydration was in flight
-        if (
-          itemsRef.current.length > 0 ||
-          otherFilesRef.current.length > 0 ||
-          folderNameRef.current.trim().length > 0
-        ) {
-          hasHydratedSessionRef.current = true;
-          return;
-        }
-
-        const cachedViewSetting =
-          workspaceState?.settings?.[SQLITE_KV_KEYS.localGalleryViewState] ??
-          getCachedSqliteSetting(SQLITE_KV_KEYS.localGalleryViewState);
-        const cachedSessionSetting =
-          workspaceState?.settings?.[SQLITE_KV_KEYS.localGallerySession] ??
-          getCachedSqliteSetting(SQLITE_KV_KEYS.localGallerySession);
-
-        const savedView = sanitizeLocalGalleryViewStateSnapshot(cachedViewSetting);
-        const savedSession = sanitizeLocalGallerySessionSnapshot(cachedSessionSetting);
-
-        const hasFilesInDb = Boolean(filesRes && filesRes.files.length > 0);
-        const savedTotalCount = savedSession
-          ? savedSession.items.length + savedSession.otherFiles.length
-          : 0;
-        const folderNameMismatch = Boolean(
-          hasFilesInDb &&
-            savedSession &&
-            filesRes?.folderName &&
-            savedSession.folderName &&
-            filesRes.folderName !== savedSession.folderName
-        );
-        const shouldReconstructFromFiles = Boolean(
-          hasFilesInDb &&
-            (!savedSession ||
-              savedSession.backedByGalleryFiles ||
-              savedSession.items.length === 0 ||
-              folderNameMismatch ||
-              filesRes!.files.length > savedTotalCount)
-        );
-
-        let effectiveSession: LocalGallerySessionSnapshot | null = null;
-        let reconstructedFromFiles = false;
-
-        if (shouldReconstructFromFiles && filesRes) {
-          const reconstructed = reconstructLocalGalleryFromCachedFiles(filesRes.files, savedView);
-          if (reconstructed) {
-            // Preserve any previously saved face scan results whose IDs match reconstructed items
-            const validRecIds = new Set(reconstructed.items.map((it) => it.id));
-            const preservedFaceScans: Record<string, FaceScanResult> = {};
-            if (savedSession?.faceScanMap) {
-              for (const [k, v] of Object.entries(savedSession.faceScanMap)) {
-                if (validRecIds.has(k)) preservedFaceScans[k] = v;
-              }
-            }
-            const merged = savedSession
-              ? mergeLocalGallerySessionWithView(
-                  {
-                    ...reconstructed,
-                    faceScanMap: preservedFaceScans,
-                    selectedIds:
-                      savedView?.selectedIds && savedView.selectedIds.length > 0
-                        ? savedView.selectedIds.filter((id) => validRecIds.has(id))
-                        : savedSession.selectedIds.filter((id) => validRecIds.has(id)),
-                    lightboxItemId:
-                      savedView?.lightboxItemId && validRecIds.has(savedView.lightboxItemId)
-                        ? savedView.lightboxItemId
-                        : savedSession.lightboxItemId &&
-                            validRecIds.has(savedSession.lightboxItemId)
-                          ? savedSession.lightboxItemId
-                          : null,
-                  },
-                  savedView
-                )
-              : reconstructed;
-            effectiveSession = merged;
-            reconstructedFromFiles = true;
-          }
-        }
-
-        if (
-          !effectiveSession &&
-          savedSession &&
-          (savedSession.items.length > 0 ||
-            savedSession.otherFiles.length > 0 ||
-            savedSession.folderName.length > 0)
-        ) {
-          effectiveSession = mergeLocalGallerySessionWithView(savedSession, savedView);
-        }
-
-        if (!effectiveSession) {
-          if (savedView) {
-            skipNextViewSaveRef.current = true;
-            applyRestoredSnapshotView(savedView);
-            setActiveAlbumId(savedView.activeAlbumId);
-            setOnlyHumanFaces(savedView.onlyHumanFaces);
-          }
-          hasHydratedSessionRef.current = true;
-          return;
-        }
-
-        const isBacked = Boolean(reconstructedFromFiles || effectiveSession.backedByGalleryFiles);
-        isBackedByGalleryFilesRef.current = isBacked;
-
-        const hydratedItems = hydrateItemsWithMetadata(effectiveSession.items, 'local');
-        const validIds = new Set(hydratedItems.map((it) => it.id));
-        const restoredSelected = new Set(
-          effectiveSession.selectedIds.filter((id) => validIds.has(id))
-        );
-        const restoredLightboxId =
-          effectiveSession.lightboxItemId && validIds.has(effectiveSession.lightboxItemId)
-            ? effectiveSession.lightboxItemId
-            : null;
-
-        skipNextViewSaveRef.current = true;
-        skipNextSessionSaveRef.current = !reconstructedFromFiles || Boolean(savedSession?.backedByGalleryFiles);
-        hasHydratedSessionRef.current = true;
-
-        setFolderName(effectiveSession.folderName);
-        setItems(hydratedItems);
-        setOtherFiles(effectiveSession.otherFiles);
-        setFaceScanMap(effectiveSession.faceScanMap);
-        setActiveAlbumId(effectiveSession.activeAlbumId);
-        setOnlyHumanFaces(effectiveSession.onlyHumanFaces);
-        setSelectedIds(restoredSelected);
-        setLightboxItemId(restoredLightboxId);
-        applyRestoredSnapshotView(effectiveSession);
-
-        if (reconstructedFromFiles && !savedSession?.backedByGalleryFiles) {
-          saveWorkspaceSettingToSqlite(
-            SQLITE_KV_KEYS.localGallerySession,
-            {
-              ...effectiveSession,
-              backedByGalleryFiles: true,
-              expectedItemCount: hydratedItems.length,
-              items: hydratedItems.length > 100 ? [] : hydratedItems,
-              otherFiles: hydratedItems.length > 100 ? [] : effectiveSession.otherFiles,
-              selectedIds: Array.from(restoredSelected),
-              lightboxItemId: restoredLightboxId,
-              savedAt: Date.now(),
-            },
-            200
-          );
-        }
-
-        const itemsNeedingDimensions = hydratedItems.filter(
-          (it) =>
-            it.hasBinary !== false &&
-            Boolean(it.previewUrl) &&
-            it.mediaKind !== 'video' &&
-            (it.width <= 0 || it.height <= 0)
-        );
-        if (itemsNeedingDimensions.length > 0) {
-          void runThumbnailHydration(
-            itemsNeedingDimensions.map((item) => ({ item })),
-            genId
-          );
-        }
-      } catch {
-        if (!cancelled) {
-          hasHydratedSessionRef.current = true;
-        }
-      }
-    };
-
-    void hydrate();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    applyRestoredSnapshotView,
-    runThumbnailHydration,
-    setActiveAlbumId,
-    setFaceScanMap,
-    setFolderName,
-    setItems,
-    setLightboxItemId,
-    setOnlyHumanFaces,
-    setOtherFiles,
-    setSelectedIds,
-  ]);
-
-  // Fast view-state persistence (keeps < 4KB so keepalive/unload always succeeds immediately)
-  useEffect(() => {
-    if (!hasHydratedSessionRef.current) return;
-    if (skipNextViewSaveRef.current) {
-      skipNextViewSaveRef.current = false;
-      return;
-    }
-    const hasContent =
-      folderName.trim().length > 0 || items.length > 0 || otherFiles.length > 0;
-    if (!hasContent) return;
-
-    const viewSnap = buildCurrentViewSnapshot();
-    if (viewSnap) {
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, viewSnap, 90, 350);
-    }
-  }, [
-    buildCurrentViewSnapshot,
-    folderName,
-    items.length,
-    otherFiles.length,
-    viewFields,
-  ]);
-
-  // Full gallery session persistence (items, companion files, face scan map, view fields)
-  useEffect(() => {
-    if (!hasHydratedSessionRef.current) return;
-    if (isPersistingRef.current) return;
-    if (skipNextSessionSaveRef.current) {
-      skipNextSessionSaveRef.current = false;
-      return;
-    }
-    const hasContent =
-      folderName.trim().length > 0 || items.length > 0 || otherFiles.length > 0;
-    if (!hasContent) return;
-
-    // Big or gallery_folder_files-backed folders persist a tiny header (<4 KB)
-    // so keepalive/unload always succeeds and full items reconstruct from gallery_folder_files.
-    if (isBackedByGalleryFilesRef.current || items.length > 100) {
-      if (items.length === 0 && otherFiles.length === 0) return;
-      const headerSnap = buildCurrentSessionSnapshot({
-        items: [],
-        otherFiles: [],
-        backedByGalleryFiles: true,
-        expectedItemCount: items.length,
-      });
-      if (headerSnap) {
-        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, headerSnap, 220, 800);
-      }
-      return;
-    }
-
-    const sessionSnap = buildCurrentSessionSnapshot();
-    if (!sessionSnap) return;
-    // Do not clobber existing durable items if user just dropped files whose blob: URLs are still uploading
-    if (items.length > 0 && sessionSnap.items.length === 0) {
-      return;
-    }
-    if (
-      sessionSnap.items.length > 0 ||
-      sessionSnap.otherFiles.length > 0 ||
-      sessionSnap.folderName.length > 0
-    ) {
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, sessionSnap, 240, 950);
-    }
-  }, [
-    buildCurrentSessionSnapshot,
-    faceScanMap,
-    folderName,
-    items,
-    otherFiles,
-    viewFields,
-  ]);
-
   const ingestFileList = useCallback(
-    async (fileEntries: DropFileWithPath[], labelHint?: string) => {
+    async (
+      fileEntries: DropFileWithPath[],
+      labelHint?: string,
+      options?: {
+        preserveView?: LocalGalleryViewStateSnapshot | null;
+        isFromHandle?: boolean;
+        silent?: boolean;
+      }
+    ) => {
       const mediaEntries: DropFileWithPath[] = [];
       const nonMediaEntries: DropFileWithPath[] = [];
       for (const entry of fileEntries) {
@@ -590,18 +295,25 @@ export function useFolderGallerySession({
       }
 
       if (mediaEntries.length === 0 && nonMediaEntries.length === 0) {
+        setIsReadingFolder(false);
         onNotify?.('No files found in that folder.');
         return;
       }
 
       const genId = ++ingestGenerationRef.current;
+      isSampleFolderRef.current = false;
+      setPendingReconnect(null);
       abortFaceScanAndReset();
       setIsReadingFolder(true);
       revokeStoredObjectUrls();
-      setSelectedIds(new Set());
-      setLightboxItemId(null);
-      setActiveAlbumId(null);
-      resetIngestViewState(false);
+
+      const preserveView = options?.preserveView || null;
+      if (!preserveView) {
+        setSelectedIds(new Set());
+        setLightboxItemId(null);
+        setActiveAlbumId(null);
+        resetIngestViewState(false);
+      }
 
       const firstPath = mediaEntries[0]?.relativePath || nonMediaEntries[0]?.relativePath || '';
       const rootSegment = firstPath.includes('/') ? firstPath.split('/')[0] : '';
@@ -626,7 +338,7 @@ export function useFolderGallerySession({
         }
 
         const item: FolderGalleryItem = {
-          id: `fg_${stamp}_${idx}`,
+          id: `fg_${signature.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100)}_${idx}`,
           filename: file.name,
           relativePath: rel,
           subfolder: extractSubfolderPath(rel),
@@ -681,375 +393,72 @@ export function useFolderGallerySession({
         resolvedLabel,
         buildLocalFolderSeeds(initialOtherFiles)
       );
+
+      const defaultExpanded = getDefaultExpandedFolderPaths(nextTree, 2);
+      const shouldRestoreView = Boolean(
+        preserveView && (!preserveView.folderName || preserveView.folderName === resolvedLabel)
+      );
+
+      if (shouldRestoreView && preserveView) {
+        const validIds = new Set(hydratedItems.map((it) => it.id));
+        skipNextViewSaveRef.current = true;
+        setActiveAlbumId(preserveView.activeAlbumId);
+        setOnlyHumanFaces(preserveView.onlyHumanFaces);
+        setSelectedIds(new Set(preserveView.selectedIds.filter((id) => validIds.has(id))));
+        setLightboxItemId(
+          preserveView.lightboxItemId && validIds.has(preserveView.lightboxItemId)
+            ? preserveView.lightboxItemId
+            : null
+        );
+        applyRestoredSnapshotView(preserveView);
+        if (preserveView.expandedFolderPaths.length > 0) {
+          setExpandedFolderPaths(new Set(preserveView.expandedFolderPaths));
+        } else {
+          setExpandedFolderPaths(defaultExpanded);
+        }
+      } else {
+        setExpandedFolderPaths(defaultExpanded);
+      }
+
       setFolderName(resolvedLabel);
       setItems(hydratedItems);
       setOtherFiles(initialOtherFiles);
-      const defaultExpanded = getDefaultExpandedFolderPaths(nextTree, 2);
-      setExpandedFolderPaths(defaultExpanded);
       setIsReadingFolder(false);
-      onNotify?.(
-        `Loaded ${initialItems.length} media item${initialItems.length === 1 ? '' : 's'}${
-          initialOtherFiles.length > 0
-            ? ` and ${initialOtherFiles.length} other file${initialOtherFiles.length === 1 ? '' : 's'}`
-            : ''
-        } from "${resolvedLabel}"${
-          cacheHits > 0 ? ` (${cacheHits} restored from thumbnail cache)` : ''
-        }.`
-      );
 
-      const MAX_PERSIST_FILES = 3000;
-      const MAX_FULL_RES_SINGLE_BYTES = 450 * 1024;
-      const MAX_FULL_RES_TOTAL_BYTES = 32 * 1024 * 1024;
-      const MAX_DIRECT_NON_IMAGE_BYTES = 25 * 1024 * 1024;
-      const BATCH_MAX_FILES = 25;
-      const BATCH_MAX_BYTES = 3.5 * 1024 * 1024;
-
-      isBackedByGalleryFilesRef.current = true;
-      isPersistingRef.current = true;
-
-      // Immediately flush compact view + header so folder path and expected count survive an instant reload
-      const initialExpandedArr = Array.from(defaultExpanded);
-      const initialViewSnap = buildCurrentViewSnapshot({
+      // Persist ONLY lightweight view state (folder name, layout, sort, zoom, subfolder) — never image bytes.
+      const viewSnap = buildCurrentViewSnapshot({
         folderName: resolvedLabel,
-        expandedFolderPaths: initialExpandedArr,
+        expandedFolderPaths: Array.from(
+          shouldRestoreView && preserveView && preserveView.expandedFolderPaths.length > 0
+            ? preserveView.expandedFolderPaths
+            : defaultExpanded
+        ),
       });
-      if (initialViewSnap) {
-        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, initialViewSnap, 0);
-      }
-      const initialHeaderSnap = buildCurrentSessionSnapshot({
-        folderName: resolvedLabel,
-        items: [],
-        otherFiles: [],
-        expandedFolderPaths: initialExpandedArr,
-        backedByGalleryFiles: true,
-        expectedItemCount: hydratedItems.length,
-      });
-      if (initialHeaderSnap) {
-        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, initialHeaderSnap, 0);
+      if (viewSnap) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, viewSnap, 0);
       }
 
-      type PersistCandidate = {
-        id: string;
-        kind: 'media' | 'other';
-        mediaKind: 'image' | 'video' | 'audio' | 'other';
-        file: Blob;
-        filename: string;
-        relativePath: string;
-        mimeType: string;
-        width: number;
-        height: number;
-        lastModified: number;
-        originalSizeBytes: number;
-        signature: string;
-      };
-
-      const persistCandidates: PersistCandidate[] = [];
-      mediaEntries.forEach(({ file }, idx) => {
-        const it = hydratedItems[idx];
-        if (!it || persistCandidates.length >= MAX_PERSIST_FILES) return;
-        persistCandidates.push({
-          id: it.id,
-          kind: 'media',
-          mediaKind: it.mediaKind || 'image',
-          file,
-          filename: it.filename,
-          relativePath: it.relativePath,
-          mimeType: it.mimeType || file.type || getMediaMimeTypeByFilename(it.filename),
-          width: it.width || 0,
-          height: it.height || 0,
-          lastModified: it.lastModified || stamp,
-          originalSizeBytes: it.sizeBytes || file.size || 0,
-          signature: it.fileSignature || buildFolderFileSignature(it.relativePath, file.size || 0, it.lastModified || stamp),
-        });
-      });
-      nonMediaEntries.forEach(({ file }, idx) => {
-        const other = initialOtherFiles[idx];
-        if (!other || persistCandidates.length >= MAX_PERSIST_FILES) return;
-        persistCandidates.push({
-          id: other.id,
-          kind: 'other',
-          mediaKind: 'other',
-          file,
-          filename: other.filename,
-          relativePath: other.relativePath,
-          mimeType: other.mimeType || file.type || 'application/octet-stream',
-          width: 0,
-          height: 0,
-          lastModified: other.lastModified || stamp,
-          originalSizeBytes: other.sizeBytes || file.size || 0,
-          signature: '',
-        });
-      });
-
-      const willCompactSet = new Set<string>();
-      for (const c of persistCandidates) {
-        const isAnimatedOrVector =
-          /\.(?:gif|svg)(?:[?#]|$)/i.test(c.filename) || /image\/(gif|svg)/i.test(c.mimeType);
-        if (
-          c.kind === 'media' &&
-          c.mediaKind === 'image' &&
-          !isAnimatedOrVector &&
-          c.originalSizeBytes > MAX_FULL_RES_SINGLE_BYTES
-        ) {
-          willCompactSet.add(c.id);
-        }
+      if (!options?.silent) {
+        onNotify?.(
+          `Loaded ${initialItems.length} media item${initialItems.length === 1 ? '' : 's'}${
+            initialOtherFiles.length > 0
+              ? ` and ${initialOtherFiles.length} other file${initialOtherFiles.length === 1 ? '' : 's'}`
+              : ''
+          } from "${resolvedLabel}"${
+            cacheHits > 0 ? ` (${cacheHits} instant dimensions)` : ''
+          }.`
+        );
       }
-      const decodeTargetsForHydration = pendingDecode.filter(
-        ({ item }) => !willCompactSet.has(item.id)
-      );
 
-      const persistBinaryPromise = (async () => {
-        try {
-          if (persistCandidates.length === 0) return;
-
-          // 1) Commit full JSON manifest FIRST (replace = true on chunk 0) so no subfolder is ever empty on reload
-          const manifestEntries: SqliteGalleryFolderManifestEntry[] = persistCandidates.map((c) => ({
-            id: c.id,
-            filename: c.filename,
-            relativePath: c.relativePath,
-            mimeType: c.mimeType,
-            ...(c.width > 0 ? { width: c.width } : {}),
-            ...(c.height > 0 ? { height: c.height } : {}),
-            ...(c.lastModified > 0 ? { lastModified: c.lastModified } : {}),
-            ...(c.originalSizeBytes > 0 ? { originalSizeBytes: c.originalSizeBytes } : {}),
-          }));
-
-          const manifestOk = await saveGalleryFolderManifestToSqlite(
-            manifestEntries,
-            resolvedLabel,
-            true
-          );
-          if (ingestGenerationRef.current !== genId || !manifestOk) return;
-
-          // 2) Smart-hybrid binary uploads in byte-budgeted batches (replace = false)
-          let cumulativeFullResBytes = 0;
-          type PreparedUpload = {
-            id: string;
-            kind: 'media' | 'other';
-            file: Blob;
-            filename: string;
-            relativePath: string;
-            mimeType: string;
-            width: number;
-            height: number;
-            lastModified: number;
-            originalSizeBytes: number;
-            isThumbnail: boolean;
-          };
-
-          const flushBatch = async (batch: PreparedUpload[]) => {
-            if (batch.length === 0 || ingestGenerationRef.current !== genId) return;
-            const saved = await saveGalleryFolderFilesToSqlite(
-              batch.map((b) => ({
-                id: b.id,
-                file: b.file,
-                filename: b.filename,
-                relativePath: b.relativePath,
-                mimeType: b.mimeType,
-                width: b.width,
-                height: b.height,
-                lastModified: b.lastModified,
-                originalSizeBytes: b.originalSizeBytes,
-                isThumbnail: b.isThumbnail,
-              })),
-              resolvedLabel,
-              false
-            );
-            if (ingestGenerationRef.current !== genId || !saved || saved.length === 0) return;
-            const metaById = new Map(saved.map((entry) => [entry.id, entry]));
-            const batchById = new Map(batch.map((b) => [b.id, b]));
-            for (const b of batch) {
-              const savedEntry = metaById.get(b.id);
-              if (savedEntry?.url && b.kind === 'media' && !b.isThumbnail) {
-                setCachedImageBlob(savedEntry.url, b.file);
-              }
-            }
-            setItems((prev) =>
-              prev.map((it) => {
-                const savedEntry = metaById.get(it.id);
-                const orig = batchById.get(it.id);
-                if (!savedEntry?.url || !orig) return it;
-                if (orig.isThumbnail) {
-                  // Keep high-res blob: URL for active session previewUrl; store durable thumbnailUrl
-                  return {
-                    ...it,
-                    thumbnailUrl: savedEntry.url,
-                    hasBinary: true,
-                    isThumbnail: true,
-                    ...(orig.width > 0 && it.width <= 0 ? { width: orig.width } : {}),
-                    ...(orig.height > 0 && it.height <= 0 ? { height: orig.height } : {}),
-                  };
-                }
-                return {
-                  ...it,
-                  previewUrl: savedEntry.url,
-                  hasBinary: true,
-                  ...(orig.width > 0 && it.width <= 0 ? { width: orig.width } : {}),
-                  ...(orig.height > 0 && it.height <= 0 ? { height: orig.height } : {}),
-                };
-              })
-            );
-            setOtherFiles((prev) =>
-              prev.map((of) => {
-                const savedEntry = metaById.get(of.id);
-                return savedEntry?.url ? { ...of, downloadUrl: savedEntry.url } : of;
-              })
-            );
-          };
-
-          let batch: PreparedUpload[] = [];
-          let batchBytes = 0;
-
-          const PREP_WAVE_SIZE = 12;
-          for (let i = 0; i < persistCandidates.length; i += PREP_WAVE_SIZE) {
-            if (ingestGenerationRef.current !== genId) return;
-            const wave = persistCandidates.slice(i, i + PREP_WAVE_SIZE);
-            const preparedWave = await Promise.all(
-              wave.map(async (c): Promise<PreparedUpload | null> => {
-                if (c.originalSizeBytes <= 0) return null;
-                if (c.kind === 'media' && c.mediaKind === 'image') {
-                  const isAnimatedOrVector =
-                    /\.(?:gif|svg)(?:[?#]|$)/i.test(c.filename) ||
-                    /image\/(gif|svg)/i.test(c.mimeType);
-                  const keepFullRes =
-                    (isAnimatedOrVector && c.originalSizeBytes <= 10 * 1024 * 1024) ||
-                    (c.originalSizeBytes <= MAX_FULL_RES_SINGLE_BYTES &&
-                      cumulativeFullResBytes + c.originalSizeBytes <= MAX_FULL_RES_TOTAL_BYTES);
-
-                  if (keepFullRes) {
-                    cumulativeFullResBytes += c.originalSizeBytes;
-                    return {
-                      id: c.id,
-                      kind: c.kind,
-                      file: c.file,
-                      filename: c.filename,
-                      relativePath: c.relativePath,
-                      mimeType: c.mimeType,
-                      width: c.width,
-                      height: c.height,
-                      lastModified: c.lastModified,
-                      originalSizeBytes: c.originalSizeBytes,
-                      isThumbnail: false,
-                    };
-                  }
-
-                  const compacted = await encodeCompactStorageThumbnail({
-                    file: c.file,
-                    filename: c.filename,
-                    signature: c.signature,
-                    maxEdge: 480,
-                  });
-                  if (compacted.width > 0 && compacted.height > 0 && ingestGenerationRef.current === genId) {
-                    setItems((prev) =>
-                      prev.map((it) =>
-                        it.id === c.id && (it.width <= 0 || it.height <= 0)
-                          ? { ...it, width: compacted.width, height: compacted.height }
-                          : it
-                      )
-                    );
-                  }
-                  if (compacted.blob && compacted.blob.size > 0) {
-                    return {
-                      id: c.id,
-                      kind: c.kind,
-                      file: compacted.blob,
-                      filename: c.filename,
-                      relativePath: c.relativePath,
-                      mimeType: compacted.blob.type || 'image/webp',
-                      width: compacted.width || c.width,
-                      height: compacted.height || c.height,
-                      lastModified: c.lastModified,
-                      originalSizeBytes: c.originalSizeBytes,
-                      isThumbnail: true,
-                    };
-                  }
-                  return null;
-                }
-
-                // Video, audio, or companion file: upload directly only within remaining budget
-                if (
-                  c.originalSizeBytes <= MAX_DIRECT_NON_IMAGE_BYTES &&
-                  cumulativeFullResBytes + c.originalSizeBytes <= MAX_FULL_RES_TOTAL_BYTES
-                ) {
-                  cumulativeFullResBytes += c.originalSizeBytes;
-                  return {
-                    id: c.id,
-                    kind: c.kind,
-                    file: c.file,
-                    filename: c.filename,
-                    relativePath: c.relativePath,
-                    mimeType: c.mimeType,
-                    width: c.width,
-                    height: c.height,
-                    lastModified: c.lastModified,
-                    originalSizeBytes: c.originalSizeBytes,
-                    isThumbnail: false,
-                  };
-                }
-                return null;
-              })
-            );
-
-            for (const prepared of preparedWave) {
-              if (!prepared) continue;
-              if (
-                batch.length >= BATCH_MAX_FILES ||
-                (batch.length > 0 && batchBytes + prepared.file.size > BATCH_MAX_BYTES)
-              ) {
-                await flushBatch(batch);
-                batch = [];
-                batchBytes = 0;
-              }
-              batch.push(prepared);
-              batchBytes += prepared.file.size;
-            }
-          }
-
-          if (batch.length > 0) {
-            await flushBatch(batch);
-          }
-
-          if (ingestGenerationRef.current !== genId) return;
-          const expandedArr = Array.from(expandedFolderPathsRef.current);
-          const finalViewSnap = buildCurrentViewSnapshot({
-            folderName: resolvedLabel,
-            expandedFolderPaths: expandedArr,
-          });
-          if (finalViewSnap) {
-            saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, finalViewSnap, 0);
-          }
-          const finalHeaderSnap = buildCurrentSessionSnapshot({
-            folderName: resolvedLabel,
-            items: [],
-            otherFiles: [],
-            expandedFolderPaths: expandedArr,
-            backedByGalleryFiles: true,
-            expectedItemCount: itemsRef.current.length,
-          });
-          if (finalHeaderSnap) {
-            saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, finalHeaderSnap, 0);
-          }
-        } finally {
-          if (ingestGenerationRef.current === genId) {
-            isPersistingRef.current = false;
-          }
-        }
-      })();
-
-      if (decodeTargetsForHydration.length > 0) {
-        await Promise.all([
-          runThumbnailHydration(decodeTargetsForHydration, genId),
-          persistBinaryPromise,
-        ]);
-      } else {
-        await persistBinaryPromise;
+      // Skip background thumbnail re-encoding for large folders so everything renders directly from disk.
+      if (pendingDecode.length > 0 && initialItems.length <= MAX_INLINE_THUMB_HYDRATION) {
+        void runThumbnailHydration(pendingDecode, genId);
       }
     },
     [
       abortFaceScanAndReset,
-      buildCurrentSessionSnapshot,
+      applyRestoredSnapshotView,
       buildCurrentViewSnapshot,
-      expandedFolderPathsRef,
       onNotify,
       resetIngestViewState,
       revokeStoredObjectUrls,
@@ -1059,15 +468,319 @@ export function useFolderGallerySession({
       setFolderName,
       setItems,
       setLightboxItemId,
+      setOnlyHumanFaces,
       setOtherFiles,
       setSelectedIds,
     ]
   );
 
+  const loadFromDirectoryHandle = useCallback(
+    async (
+      handle: MinimalDirectoryHandle,
+      options?: {
+        preserveView?: LocalGalleryViewStateSnapshot | null;
+        persistHandle?: boolean;
+        silent?: boolean;
+      }
+    ) => {
+      const loadGen = ++ingestGenerationRef.current;
+      setIsReadingFolder(true);
+      setPendingReconnect(null);
+      try {
+        if (options?.persistHandle !== false) {
+          await saveLocalFolderHandle(handle);
+        }
+        activeHandleRef.current = handle;
+        setHasActiveHandle(true);
+        // Clear any stale legacy sample session entry when switching to a real folder
+        if (isSampleFolderRef.current) {
+          isSampleFolderRef.current = false;
+        }
+        deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGallerySession]);
+
+        const entries = await readDirectoryHandleEntries(handle, {
+          shouldAbort: () => ingestGenerationRef.current !== loadGen,
+        });
+        if (ingestGenerationRef.current !== loadGen) return;
+        await ingestFileList(entries, handle.name || 'Local Folder', {
+          preserveView: options?.preserveView,
+          isFromHandle: true,
+          silent: options?.silent,
+        });
+      } catch (err) {
+        if (ingestGenerationRef.current === loadGen) {
+          setIsReadingFolder(false);
+          onNotify?.(
+            err instanceof Error
+              ? `Could not read "${handle.name}": ${err.message}`
+              : `Could not read "${handle.name}" from disk.`
+          );
+        }
+      }
+    },
+    [ingestFileList, onNotify]
+  );
+
+  // On mount / refresh: reload straight from the saved filesystem handle (zero SQLite image caching).
+  useEffect(() => {
+    let cancelled = false;
+    const genId = ingestGenerationRef.current;
+
+    const hydrate = async () => {
+      try {
+        const [workspaceState, , savedHandle] = await Promise.all([
+          fetchWorkspaceStateFromSqlite(),
+          hydrateGalleryMetadataFromSqlite('local'),
+          loadLocalFolderHandle(),
+        ]);
+        if (cancelled || ingestGenerationRef.current !== genId) return;
+
+        // Do not clobber if the user already opened a folder while hydration was in flight.
+        if (
+          itemsRef.current.length > 0 ||
+          otherFilesRef.current.length > 0 ||
+          folderNameRef.current.trim().length > 0
+        ) {
+          hasHydratedSessionRef.current = true;
+          return;
+        }
+
+        const cachedViewSetting =
+          workspaceState?.settings?.[SQLITE_KV_KEYS.localGalleryViewState] ??
+          getCachedSqliteSetting(SQLITE_KV_KEYS.localGalleryViewState);
+        const cachedSessionSetting =
+          workspaceState?.settings?.[SQLITE_KV_KEYS.localGallerySession] ??
+          getCachedSqliteSetting(SQLITE_KV_KEYS.localGallerySession);
+
+        const savedView = sanitizeLocalGalleryViewStateSnapshot(cachedViewSetting);
+        const savedSession = sanitizeLocalGallerySessionSnapshot(cachedSessionSetting);
+        const isSampleFolder = Boolean(
+          savedSession &&
+            savedSession.folderName === SAMPLE_FOLDER_NAME &&
+            savedSession.items.length > 0
+        );
+
+        if (isSampleFolder && savedSession) {
+          const merged = mergeLocalGallerySessionWithView(savedSession, savedView);
+          const hydratedItems = hydrateItemsWithMetadata(merged.items, 'local');
+          const validIds = new Set(hydratedItems.map((it) => it.id));
+          isSampleFolderRef.current = true;
+          skipNextViewSaveRef.current = true;
+          hasHydratedSessionRef.current = true;
+          setFolderName(merged.folderName);
+          setItems(hydratedItems);
+          setOtherFiles(merged.otherFiles);
+          setFaceScanMap(merged.faceScanMap);
+          setActiveAlbumId(merged.activeAlbumId);
+          setOnlyHumanFaces(merged.onlyHumanFaces);
+          setSelectedIds(new Set(merged.selectedIds.filter((id) => validIds.has(id))));
+          setLightboxItemId(
+            merged.lightboxItemId && validIds.has(merged.lightboxItemId)
+              ? merged.lightboxItemId
+              : null
+          );
+          applyRestoredSnapshotView(merged);
+          return;
+        }
+
+        const permissionState = savedHandle
+          ? await queryHandleReadPermission(savedHandle)
+          : undefined;
+        if (cancelled || ingestGenerationRef.current !== genId) return;
+
+        const plan = resolveReloadRecoveryPlan({
+          hasSavedHandle: Boolean(savedHandle),
+          handleName: savedHandle?.name,
+          permissionState,
+          savedViewFolderName: savedView?.folderName,
+          isSampleFolder: false,
+        });
+
+        hasHydratedSessionRef.current = true;
+
+        if (plan.kind === 'auto-read' && savedHandle) {
+          await loadFromDirectoryHandle(savedHandle, {
+            preserveView: savedView,
+            persistHandle: false,
+            silent: false,
+          });
+          return;
+        }
+
+        if (savedView) {
+          skipNextViewSaveRef.current = true;
+          applyRestoredSnapshotView(savedView);
+          setActiveAlbumId(savedView.activeAlbumId);
+          setOnlyHumanFaces(savedView.onlyHumanFaces);
+        }
+
+        if (plan.kind === 'prompt-handle' && savedHandle) {
+          activeHandleRef.current = savedHandle;
+          setHasActiveHandle(true);
+          setPendingReconnect({
+            kind: 'handle',
+            folderName: plan.folderName,
+            handle: savedHandle,
+          });
+        } else if (plan.kind === 'repick') {
+          setPendingReconnect({
+            kind: 'repick',
+            folderName: plan.folderName,
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          hasHydratedSessionRef.current = true;
+        }
+      }
+    };
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    applyRestoredSnapshotView,
+    loadFromDirectoryHandle,
+    setActiveAlbumId,
+    setFaceScanMap,
+    setFolderName,
+    setItems,
+    setLightboxItemId,
+    setOnlyHumanFaces,
+    setOtherFiles,
+    setSelectedIds,
+  ]);
+
+  // Persist lightweight view state only (layout, sort, zoom, subfolder, active filters).
+  useEffect(() => {
+    if (!hasHydratedSessionRef.current) return;
+    if (skipNextViewSaveRef.current) {
+      skipNextViewSaveRef.current = false;
+      return;
+    }
+    const hasContent =
+      folderName.trim().length > 0 || items.length > 0 || otherFiles.length > 0;
+    if (!hasContent) return;
+
+    const viewSnap = buildCurrentViewSnapshot();
+    if (viewSnap) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, viewSnap, 90, 350);
+    }
+  }, [buildCurrentViewSnapshot, folderName, items.length, otherFiles.length, viewFields]);
+
+  // Keep sample exhibition JSON in sync (no real user folders are ever cached in SQLite).
+  useEffect(() => {
+    if (!hasHydratedSessionRef.current || !isSampleFolderRef.current) return;
+    if (items.length === 0) return;
+    const viewSnap = buildCurrentViewSnapshot({ folderName: SAMPLE_FOLDER_NAME });
+    const sampleSnap = sanitizeLocalGallerySessionSnapshot({
+      ...(viewSnap || {}),
+      folderName: SAMPLE_FOLDER_NAME,
+      backedByGalleryFiles: false,
+      items,
+      otherFiles,
+      faceScanMap,
+      savedAt: Date.now(),
+    });
+    if (sampleSnap) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, sampleSnap, 240, 800);
+    }
+  }, [buildCurrentViewSnapshot, faceScanMap, items, otherFiles]);
+
+  const handlePickFolder = useCallback(
+    async (fallbackClick: () => void) => {
+      if (!canUseDirectoryPicker()) {
+        fallbackClick();
+        return;
+      }
+      try {
+        const picker = (window as unknown as {
+          showDirectoryPicker: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<MinimalDirectoryHandle>;
+        }).showDirectoryPicker;
+        const handle = await picker({ mode: 'read' });
+        if (!handle) return;
+        await loadFromDirectoryHandle(handle, {
+          preserveView: null,
+          persistHandle: true,
+        });
+      } catch (err) {
+        if (isAbortError(err)) return;
+        if (shouldFallbackFromPickerError(err)) {
+          fallbackClick();
+          return;
+        }
+        onNotify?.(err instanceof Error ? err.message : 'Unable to open folder.');
+      }
+    },
+    [loadFromDirectoryHandle, onNotify]
+  );
+
+  const handleReconnectPendingFolder = useCallback(
+    async (fallbackClick: () => void) => {
+      if (!pendingReconnect) {
+        await handlePickFolder(fallbackClick);
+        return;
+      }
+      if (pendingReconnect.kind === 'repick') {
+        await handlePickFolder(fallbackClick);
+        return;
+      }
+      const permission = await requestHandleReadPermission(pendingReconnect.handle);
+      if (permission === 'granted') {
+        const savedView = sanitizeLocalGalleryViewStateSnapshot(
+          getCachedSqliteSetting(SQLITE_KV_KEYS.localGalleryViewState)
+        );
+        await loadFromDirectoryHandle(pendingReconnect.handle, {
+          preserveView: savedView,
+          persistHandle: false,
+        });
+      } else {
+        onNotify?.(
+          `Browser permission denied for "${pendingReconnect.folderName}". Pick the folder again to reopen it.`
+        );
+        setPendingReconnect({
+          kind: 'repick',
+          folderName: pendingReconnect.folderName,
+        });
+      }
+    },
+    [handlePickFolder, loadFromDirectoryHandle, onNotify, pendingReconnect]
+  );
+
+  const handleDismissPendingReconnect = useCallback(() => {
+    setPendingReconnect(null);
+    activeHandleRef.current = null;
+    setHasActiveHandle(false);
+    void clearLocalFolderHandle();
+    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGalleryViewState]);
+  }, []);
+
+  const handleReloadActiveFolder = useCallback(async () => {
+    const handle = activeHandleRef.current;
+    if (!handle) return;
+    const permission = await queryHandleReadPermission(handle);
+    const effectivePermission =
+      permission === 'granted' ? permission : await requestHandleReadPermission(handle);
+    if (effectivePermission !== 'granted') {
+      onNotify?.(`Permission needed to reload "${handle.name}" from disk.`);
+      return;
+    }
+    const viewSnap = buildCurrentViewSnapshot();
+    await loadFromDirectoryHandle(handle, {
+      preserveView: viewSnap,
+      persistHandle: false,
+    });
+  }, [buildCurrentViewSnapshot, loadFromDirectoryHandle, onNotify]);
+
   const handleFolderInputChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const fileList = e.target.files;
       if (!fileList || fileList.length === 0) return;
+      activeHandleRef.current = null;
+      setHasActiveHandle(false);
+      void clearLocalFolderHandle();
+      deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGallerySession]);
       const entries: DropFileWithPath[] = Array.from(fileList).map((file) => ({
         file,
         relativePath:
@@ -1083,6 +796,10 @@ export function useFolderGallerySession({
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const fileList = e.target.files;
       if (!fileList || fileList.length === 0) return;
+      activeHandleRef.current = null;
+      setHasActiveHandle(false);
+      void clearLocalFolderHandle();
+      deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGallerySession]);
       const entries: DropFileWithPath[] = Array.from(fileList).map((file) => ({
         file,
         relativePath: file.name,
@@ -1095,8 +812,11 @@ export function useFolderGallerySession({
 
   const handleLoadSampleFolder = useCallback(async () => {
     const genId = ++ingestGenerationRef.current;
-    isBackedByGalleryFilesRef.current = false;
-    isPersistingRef.current = false;
+    isSampleFolderRef.current = true;
+    activeHandleRef.current = null;
+    setHasActiveHandle(false);
+    setPendingReconnect(null);
+    void clearLocalFolderHandle();
     abortFaceScanAndReset();
     revokeStoredObjectUrls();
     setSelectedIds(new Set());
@@ -1115,7 +835,7 @@ export function useFolderGallerySession({
     const dayMs = 86_400_000;
     const sampleItems: FolderGalleryItem[] = SAMPLE_FOLDER_BLUEPRINT.map((bp, idx) => {
       const nestedFolder = nestedFolderMap[bp.subfolder] || bp.subfolder;
-      const rel = `Curated_Atelier/${nestedFolder}/${bp.filename}`;
+      const rel = `${SAMPLE_FOLDER_NAME}/${nestedFolder}/${bp.filename}`;
       const lastModified = now - bp.lastModifiedOffsetDays * dayMs;
       const signature = buildFolderFileSignature(rel, bp.sizeBytes, 1);
       const cachedMeta = getCachedThumbnailMeta(signature);
@@ -1151,7 +871,7 @@ export function useFolderGallerySession({
       {
         id: 'sample_other_1',
         filename: 'exhibition_notes.txt',
-        relativePath: 'Curated_Atelier/exhibition_notes.txt',
+        relativePath: `${SAMPLE_FOLDER_NAME}/exhibition_notes.txt`,
         subfolder: '',
         sizeBytes: noteBlob.size,
         lastModified: now - dayMs,
@@ -1162,7 +882,7 @@ export function useFolderGallerySession({
       {
         id: 'sample_other_2',
         filename: 'lighting_spec.md',
-        relativePath: 'Curated_Atelier/2026/lighting_spec.md',
+        relativePath: `${SAMPLE_FOLDER_NAME}/2026/lighting_spec.md`,
         subfolder: '2026',
         sizeBytes: specBlob.size,
         lastModified: now - 2 * dayMs,
@@ -1175,11 +895,11 @@ export function useFolderGallerySession({
     const hydratedSamples = hydrateItemsWithMetadata(sampleItems, 'local');
     const nextTree = buildFolderTree(
       hydratedSamples,
-      'Curated_Atelier',
+      SAMPLE_FOLDER_NAME,
       buildLocalFolderSeeds(sampleOtherFiles)
     );
     const defaultExpanded = getDefaultExpandedFolderPaths(nextTree, 2);
-    setFolderName('Curated_Atelier');
+    setFolderName(SAMPLE_FOLDER_NAME);
     setItems(hydratedSamples);
     setOtherFiles(sampleOtherFiles);
     setExpandedFolderPaths(defaultExpanded);
@@ -1189,7 +909,7 @@ export function useFolderGallerySession({
 
     const immediateExpandedArr = Array.from(defaultExpanded);
     const immediateViewSnap = sanitizeLocalGalleryViewStateSnapshot({
-      folderName: 'Curated_Atelier',
+      folderName: SAMPLE_FOLDER_NAME,
       browseMode: 'folders',
       currentFolderPath: '',
       includeNestedInFolder: false,
@@ -1218,7 +938,7 @@ export function useFolderGallerySession({
     });
     const immediateSessionSnap = sanitizeLocalGallerySessionSnapshot({
       ...(immediateViewSnap || {}),
-      folderName: 'Curated_Atelier',
+      folderName: SAMPLE_FOLDER_NAME,
       backedByGalleryFiles: false,
       items: hydratedSamples,
       otherFiles: sampleOtherFiles,
@@ -1232,62 +952,11 @@ export function useFolderGallerySession({
       saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, immediateSessionSnap, 0);
     }
 
-    const persistSamplePromise = (async () => {
-      const saved = await saveGalleryFolderFilesToSqlite(
-        [
-          {
-            id: 'sample_other_1',
-            file: noteBlob,
-            filename: 'exhibition_notes.txt',
-            relativePath: 'Curated_Atelier/exhibition_notes.txt',
-          },
-          {
-            id: 'sample_other_2',
-            file: specBlob,
-            filename: 'lighting_spec.md',
-            relativePath: 'Curated_Atelier/2026/lighting_spec.md',
-          },
-        ],
-        'Curated_Atelier',
-        true
-      );
-      if (ingestGenerationRef.current !== genId) return;
-      const urlMap = new Map((saved || []).map((entry) => [entry.id, entry.url]));
-      const durableOthers = sampleOtherFiles.map((of) => ({
-        ...of,
-        downloadUrl: urlMap.get(of.id) || of.downloadUrl,
-      }));
-      if (saved && saved.length > 0) {
-        setOtherFiles(durableOthers);
-      }
-      const snap = sanitizeLocalGallerySessionSnapshot({
-        ...(immediateViewSnap || {}),
-        folderName: 'Curated_Atelier',
-        backedByGalleryFiles: false,
-        items: hydratedSamples,
-        otherFiles: durableOthers,
-        faceScanMap: {},
-        savedAt: Date.now(),
-      });
-      if (immediateViewSnap) {
-        saveWorkspaceSettingToSqlite(
-          SQLITE_KV_KEYS.localGalleryViewState,
-          { ...immediateViewSnap, savedAt: Date.now() },
-          0
-        );
-      }
-      if (snap) {
-        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, snap, 0);
-      }
-    })();
-
     const uncached = sampleItems
       .filter((it) => !it.thumbnailUrl)
       .map((item) => ({ item }));
-    if (uncached.length > 0) {
-      await Promise.all([runThumbnailHydration(uncached, genId), persistSamplePromise]);
-    } else {
-      await persistSamplePromise;
+    if (uncached.length > 0 && ingestGenerationRef.current === genId) {
+      void runThumbnailHydration(uncached, genId);
     }
   }, [
     abortFaceScanAndReset,
@@ -1315,6 +984,27 @@ export function useFolderGallerySession({
 
       const dataItems = e.dataTransfer?.items;
       if (dataItems && dataItems.length > 0) {
+        // Prefer FileSystemDirectoryHandle when available so refreshing reloads straight from disk.
+        if (dataItems.length === 1) {
+          const single = dataItems[0] as DataTransferItem & {
+            getAsFileSystemHandle?: () => Promise<{ kind?: string; name?: string } | null>;
+          };
+          if (typeof single.getAsFileSystemHandle === 'function') {
+            try {
+              const handle = await single.getAsFileSystemHandle();
+              if (handle && handle.kind === 'directory') {
+                await loadFromDirectoryHandle(handle as MinimalDirectoryHandle, {
+                  preserveView: null,
+                  persistHandle: true,
+                });
+                return;
+              }
+            } catch {
+              // Fall through to standard entry scanning
+            }
+          }
+        }
+
         const collected: DropFileWithPath[] = [];
         let usedEntries = false;
         for (const dtItem of Array.from(dataItems)) {
@@ -1331,6 +1021,10 @@ export function useFolderGallerySession({
           }
         }
         if (usedEntries && collected.length > 0) {
+          activeHandleRef.current = null;
+          setHasActiveHandle(false);
+          void clearLocalFolderHandle();
+          deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGallerySession]);
           await ingestFileList(collected);
           return;
         }
@@ -1338,6 +1032,10 @@ export function useFolderGallerySession({
 
       const files = e.dataTransfer?.files;
       if (files && files.length > 0) {
+        activeHandleRef.current = null;
+        setHasActiveHandle(false);
+        void clearLocalFolderHandle();
+        deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGallerySession]);
         await ingestFileList(
           Array.from(files).map((file) => ({
             file,
@@ -1347,13 +1045,15 @@ export function useFolderGallerySession({
         );
       }
     },
-    [ingestFileList]
+    [ingestFileList, loadFromDirectoryHandle]
   );
 
   const resetGalleryUiState = useCallback(() => {
     ingestGenerationRef.current += 1;
-    isBackedByGalleryFilesRef.current = false;
-    isPersistingRef.current = false;
+    isSampleFolderRef.current = false;
+    activeHandleRef.current = null;
+    setHasActiveHandle(false);
+    setPendingReconnect(null);
     abortFaceScanAndReset();
     revokeStoredObjectUrls();
     setItems([]);
@@ -1363,6 +1063,7 @@ export function useFolderGallerySession({
     setLightboxItemId(null);
     setActiveAlbumId(null);
     resetIngestViewState(true);
+    void clearLocalFolderHandle();
     deleteWorkspaceSettingsFromSqlite([
       SQLITE_KV_KEYS.localGallerySession,
       SQLITE_KV_KEYS.localGalleryViewState,
@@ -1399,6 +1100,12 @@ export function useFolderGallerySession({
     isReadingFolder,
     isDragActive,
     setIsDragActive,
+    pendingReconnect,
+    hasActiveHandle,
+    handlePickFolder,
+    handleReconnectPendingFolder,
+    handleDismissPendingReconnect,
+    handleReloadActiveFolder,
     handleFolderInputChange,
     handleFilesInputChange,
     handleLoadSampleFolder,

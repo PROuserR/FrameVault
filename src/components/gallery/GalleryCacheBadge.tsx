@@ -60,11 +60,10 @@ export const GalleryCacheBadge: React.FC<GalleryCacheBadgeProps> = ({ onNotify }
   };
 
   const hasFiles = Boolean(stats && stats.fileCount > 0);
-  const labelText = !stats
-    ? 'Cache —'
-    : stats.fileCount === 0
-      ? '0 cached'
-      : `${stats.fileCount} ${stats.fileCount === 1 ? 'file' : 'files'} · ${formatBytesCompact(stats.totalBytes)}`;
+  if (!hasFiles || !stats) {
+    return null;
+  }
+  const labelText = `${stats.fileCount} ${stats.fileCount === 1 ? 'file' : 'files'} · ${formatBytesCompact(stats.totalBytes)}`;
 
   return (
     <div
