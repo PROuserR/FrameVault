@@ -20,6 +20,7 @@ import {
   FolderInput,
   Wand2,
   Cloud,
+  Settings2,
 } from 'lucide-react';
 import {
   CAPTION_STYLES,
@@ -62,6 +63,23 @@ import {
   saveWorkspaceSettingToSqlite,
   uploadStudioAssetsToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
+import { ChatGeneratedImageCard } from '@/components/assistant/ChatGeneratedImageCard';
+import { ChatComfyPopover } from '@/components/assistant/ChatComfyPopover';
+import { useComfyChatImageGenerator } from '@/hooks/useComfyChatImageGenerator';
+import {
+  CHAT_ASPECT_RATIO_OPTIONS,
+  getComfyChatModeLabel,
+  parseChatImageCommand,
+  stripSlashImagePrefix,
+  type ChatGeneratedImageItem,
+  type ChatImageCommand,
+} from '@/utils/assistant/chatImageGenLogic';
+import { extractAssistantTaskPlanFromText } from '@/utils/assistant/assistantTaskRunner';
+
+interface GemmaDisplayChatTurn extends GemmaChatTurn {
+  id?: string;
+  generatedImages?: ChatGeneratedImageItem[];
+}
 
 interface GemmaStudioProps {
   seededScrapedImages?: ScrapedImage[];
@@ -333,7 +351,7 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
   );
 
   // --- Multimodal Chat State ---
-  const [chatMessages, setChatMessages] = useState<GemmaChatTurn[]>([]);
+  const [chatMessages, setChatMessages] = useState<GemmaDisplayChatTurn[]>([]);
   const [chatInput, setChatInput] = useState<string>('');
   const [chatAttachments, setChatAttachments] = useState<GemmaImageAttachment[]>([]);
   const [isChatStreaming, setIsChatStreaming] = useState<boolean>(false);
@@ -341,6 +359,17 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
   const [chatStatusText, setChatStatusText] = useState<string>('');
   const [chatError, setChatError] = useState<string | null>(null);
   const [isChatDragging, setIsChatDragging] = useState<boolean>(false);
+  const [imageModeEnabled, setImageModeEnabled] = useState<boolean>(false);
+  const [showComfyPopover, setShowComfyPopover] = useState<boolean>(false);
+
+  const {
+    comfySettings,
+    setComfySettings,
+    aspectRatio: comfyAspectRatio,
+    setAspectRatio: setComfyAspectRatio,
+    cancelItem: cancelComfyItem,
+    startGeneration: startComfyGeneration,
+  } = useComfyChatImageGenerator();
 
   // --- Batch Auto-Captioner State ---
   const [captionSourceMode, setCaptionSourceMode] = useState<CaptionSourceMode>('select');
@@ -506,7 +535,11 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
     const snap = sanitizeAssistantSessionSnapshot({
       subMode,
       chatInput,
-      chatMessages,
+      chatMessages: chatMessages.map(({ role, text, images }) => ({
+        role,
+        text,
+        ...(images ? { images } : {}),
+      })),
       captionSourceMode,
       selectedCaptionItems: selectedCaptionItems.map((it) => ({
         id: it.id,
@@ -652,12 +685,53 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
     }
   };
 
+  const lastGeneratedImage = useMemo(() => {
+    for (let i = chatMessages.length - 1; i >= 0; i--) {
+      const list = chatMessages[i].generatedImages;
+      if (!list) continue;
+      for (let j = list.length - 1; j >= 0; j--) {
+        if (list[j].status === 'done' && list[j].dataUrl) return list[j];
+      }
+    }
+    return null;
+  }, [chatMessages]);
+
+  const updateGeneratedImageOnTurn = useCallback(
+    (turnId: string, itemId: string, patch: Partial<ChatGeneratedImageItem>) => {
+      setChatMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== turnId) return m;
+          const existing = m.generatedImages || [];
+          const found = existing.some((it) => it.id === itemId);
+          const next = found
+            ? existing.map((it) => (it.id === itemId ? { ...it, ...patch } : it))
+            : [...existing, patch as ChatGeneratedImageItem];
+          return { ...m, generatedImages: next };
+        })
+      );
+    },
+    []
+  );
+
+  const runStudioComfyImage = useCallback(
+    (turnId: string, itemId: string, command: ChatImageCommand, referenceDataUrl?: string) => {
+      void startComfyGeneration({
+        itemId,
+        command,
+        referenceDataUrl,
+        onUpdate: (patch) => updateGeneratedImageOnTurn(turnId, itemId, patch),
+      });
+    },
+    [startComfyGeneration, updateGeneratedImageOnTurn]
+  );
+
   const handleSendChat = async (overridePrompt?: string) => {
     const promptText = (overridePrompt ?? chatInput).trim();
     if (isChatStreaming || (!promptText && chatAttachments.length === 0)) return;
 
     const outgoingImages = [...chatAttachments];
-    const userTurn: GemmaChatTurn = {
+    const userTurn: GemmaDisplayChatTurn = {
+      id: `g-u-${Date.now()}`,
       role: 'user',
       text:
         promptText ||
@@ -667,12 +741,68 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
       images: outgoingImages.length > 0 ? outgoingImages : undefined,
     };
 
+    const llmHistory: GemmaChatTurn[] = chatMessages.map(({ role, text, images }) => ({
+      role,
+      text,
+      ...(images ? { images } : {}),
+    }));
+
     const nextHistory = [...chatMessages, userTurn];
     setChatMessages(nextHistory);
     if (overridePrompt === undefined) setChatInput('');
     setChatAttachments([]);
     setChatError(null);
     setStreamingAssistantText('');
+
+    const slashCmd = stripSlashImagePrefix(userTurn.text);
+    const imageCmd =
+      slashCmd.matched || imageModeEnabled
+        ? parseChatImageCommand(userTurn.text, {
+            forceImageMode: imageModeEnabled,
+            hasAttachment: outgoingImages.length > 0,
+            hasPreviousGeneratedImage: Boolean(lastGeneratedImage),
+            lastGeneratedPrompt: lastGeneratedImage?.rawPrompt || lastGeneratedImage?.prompt,
+            lastGeneratedAspectRatio: lastGeneratedImage?.aspectRatio,
+            defaultAspectRatio: comfyAspectRatio,
+          })
+        : parseChatImageCommand(userTurn.text, {
+            forceImageMode: false,
+            hasAttachment: outgoingImages.length > 0,
+            hasPreviousGeneratedImage: Boolean(lastGeneratedImage),
+            lastGeneratedPrompt: lastGeneratedImage?.rawPrompt || lastGeneratedImage?.prompt,
+            lastGeneratedAspectRatio: lastGeneratedImage?.aspectRatio,
+            defaultAspectRatio: comfyAspectRatio,
+          });
+
+    if (imageCmd) {
+      const turnId = `g-a-${Date.now()}`;
+      const itemId = `studio-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const refDataUrl =
+        imageCmd.useReference === 'attachment'
+          ? outgoingImages[0]?.dataUrl
+          : imageCmd.useReference === 'last-generated'
+            ? lastGeneratedImage?.dataUrl
+            : undefined;
+      const leadText =
+        imageCmd.kind === 'edit'
+          ? `Editing via **ComfyUI** (${imageCmd.aspectRatio}) — *${imageCmd.prompt.slice(0, 120)}${imageCmd.prompt.length > 120 ? '…' : ''}*`
+          : imageCmd.kind === 'regenerate'
+            ? `Generating a new variation via **ComfyUI** (${imageCmd.aspectRatio}):`
+            : `Generating via **ComfyUI** (${imageCmd.aspectRatio}) — *${imageCmd.prompt.slice(0, 120)}${imageCmd.prompt.length > 120 ? '…' : ''}*`;
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: turnId,
+          role: 'assistant',
+          text: leadText,
+          generatedImages: [],
+        },
+      ]);
+      runStudioComfyImage(turnId, itemId, imageCmd, refDataUrl);
+      return;
+    }
+
     setChatStatusText(
       llmSettings.provider === 'builtin'
         ? 'Starting Gemma 4 E2B...'
@@ -693,7 +823,7 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
           body: JSON.stringify({
             action: 'chat',
             model: llmSettings.model,
-            history: chatMessages,
+            history: llmHistory,
             userText: userTurn.text,
             userImages: outgoingImages,
             systemPrompt: llmSettings.systemPrompt,
@@ -723,7 +853,7 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
         });
       } else if (usesCustomEndpointLlm(llmSettings.provider)) {
         const result = await runCustomLlmChatTurn(llmSettings, {
-          history: chatMessages,
+          history: llmHistory,
           userText: userTurn.text,
           userImages: outgoingImages,
           signal: controller.signal,
@@ -741,7 +871,7 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            history: chatMessages,
+            history: llmHistory,
             userText: userTurn.text,
             userImages: outgoingImages,
           }),
@@ -771,10 +901,39 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
       }
 
       if (assembledReply.trim()) {
+        const parsedPlan = extractAssistantTaskPlanFromText(assembledReply.trim());
+        const turnId = `g-a-${Date.now()}`;
+        const genActs = parsedPlan.actions.filter((a) => a.type === 'generate_image');
         setChatMessages((prev) => [
           ...prev,
-          { role: 'assistant', text: assembledReply.trim() },
+          {
+            id: turnId,
+            role: 'assistant',
+            text: parsedPlan.cleanText || assembledReply.trim(),
+            ...(genActs.length > 0 ? { generatedImages: [] } : {}),
+          },
         ]);
+        for (const genAct of genActs) {
+          if (genAct.type !== 'generate_image') continue;
+          const itemId = `studio-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const useRef = genAct.mode === 'img2img' && Boolean(outgoingImages[0]?.dataUrl);
+          runStudioComfyImage(
+            turnId,
+            itemId,
+            {
+              kind: useRef ? 'edit' : 'generate',
+              prompt: genAct.prompt,
+              negativePrompt: genAct.negativePrompt,
+              aspectRatio: genAct.aspectRatio || comfyAspectRatio,
+              styleIds: genAct.styleIds || [],
+              intensity: genAct.intensity || 'balanced',
+              mode: useRef ? 'img2img' : 'txt2img',
+              useReference: useRef ? 'attachment' : 'none',
+              followUp: genAct.followUp || 'stay',
+            },
+            useRef ? outgoingImages[0]?.dataUrl : undefined
+          );
+        }
       }
       if (llmSettings.provider === 'builtin') {
         refreshRuntimeStatus();
@@ -1552,10 +1711,11 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
                 <>
                   {chatMessages.map((msg, idx) => {
                     const isUser = msg.role === 'user';
+                    const turnId = msg.id || `turn-${idx}`;
                     return (
                       <div
-                        key={idx}
-                        className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                        key={turnId}
+                        className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-2`}
                       >
                         <div
                           className={`max-w-[90%] sm:max-w-[82%] rounded-xl px-4 py-3 text-xs sm:text-sm leading-relaxed border ${
@@ -1582,6 +1742,69 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
                           )}
                           <FormattedChatText text={msg.text} />
                         </div>
+
+                        {msg.generatedImages && msg.generatedImages.length > 0 && (
+                          <div className="space-y-2 w-full max-w-[90%] sm:max-w-[82%]">
+                            {msg.generatedImages.map((imgItem) => (
+                              <ChatGeneratedImageCard
+                                key={imgItem.id}
+                                item={imgItem}
+                                onCancel={cancelComfyItem}
+                                onRetry={(it) => {
+                                  runStudioComfyImage(
+                                    turnId,
+                                    it.id,
+                                    {
+                                      kind: it.mode === 'img2img' ? 'edit' : 'generate',
+                                      prompt: it.rawPrompt || it.prompt,
+                                      negativePrompt: it.negativePrompt,
+                                      aspectRatio: it.aspectRatio,
+                                      styleIds: it.styleIds || [],
+                                      intensity: 'balanced',
+                                      mode: it.mode,
+                                      useReference: it.referenceDataUrl ? 'attachment' : 'none',
+                                      followUp: it.followUp || 'stay',
+                                    },
+                                    it.referenceDataUrl
+                                  );
+                                }}
+                                onRegenerate={(it) => {
+                                  const newItemId = `studio-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                                  runStudioComfyImage(
+                                    turnId,
+                                    newItemId,
+                                    {
+                                      kind: it.mode === 'img2img' ? 'edit' : 'regenerate',
+                                      prompt: it.rawPrompt || it.prompt,
+                                      negativePrompt: it.negativePrompt,
+                                      aspectRatio: it.aspectRatio,
+                                      styleIds: it.styleIds || [],
+                                      intensity: 'balanced',
+                                      mode: it.mode,
+                                      useReference: it.referenceDataUrl ? 'attachment' : 'none',
+                                      followUp: 'stay',
+                                    },
+                                    it.referenceDataUrl
+                                  );
+                                }}
+                                onEdit={(it) => {
+                                  if (!it.dataUrl) return;
+                                  setChatAttachments([
+                                    {
+                                      id: `edit-ref-${Date.now()}`,
+                                      filename: 'generated-ref.png',
+                                      dataUrl: it.dataUrl,
+                                    },
+                                  ]);
+                                  setComfyAspectRatio(it.aspectRatio);
+                                  setImageModeEnabled(true);
+                                  setChatInput('');
+                                }}
+                                onOpenSettings={() => setShowComfyPopover(true)}
+                              />
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1658,6 +1881,43 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
                 </div>
               )}
 
+              {showComfyPopover && (
+                <div className="mb-3">
+                  <ChatComfyPopover
+                    settings={comfySettings}
+                    aspectRatio={comfyAspectRatio}
+                    onAspectRatioChange={setComfyAspectRatio}
+                    onSettingsChange={setComfySettings}
+                    onClose={() => setShowComfyPopover(false)}
+                  />
+                </div>
+              )}
+
+              {imageModeEnabled && !showComfyPopover && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-blue-500/8 border border-blue-500/25">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>ComfyUI Image Mode ({getComfyChatModeLabel(comfySettings)})</span>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {CHAT_ASPECT_RATIO_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setComfyAspectRatio(opt.value)}
+                        className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold cursor-pointer ${
+                          comfyAspectRatio === opt.value
+                            ? 'bg-blue-600 text-white'
+                            : 'text-blue-700/80 dark:text-blue-300/80 hover:bg-blue-500/15'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <input
                   ref={chatFileInputRef}
@@ -1670,7 +1930,7 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
                     e.target.value = '';
                   }}
                 />
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => chatFileInputRef.current?.click()}
@@ -1679,14 +1939,48 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
                     title="Attach up to 6 images to this message"
                   >
                     <ImagePlus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                    <span>Add Images ({chatAttachments.length}/6)</span>
+                    <span>Images ({chatAttachments.length}/6)</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="studio-imagine-toggle"
+                    aria-pressed={imageModeEnabled}
+                    onClick={() => setImageModeEnabled((v) => !v)}
+                    title="Toggle inline ComfyUI Image Generation mode"
+                    className={`flex items-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      imageModeEnabled
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-[#EEEEEC] dark:bg-[#18181D] border-[#E2E2DF] dark:border-white/[0.08] text-zinc-700 dark:text-zinc-200 hover:border-blue-500'
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Create</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={showComfyPopover}
+                    onClick={() => setShowComfyPopover((v) => !v)}
+                    title={`ComfyUI API: ${comfySettings.baseUrl}`}
+                    className={`p-2.5 rounded-lg border transition-colors cursor-pointer ${
+                      showComfyPopover
+                        ? 'bg-blue-600 border-blue-600 text-white'
+                        : 'bg-[#EEEEEC] dark:bg-[#18181D] border-[#E2E2DF] dark:border-white/[0.08] text-zinc-600 dark:text-zinc-300 hover:border-blue-500'
+                    }`}
+                  >
+                    <Settings2 className="w-4 h-4" />
                   </button>
                 </div>
 
                 <input
                   type="text"
                   aria-label="Message AI vision model"
-                  placeholder={`Ask ${isCustomProvider ? llmSettings.model || 'your LLM' : 'Gemma 4'} to describe, compare, or analyze attached images...`}
+                  placeholder={
+                    imageModeEnabled
+                      ? chatAttachments.length > 0
+                        ? 'Describe how to edit this image via ComfyUI...'
+                        : 'Describe the image to create via ComfyUI...'
+                      : `Ask anything, type /image prompt, or attach images...`
+                  }
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={(e) => {

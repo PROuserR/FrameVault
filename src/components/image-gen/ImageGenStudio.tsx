@@ -2036,8 +2036,9 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     usedSeed: number,
     usedMode: ImageGenGenerationMode
   ) => {
+    let computedNext: PromptHistoryEntry[] = [];
     setPromptHistory((prev) => {
-      const next = pushPromptHistoryEntry(prev, {
+      computedNext = pushPromptHistoryEntry(prev, {
         prompt: rawPromptValue,
         negativePrompt: negPromptValue,
         styleIds: styleIdsValue,
@@ -2046,9 +2047,9 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         mode: usedMode,
         backend: settings.backend,
       });
-      writePromptHistory(window.localStorage, next);
-      return next;
+      return computedNext;
     });
+    writePromptHistory(window.localStorage, computedNext);
   };
 
   const executeSingleGenRequest = async (payload: {
@@ -3315,6 +3316,8 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             compiledPrompt={compiledPrompt}
             handleApplyCompiledPromptToBox={handleApplyCompiledPromptToBox}
           />
+            </>
+          )}
 
           <SamplingParametersSection
             uiMode={uiMode}
@@ -3479,8 +3482,6 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
               </button>
             )}
           </div>
-            </>
-          )}
         </div>
 
         {/* Right Canvas & Session History OR Automated Workflow Contact Sheet */}

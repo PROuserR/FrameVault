@@ -17,7 +17,9 @@ import {
   Maximize2,
   Minimize2,
   Send,
+  Settings2,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Wand2,
@@ -61,6 +63,18 @@ import {
   type AssistantTaskStepResult,
 } from '@/utils/assistant/assistantTaskRunner';
 import { AssistantTaskCard } from '@/components/assistant/AssistantTaskCard';
+import { ChatGeneratedImageCard } from '@/components/assistant/ChatGeneratedImageCard';
+import { ChatComfyPopover } from '@/components/assistant/ChatComfyPopover';
+import { useComfyChatImageGenerator } from '@/hooks/useComfyChatImageGenerator';
+import {
+  CHAT_ASPECT_RATIO_OPTIONS,
+  buildChatImageArtifactPreview,
+  getComfyChatModeLabel,
+  parseChatImageCommand,
+  stripSlashImagePrefix,
+  type ChatGeneratedImageItem,
+  type ChatImageCommand,
+} from '@/utils/assistant/chatImageGenLogic';
 
 export interface AssistantActionExecutionContext {
   attachmentDataUrl?: string;
@@ -129,6 +143,7 @@ interface AssistantDisplayMessage extends GemmaChatTurn {
   sourceAttachmentDataUrl?: string;
   taskSteps?: AssistantTaskStepResult[];
   taskRunning?: boolean;
+  generatedImages?: ChatGeneratedImageItem[];
 }
 
 async function consumeNdjsonStream(
@@ -343,6 +358,17 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [showDirectory, setShowDirectory] = useState<boolean>(false);
   const [automateEnabled, setAutomateEnabled] = useState<boolean>(true);
+  const [imageModeEnabled, setImageModeEnabled] = useState<boolean>(false);
+  const [showComfyPopover, setShowComfyPopover] = useState<boolean>(false);
+
+  const {
+    comfySettings,
+    setComfySettings,
+    aspectRatio: comfyAspectRatio,
+    setAspectRatio: setComfyAspectRatio,
+    cancelItem: cancelComfyItem,
+    startGeneration: startComfyGeneration,
+  } = useComfyChatImageGenerator();
 
   const abortRef = useRef<AbortController | null>(null);
   const taskAbortRef = useRef<AbortController | null>(null);
@@ -517,6 +543,128 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
     }
   };
 
+  const lastGeneratedImage = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const list = messages[i].generatedImages;
+      if (!list) continue;
+      for (let j = list.length - 1; j >= 0; j--) {
+        if (list[j].status === 'done' && list[j].dataUrl) return list[j];
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const updateGeneratedImageOnMessage = useCallback(
+    (messageId: string, itemId: string, patch: Partial<ChatGeneratedImageItem>) => {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          const existing = m.generatedImages || [];
+          const found = existing.some((it) => it.id === itemId);
+          const next = found
+            ? existing.map((it) => (it.id === itemId ? { ...it, ...patch } : it))
+            : [...existing, patch as ChatGeneratedImageItem];
+          return { ...m, generatedImages: next };
+        })
+      );
+    },
+    []
+  );
+
+  const runInlineComfyImage = useCallback(
+    async (options: {
+      messageId: string;
+      itemId: string;
+      command: ChatImageCommand;
+      referenceDataUrl?: string;
+    }) => {
+      const completed = await startComfyGeneration({
+        itemId: options.itemId,
+        command: options.command,
+        referenceDataUrl: options.referenceDataUrl,
+        onUpdate: (patch) =>
+          updateGeneratedImageOnMessage(options.messageId, options.itemId, patch),
+      });
+      if (completed && options.command.followUp !== 'stay' && onRouteArtifact) {
+        const preview = buildChatImageArtifactPreview(completed);
+        if (preview) {
+          const target =
+            options.command.followUp === 'gif'
+              ? 'gif'
+              : options.command.followUp === 'tray' || options.command.followUp === 'classifier'
+                ? 'generate'
+                : 'editor';
+          onRouteArtifact(preview, target);
+        }
+      }
+      return completed;
+    },
+    [startComfyGeneration, updateGeneratedImageOnMessage, onRouteArtifact]
+  );
+
+  const handleRegenerateImage = useCallback(
+    (msgId: string, item: ChatGeneratedImageItem) => {
+      const newItemId = `chat-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const cmd: ChatImageCommand = {
+        kind: item.mode === 'img2img' ? 'edit' : 'regenerate',
+        prompt: item.rawPrompt || item.prompt,
+        negativePrompt: item.negativePrompt,
+        aspectRatio: item.aspectRatio,
+        styleIds: item.styleIds || [],
+        intensity: 'balanced',
+        mode: item.mode,
+        useReference: item.referenceDataUrl ? 'attachment' : 'none',
+        followUp: 'stay',
+      };
+      void runInlineComfyImage({
+        messageId: msgId,
+        itemId: newItemId,
+        command: cmd,
+        referenceDataUrl: item.referenceDataUrl,
+      });
+    },
+    [runInlineComfyImage]
+  );
+
+  const handleRetryImage = useCallback(
+    (msgId: string, item: ChatGeneratedImageItem) => {
+      const cmd: ChatImageCommand = {
+        kind: item.mode === 'img2img' ? 'edit' : 'generate',
+        prompt: item.rawPrompt || item.prompt,
+        negativePrompt: item.negativePrompt,
+        aspectRatio: item.aspectRatio,
+        styleIds: item.styleIds || [],
+        intensity: 'balanced',
+        mode: item.mode,
+        useReference: item.referenceDataUrl ? 'attachment' : 'none',
+        followUp: item.followUp || 'stay',
+      };
+      void runInlineComfyImage({
+        messageId: msgId,
+        itemId: item.id,
+        command: cmd,
+        referenceDataUrl: item.referenceDataUrl,
+      });
+    },
+    [runInlineComfyImage]
+  );
+
+  const handleEditGeneratedImage = useCallback((item: ChatGeneratedImageItem) => {
+    if (!item.dataUrl) return;
+    setAttachments([
+      {
+        id: `edit-ref-${Date.now()}`,
+        filename: 'generated-ref.png',
+        dataUrl: item.dataUrl,
+      },
+    ]);
+    setComfyAspectRatio(item.aspectRatio);
+    setImageModeEnabled(true);
+    setInput('');
+    setErrorMsg(null);
+    setTimeout(() => inputRef.current?.focus(), 60);
+  }, [setComfyAspectRatio]);
+
   const handleSend = useCallback(
     async (overridePrompt?: string) => {
       if (isStreaming) return;
@@ -660,12 +808,64 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
         );
       };
 
+      const slashCmd = stripSlashImagePrefix(userText);
+      const imageCmd =
+        slashCmd.matched || imageModeEnabled || automateEnabled
+          ? parseChatImageCommand(userText, {
+              forceImageMode: imageModeEnabled,
+              hasAttachment: outgoingImages.length > 0,
+              hasPreviousGeneratedImage: Boolean(lastGeneratedImage),
+              lastGeneratedPrompt: lastGeneratedImage?.rawPrompt || lastGeneratedImage?.prompt,
+              lastGeneratedAspectRatio: lastGeneratedImage?.aspectRatio,
+              defaultAspectRatio: comfyAspectRatio,
+            })
+          : null;
+
+      // Direct inline ComfyUI image generation / edit — stays right inside the chat like Gemini & ChatGPT
+      if (imageCmd) {
+        const assistantId = `msg-${Date.now()}-a`;
+        const itemId = `chat-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const refDataUrl =
+          imageCmd.useReference === 'attachment'
+            ? outgoingImages[0]?.dataUrl
+            : imageCmd.useReference === 'last-generated'
+              ? lastGeneratedImage?.dataUrl
+              : undefined;
+
+        const leadText =
+          imageCmd.kind === 'edit'
+            ? `Editing with **ComfyUI** (${imageCmd.aspectRatio}) — *${imageCmd.prompt.slice(0, 110)}${imageCmd.prompt.length > 110 ? '…' : ''}*`
+            : imageCmd.kind === 'regenerate'
+              ? `Generating a new variation with **ComfyUI** (${imageCmd.aspectRatio}):`
+              : `Generating via **ComfyUI** (${imageCmd.aspectRatio}) — *${imageCmd.prompt.slice(0, 110)}${imageCmd.prompt.length > 110 ? '…' : ''}*`;
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: assistantId,
+            role: 'assistant',
+            text: leadText,
+            sourceLabel: `ComfyUI · ${getComfyChatModeLabel(comfySettings)}`,
+            userPromptContext: userText,
+            sourceAttachmentDataUrl: refDataUrl,
+            generatedImages: [],
+          },
+        ]);
+        void runInlineComfyImage({
+          messageId: assistantId,
+          itemId,
+          command: imageCmd,
+          referenceDataUrl: refDataUrl,
+        });
+        return;
+      }
+
       const offlinePlan =
         automateEnabled && onExecuteAppAction
           ? parseOfflineAutomationCommand(userText, { hasAttachment: outgoingImages.length > 0 })
           : null;
 
-      // Instant automation execution when user gives an explicit app task or AI Image Gen command
+      // Instant automation execution when user gives an explicit app task command
       if (offlinePlan && offlinePlan.actions.length > 0) {
         const assistantId = `msg-${Date.now()}-a`;
         setMessages((prev) => [
@@ -847,8 +1047,37 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               sourceAttachmentDataUrl: outgoingImages[0]?.dataUrl,
             },
           ]);
-          if (automateEnabled && onExecuteAppAction && parsedPlan.actions.length > 0) {
-            void executeTaskPlan(assistantId, parsedPlan.actions, outgoingImages[0]?.dataUrl);
+          const inlineGenActions = parsedPlan.actions.filter(
+            (a): a is Extract<AssistantTaskAction, { type: 'generate_image' }> =>
+              a.type === 'generate_image'
+          );
+          const otherActions = parsedPlan.actions.filter((a) => a.type !== 'generate_image');
+
+          if (inlineGenActions.length > 0) {
+            for (const genAct of inlineGenActions) {
+              const itemId = `chat-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              const useRef = genAct.mode === 'img2img' && Boolean(outgoingImages[0]?.dataUrl);
+              void runInlineComfyImage({
+                messageId: assistantId,
+                itemId,
+                command: {
+                  kind: useRef ? 'edit' : 'generate',
+                  prompt: genAct.prompt,
+                  negativePrompt: genAct.negativePrompt,
+                  aspectRatio: genAct.aspectRatio || comfyAspectRatio,
+                  styleIds: genAct.styleIds || [],
+                  intensity: genAct.intensity || 'balanced',
+                  mode: useRef ? 'img2img' : 'txt2img',
+                  useReference: useRef ? 'attachment' : 'none',
+                  followUp: genAct.followUp || 'stay',
+                },
+                referenceDataUrl: useRef ? outgoingImages[0]?.dataUrl : undefined,
+              });
+            }
+          }
+
+          if (automateEnabled && onExecuteAppAction && otherActions.length > 0) {
+            void executeTaskPlan(assistantId, otherActions, outgoingImages[0]?.dataUrl);
           }
         } else {
           setErrorMsg('The AI model returned an empty response. Please try again.');
@@ -904,6 +1133,11 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
       llmSettings,
       onlineGeminiReady,
       automateEnabled,
+      imageModeEnabled,
+      lastGeneratedImage,
+      comfyAspectRatio,
+      comfySettings,
+      runInlineComfyImage,
       onExecuteAppAction,
     ]
   );
@@ -1220,9 +1454,11 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 messages.map((msg) => {
                   const isUser = msg.role === 'user';
                   const isTaskAuto = msg.sourceLabel === 'Task Automation';
+                  const isComfyGenMsg = Boolean(msg.generatedImages && msg.generatedImages.length > 0);
                   const canSendToImageGen =
                     !isUser &&
                     !isTaskAuto &&
+                    !isComfyGenMsg &&
                     msg.sourceLabel !== 'App Guide' &&
                     Boolean(onSendPromptToImageGen);
                   const navActions =
@@ -1264,6 +1500,29 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                           </div>
                         )}
                       </div>
+
+                      {msg.generatedImages && msg.generatedImages.length > 0 && (
+                        <div className="space-y-2 w-full">
+                          {msg.generatedImages.map((imgItem) => (
+                            <ChatGeneratedImageCard
+                              key={imgItem.id}
+                              item={imgItem}
+                              compact
+                              onCancel={cancelComfyItem}
+                              onRetry={(it) => handleRetryImage(msg.id, it)}
+                              onRegenerate={(it) => handleRegenerateImage(msg.id, it)}
+                              onEdit={handleEditGeneratedImage}
+                              onOpenSettings={() => setShowComfyPopover(true)}
+                              onOpenArtifactStudio={(artifact, target) => {
+                                onRouteArtifact?.(artifact, target);
+                                if (typeof window !== 'undefined' && window.innerWidth < 640) {
+                                  onOpenChange(false);
+                                }
+                              }}
+                            />
+                          ))}
+                        </div>
+                      )}
 
                       {msg.taskSteps && msg.taskSteps.length > 0 && (
                         <AssistantTaskCard
@@ -1357,6 +1616,46 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
 
             {/* Composer Footer */}
             <div className="p-3 border-t border-[#E2E2DF] dark:border-white/[0.08] bg-white/80 dark:bg-[#111114]/80 space-y-2">
+              {showComfyPopover && (
+                <ChatComfyPopover
+                  settings={comfySettings}
+                  aspectRatio={comfyAspectRatio}
+                  onAspectRatioChange={setComfyAspectRatio}
+                  onSettingsChange={setComfySettings}
+                  onClose={() => setShowComfyPopover(false)}
+                />
+              )}
+
+              {imageModeEnabled && !showComfyPopover && (
+                <div
+                  data-testid="assistant-image-mode-bar"
+                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-blue-500/8 border border-blue-500/25"
+                >
+                  <div className="flex items-center gap-1 min-w-0">
+                    <Sparkles className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="text-[10.5px] font-semibold text-blue-700 dark:text-blue-300 truncate">
+                      ComfyUI Image Mode
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {CHAT_ASPECT_RATIO_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setComfyAspectRatio(opt.value)}
+                        className={`px-1.5 py-0.5 rounded font-mono text-[9.5px] font-semibold cursor-pointer ${
+                          comfyAspectRatio === opt.value
+                            ? 'bg-blue-600 text-white'
+                            : 'text-blue-700/80 dark:text-blue-300/80 hover:bg-blue-500/15'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {attachments.length > 0 && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                   {attachments.map((att) => (
@@ -1418,8 +1717,25 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                   <ClipboardPaste className="w-4 h-4" />
                 </button>
 
+                <button
+                  type="button"
+                  data-testid="assistant-imagine-toggle"
+                  aria-pressed={imageModeEnabled}
+                  aria-label="Toggle ComfyUI Image Generation mode"
+                  title="Create or edit images inline via ComfyUI"
+                  onClick={() => setImageModeEnabled((v) => !v)}
+                  className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                    imageModeEnabled
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-[#64646D] dark:text-[#8E909C] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-black/5 dark:hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                </button>
+
                 <textarea
                   ref={inputRef}
+                  data-testid="assistant-chat-input"
                   rows={1}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
@@ -1444,7 +1760,13 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                       void handleAttachFiles(imgFiles);
                     }
                   }}
-                  placeholder="Ask anything or paste a photo..."
+                  placeholder={
+                    imageModeEnabled
+                      ? attachments.length > 0
+                        ? 'Describe how to edit this image...'
+                        : 'Describe the image to create via ComfyUI...'
+                      : 'Ask anything, /image prompt, or paste a photo...'
+                  }
                   aria-label="Message AI Assistant"
                   className="flex-1 min-h-[32px] max-h-24 px-2 py-1.5 bg-transparent text-xs leading-5 text-[#111113] dark:text-white placeholder:text-[#8E909C] placeholder:truncate focus:outline-none resize-none"
                 />
@@ -1493,6 +1815,21 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                       <span>{automateEnabled ? 'Automate On' : 'Automate Off'}</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    data-testid="assistant-comfy-settings-btn"
+                    aria-pressed={showComfyPopover}
+                    onClick={() => setShowComfyPopover((v) => !v)}
+                    title={`ComfyUI API: ${comfySettings.baseUrl}`}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                      showComfyPopover
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-black/5 dark:bg-white/[0.06] text-[#64646D] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white'
+                    }`}
+                  >
+                    <Settings2 className="w-2.5 h-2.5" />
+                    <span>ComfyUI</span>
+                  </button>
                   <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
                     <SlidersHorizontal className="w-2.5 h-2.5" />
                     <span>AI Engines</span>
