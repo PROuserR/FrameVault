@@ -399,40 +399,18 @@ Macro close-up on worn brass saxophone keys, shallow depth of field`}
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_132px] gap-2">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Negative Prompt
-                  </label>
-                  <input
-                    type="text"
-                    disabled={isRunningWorkflow}
-                    value={negativePrompt}
-                    onChange={(e) => onNegativePromptChange(e.target.value)}
-                    placeholder="lowres, blurry, watermark"
-                    className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.1] text-[11px] text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-1 focus:ring-blue-600"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Aspect Ratio
-                  </label>
-                  <select
-                    aria-label="Prompt list aspect ratio"
-                    disabled={isRunningWorkflow}
-                    value={defaultAspectRatio}
-                    onChange={(e) =>
-                      onDefaultAspectRatioChange(e.target.value as AiWorkflowAspectRatio)
-                    }
-                    className="w-full h-8 px-2 rounded-lg bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.1] font-mono text-[11px] text-[#111113] dark:text-[#F4F4F6]"
-                  >
-                    <option value="3:4">3:4 Portrait</option>
-                    <option value="1:1">1:1 Square</option>
-                    <option value="4:3">4:3 Editorial</option>
-                    <option value="16:9">16:9 Wide</option>
-                    <option value="9:16">9:16 Vertical</option>
-                  </select>
-                </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Negative Prompt
+                </label>
+                <input
+                  type="text"
+                  disabled={isRunningWorkflow}
+                  value={negativePrompt}
+                  onChange={(e) => onNegativePromptChange(e.target.value)}
+                  placeholder="lowres, blurry, watermark"
+                  className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.1] text-[11px] text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-1 focus:ring-blue-600"
+                />
               </div>
             </div>
           )}
