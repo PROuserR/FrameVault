@@ -13,34 +13,13 @@ import {
 } from '@/utils/core/backgroundJobTypes';
 import type { FolderGalleryItem } from '@/utils/gallery/folderGalleryLogic';
 import { resolveFolderItemBlob } from '@/utils/gallery/folderThumbnailCache';
+import { useBackgroundJobsStore } from '@/stores/useBackgroundJobsStore';
 
-const MAX_CLIENT_JOBS = 12;
-
-let jobsList: BackgroundJobSnapshot[] = [];
-const listeners = new Set<() => void>();
 const activeStreams = new Map<string, EventSource>();
 const pollTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-function notifyListeners() {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // ignore subscriber failure
-    }
-  }
-}
-
 function upsertJobRecord(nextJob: BackgroundJobSnapshot) {
-  const existingIdx = jobsList.findIndex((j) => j.id === nextJob.id);
-  if (existingIdx >= 0) {
-    const copy = [...jobsList];
-    copy[existingIdx] = nextJob;
-    jobsList = copy;
-  } else {
-    jobsList = [nextJob, ...jobsList].slice(0, MAX_CLIENT_JOBS);
-  }
-  notifyListeners();
+  useBackgroundJobsStore.getState().upsertJob(nextJob);
 }
 
 function cleanupJobConnection(jobId: string) {
@@ -124,7 +103,7 @@ export function attachJobSseStream(jobId: string) {
   es.onmessage = handleEventPayload;
 
   es.onerror = () => {
-    const current = jobsList.find((j) => j.id === jobId);
+    const current = useBackgroundJobsStore.getState().jobs.find((j) => j.id === jobId);
     es.close();
     activeStreams.delete(jobId);
     if (!current || !isTerminalJobStatus(current.status)) {
@@ -134,14 +113,11 @@ export function attachJobSseStream(jobId: string) {
 }
 
 export function getBackgroundJobsSnapshot(): BackgroundJobSnapshot[] {
-  return jobsList;
+  return useBackgroundJobsStore.getState().jobs;
 }
 
 export function subscribeBackgroundJobs(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  return useBackgroundJobsStore.subscribe((s) => s.jobs, listener);
 }
 
 export async function enqueueBackgroundJob(input: {
@@ -190,8 +166,7 @@ export async function cancelBackgroundJob(jobId: string): Promise<BackgroundJobS
 
 export function dismissBackgroundJob(jobId: string): void {
   cleanupJobConnection(jobId);
-  jobsList = jobsList.filter((j) => j.id !== jobId);
-  notifyListeners();
+  useBackgroundJobsStore.getState().dismissJob(jobId);
 }
 
 function blobToBase64DataUrl(blob: Blob): Promise<string> {

@@ -21,11 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 
 interface WorkingTrayBarProps {
-  items: ScrapedImage[];
-  onRemoveItem: (id: string) => void;
-  onClearAll: () => void;
+  items?: ScrapedImage[];
+  onRemoveItem?: (id: string) => void;
+  onClearAll?: () => void;
   onSendToEditor: (items: ScrapedImage[]) => void;
   onSendToGif: (items: ScrapedImage[]) => void;
   onSendToClassifier: (items: ScrapedImage[]) => void;
@@ -35,9 +36,9 @@ interface WorkingTrayBarProps {
 }
 
 export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
-  items,
-  onRemoveItem,
-  onClearAll,
+  items: itemsProp,
+  onRemoveItem: onRemoveItemProp,
+  onClearAll: onClearAllProp,
   onSendToEditor,
   onSendToGif,
   onSendToClassifier,
@@ -46,6 +47,13 @@ export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
   onSendToPixelBlast,
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
+  const storeItems = useWorkspaceStore((s) => s.trayImages);
+  const storeRemoveItem = useWorkspaceStore((s) => s.removeTrayItem);
+  const storeClearTray = useWorkspaceStore((s) => s.clearTray);
+
+  const items = itemsProp ?? storeItems;
+  const onRemoveItem = onRemoveItemProp ?? storeRemoveItem;
+  const onClearAll = onClearAllProp ?? storeClearTray;
 
   return (
     <AnimatePresence initial={false}>

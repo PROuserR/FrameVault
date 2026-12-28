@@ -14,6 +14,7 @@ import {
   fetchGalleryMetaFromSqlite,
   saveGalleryMetaEntriesToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
+import { useGalleryMetadataStore } from '@/stores/useGalleryMetadataStore';
 
 export const GALLERY_META_STORAGE_KEY = 'fv_gallery_meta_v1';
 export const GALLERY_META_CHANGED_EVENT = 'fv:gallery-meta-changed';
@@ -22,7 +23,7 @@ const MAX_META_ENTRIES = 5000;
 const MAX_TAGS_PER_ITEM = 20;
 const MAX_TAG_LENGTH = 28;
 
-// In-memory runtime cache synchronized strictly with SQLite `/api/storage/gallery-meta`.
+// In-memory runtime cache synchronized strictly with SQLite `/api/storage/gallery-meta` and Zustand.
 let inMemoryGalleryMetaMap: GalleryMetadataMap = {};
 let isSqliteMetaHydrated = false;
 
@@ -61,6 +62,7 @@ function getDefaultStorage(): StorageLike | null {
 export function replaceGalleryMetadataCache(next: GalleryMetadataMap): GalleryMetadataMap {
   inMemoryGalleryMetaMap = { ...next };
   isSqliteMetaHydrated = true;
+  useGalleryMetadataStore.getState().replaceAll(inMemoryGalleryMetaMap);
   return inMemoryGalleryMetaMap;
 }
 
@@ -75,8 +77,10 @@ export async function hydrateGalleryMetadataFromSqlite(
   if (!remote) return inMemoryGalleryMetaMap;
   if (scope) {
     inMemoryGalleryMetaMap = { ...inMemoryGalleryMetaMap, ...remote };
+    useGalleryMetadataStore.getState().mergeScope(remote);
   } else {
     inMemoryGalleryMetaMap = { ...remote };
+    useGalleryMetadataStore.getState().replaceAll(inMemoryGalleryMetaMap);
   }
   isSqliteMetaHydrated = true;
   return inMemoryGalleryMetaMap;
@@ -219,6 +223,7 @@ function persistGalleryMetadataMap(
     }
   } else {
     inMemoryGalleryMetaMap = next;
+    useGalleryMetadataStore.getState().replaceAll(next);
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(new CustomEvent(GALLERY_META_CHANGED_EVENT));
     }

@@ -7,6 +7,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { MotionConfig } from 'motion/react';
+import { useShallow } from 'zustand/react/shallow';
 import { Header, type WorkspaceTabId } from '@/components/layout/Header';
 import { StudioSidebar } from '@/components/layout/StudioSidebar';
 import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
@@ -19,17 +20,10 @@ import {
 import { StudioWorkspaceModals } from '@/components/layout/StudioWorkspaceModals';
 import type { ScrapedImage, FaceScanResult } from '@/utils/scraper/scraperLogic';
 import { SAMPLE_PRESETS } from '@/utils/scraper/samplePages';
-import {
-  clearNotificationsByVariant,
-  dismissNotification,
-  enqueueNotification,
-  type NotificationInput,
-  type NotificationItem,
-} from '@/utils/core/notificationLogic';
 import type { UnifiedEditorTool } from '@/utils/editor/unifiedEditorLogic';
 import type { ImageGenPromptDraft } from '@/utils/image-gen/promptArchitectLogic';
-import { mergeWorkingTrayItems } from '@/utils/core/workspaceTransferHelpers';
 import type { RatingMap, TriageFlag, TriageMap } from '@/utils/gallery/galleryTriageLogic';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { useAppShortcuts } from '@/hooks/useAppShortcuts';
 import { useAssistantTaskExecutor } from '@/hooks/useAssistantTaskExecutor';
 import { useNestedCrawler } from '@/hooks/useNestedCrawler';
@@ -47,35 +41,65 @@ import {
 } from '@/hooks/useCaptureActions';
 
 export default function App() {
-  const [hasOpenedCommandPalette, setHasOpenedCommandPalette] = useState<boolean>(false);
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
-  const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
+  const {
+    hasOpenedCommandPalette,
+    isCommandPaletteOpen,
+    isMobileNavOpen,
+    isAssistantOpen,
+    trayImages,
+    editorSeedImages,
+    gifSeedImages,
+    classifierSeedImages,
+    gemmaSeedImages,
+    imageGenSeedImage,
+    imageGenBatchSeeds,
+    pixelBlastIncoming,
+    pendingImageGenDraft,
+    seededChatPrompt,
+  } = useWorkspaceStore(
+    useShallow((s) => ({
+      hasOpenedCommandPalette: s.hasOpenedCommandPalette,
+      isCommandPaletteOpen: s.isCommandPaletteOpen,
+      isMobileNavOpen: s.isMobileNavOpen,
+      isAssistantOpen: s.isAssistantOpen,
+      trayImages: s.trayImages,
+      editorSeedImages: s.editorSeedImages,
+      gifSeedImages: s.gifSeedImages,
+      classifierSeedImages: s.classifierSeedImages,
+      gemmaSeedImages: s.gemmaSeedImages,
+      imageGenSeedImage: s.imageGenSeedImage,
+      imageGenBatchSeeds: s.imageGenBatchSeeds,
+      pixelBlastIncoming: s.pixelBlastIncoming,
+      pendingImageGenDraft: s.pendingImageGenDraft,
+      seededChatPrompt: s.seededChatPrompt,
+    }))
+  );
 
-  const [trayImages, setTrayImages] = useState<ScrapedImage[]>([]);
-  const [editorSeedImages, setEditorSeedImages] = useState<ScrapedImage[]>([]);
-  const [gifSeedImages, setGifSeedImages] = useState<ScrapedImage[]>([]);
-  const [classifierSeedImages, setClassifierSeedImages] = useState<ScrapedImage[]>([]);
-  const [gemmaSeedImages, setGemmaSeedImages] = useState<ScrapedImage[]>([]);
-  const [isAssistantOpen, setIsAssistantOpen] = useState<boolean>(false);
-  const [imageGenSeedImage, setImageGenSeedImage] = useState<ScrapedImage | null>(null);
-  const [imageGenBatchSeeds, setImageGenBatchSeeds] = useState<ScrapedImage[]>([]);
-  const [pixelBlastIncoming, setPixelBlastIncoming] = useState<{
-    item: ScrapedImage;
-    nonce: number;
-    sourceLabel?: string;
-  } | null>(null);
-  const [pendingImageGenDraft, setPendingImageGenDraft] = useState<ImageGenPromptDraft | null>(null);
-  const [seededChatPrompt, setSeededChatPrompt] = useState<{
-    id: string;
-    text: string;
-    imageDataUrl?: string;
-  } | null>(null);
+  const setIsMobileNavOpen = useWorkspaceStore((s) => s.setIsMobileNavOpen);
+  const openCommandPalette = useWorkspaceStore((s) => s.openCommandPalette);
+  const closeCommandPalette = useWorkspaceStore((s) => s.closeCommandPalette);
+  const handleToggleCommandPalette = useWorkspaceStore((s) => s.toggleCommandPalette);
+  const setIsAssistantOpen = useWorkspaceStore((s) => s.setIsAssistantOpen);
+  const handleStageInTray = useWorkspaceStore((s) => s.stageInTray);
+  const handleRemoveTrayItem = useWorkspaceStore((s) => s.removeTrayItem);
+  const handleClearTray = useWorkspaceStore((s) => s.clearTray);
+  const setEditorSeedImages = useWorkspaceStore((s) => s.setEditorSeedImages);
+  const setGifSeedImages = useWorkspaceStore((s) => s.setGifSeedImages);
+  const setClassifierSeedImages = useWorkspaceStore((s) => s.setClassifierSeedImages);
+  const setGemmaSeedImages = useWorkspaceStore((s) => s.setGemmaSeedImages);
+  const setImageGenSeedImage = useWorkspaceStore((s) => s.setImageGenSeedImage);
+  const setImageGenBatchSeeds = useWorkspaceStore((s) => s.setImageGenBatchSeeds);
+  const setPixelBlastIncoming = useWorkspaceStore((s) => s.setPixelBlastIncoming);
+  const setPendingImageGenDraft = useWorkspaceStore((s) => s.setPendingImageGenDraft);
+  const setSeededChatPrompt = useWorkspaceStore((s) => s.setSeededChatPrompt);
+  const showToast = useWorkspaceStore((s) => s.showToast);
+  const setErrorMessage = useWorkspaceStore((s) => s.setErrorMessage);
+  const setGeoNotice = useWorkspaceStore((s) => s.setGeoNotice);
 
   const [images, setImages] = useState<ScrapedImage[]>([]);
   const [pageTitle, setPageTitle] = useState<string>('');
   const [sourceUrl, setSourceUrl] = useState<string>('');
   const [unshrunkCount, setUnshrunkCount] = useState<number>(0);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [selectedImage, setSelectedImage] = useState<ScrapedImage | null>(null);
   const [isGeoBlocked, setIsGeoBlocked] = useState<boolean>(false);
   const [instagramSession, setInstagramSession] = useState<string>('');
@@ -108,51 +132,14 @@ export default function App() {
     faceScanMapRef.current = faceScanMap;
   }, [faceScanMap]);
 
-  const showToast = useCallback(
-    (message: string, options?: Omit<NotificationInput, 'message'>) => {
-      setNotifications((prev) => enqueueNotification(prev, { message, ...options }));
-    },
-    []
-  );
-
-  const setErrorMessage = useCallback((message: string | null) => {
-    setNotifications((prev) => {
-      const withoutErrors = clearNotificationsByVariant(prev, 'error');
-      return message
-        ? enqueueNotification(withoutErrors, { variant: 'error', message })
-        : withoutErrors;
-    });
-  }, []);
-
-  const setGeoNotice = useCallback((message: string | null) => {
-    setNotifications((prev) => {
-      const withoutWarnings = clearNotificationsByVariant(prev, 'warning');
-      return message
-        ? enqueueNotification(withoutWarnings, {
-            variant: 'warning',
-            title: 'Notice',
-            message,
-          })
-        : withoutWarnings;
-    });
-  }, []);
-
-  const handleDismissNotification = useCallback((id: string) => {
-    setNotifications((prev) => dismissNotification(prev, id));
-  }, []);
-
-  const handleClearAllNotifications = useCallback(() => {
-    setNotifications([]);
-  }, []);
-
-  const handleClearImageGenSeed = useCallback(() => setImageGenSeedImage(null), []);
-  const handleClearImageGenBatchSeeds = useCallback(() => setImageGenBatchSeeds([]), []);
-  const handleClearPendingImageGenDraft = useCallback(() => setPendingImageGenDraft(null), []);
-  const handleClearSeededChatPrompt = useCallback(() => setSeededChatPrompt(null), []);
-  const handleClearEditorSeed = useCallback(() => setEditorSeedImages([]), []);
-  const handleClearGifSeed = useCallback(() => setGifSeedImages([]), []);
-  const handleClearClassifierSeed = useCallback(() => setClassifierSeedImages([]), []);
-  const handleClearGemmaSeed = useCallback(() => setGemmaSeedImages([]), []);
+  const handleClearImageGenSeed = useCallback(() => setImageGenSeedImage(null), [setImageGenSeedImage]);
+  const handleClearImageGenBatchSeeds = useCallback(() => setImageGenBatchSeeds([]), [setImageGenBatchSeeds]);
+  const handleClearPendingImageGenDraft = useCallback(() => setPendingImageGenDraft(null), [setPendingImageGenDraft]);
+  const handleClearSeededChatPrompt = useCallback(() => setSeededChatPrompt(null), [setSeededChatPrompt]);
+  const handleClearEditorSeed = useCallback(() => setEditorSeedImages([]), [setEditorSeedImages]);
+  const handleClearGifSeed = useCallback(() => setGifSeedImages([]), [setGifSeedImages]);
+  const handleClearClassifierSeed = useCallback(() => setClassifierSeedImages([]), [setClassifierSeedImages]);
+  const handleClearGemmaSeed = useCallback(() => setGemmaSeedImages([]), [setGemmaSeedImages]);
 
   // Placeholder setter wiring: useDownloadPipelines runs before useWorkspacePersistence so restorePausedDownloads can be passed into initial hydration
   const [downloadPipelineBridge, setDownloadPipelineBridge] = useState<{
@@ -231,8 +218,6 @@ export default function App() {
     handleDismissSetupWizard,
     handleApplySetupWizard,
   } = useWorkspacePersistence({
-    trayImages,
-    setTrayImages,
     images,
     setImages,
     pageTitle,
@@ -247,9 +232,7 @@ export default function App() {
     setTriageMap,
     ratingMap,
     setRatingMap,
-    setIsAssistantOpen,
     restorePausedDownloads,
-    showToast,
   });
 
   useEffect(() => {
@@ -341,11 +324,6 @@ export default function App() {
     quickHandoffRef,
   });
 
-  const handleToggleCommandPalette = useCallback(() => {
-    setHasOpenedCommandPalette(true);
-    setIsCommandPaletteOpen((prev) => !prev);
-  }, []);
-
   const handleOpenSmbGallery = useCallback(() => {
     setGalleryRequestedSource('smb');
     handleSelectTab('gallery');
@@ -379,15 +357,6 @@ export default function App() {
     });
   }, []);
 
-  const handleStageInTray = useCallback(
-    (targets: ScrapedImage[], customNotice?: string) => {
-      if (!targets.length) return;
-      setTrayImages((prev) => mergeWorkingTrayItems(prev, targets).next);
-      showToast(customNotice || `Staged ${targets.length} image(s) in Working Tray.`);
-    },
-    [showToast]
-  );
-
   const handleStageEditedInTray = useCallback(
     (targets: ScrapedImage[]) => {
       handleStageInTray(targets, `Staged ${targets.length} edited image(s) in Working Tray.`);
@@ -395,21 +364,12 @@ export default function App() {
     [handleStageInTray]
   );
 
-  const handleRemoveTrayItem = useCallback((id: string) => {
-    setTrayImages((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const handleClearTray = useCallback(() => {
-    setTrayImages([]);
-    showToast('Cleared Working Tray.');
-  }, [showToast]);
-
   const handleSendToEditor = useCallback(
     (targets: ScrapedImage[]) => {
       setEditorSeedImages(targets);
       handleSelectTab('editor');
     },
-    [handleSelectTab]
+    [handleSelectTab, setEditorSeedImages]
   );
 
   const handleSendToGif = useCallback(
@@ -417,7 +377,7 @@ export default function App() {
       setGifSeedImages(targets);
       handleSelectTab('gif');
     },
-    [handleSelectTab]
+    [handleSelectTab, setGifSeedImages]
   );
 
   const handleSendToClassifier = useCallback(
@@ -425,13 +385,16 @@ export default function App() {
       setClassifierSeedImages(targets);
       handleSelectTab('classifier');
     },
-    [handleSelectTab]
+    [handleSelectTab, setClassifierSeedImages]
   );
 
-  const handleSendToVision = useCallback((targets: ScrapedImage[]) => {
-    setGemmaSeedImages(targets);
-    setIsAssistantOpen(true);
-  }, []);
+  const handleSendToVision = useCallback(
+    (targets: ScrapedImage[]) => {
+      setGemmaSeedImages(targets);
+      setIsAssistantOpen(true);
+    },
+    [setGemmaSeedImages, setIsAssistantOpen]
+  );
 
   const handleSendToImageGen = useCallback(
     (target: ScrapedImage | ScrapedImage[]) => {
@@ -448,7 +411,7 @@ export default function App() {
       }
       handleSelectTab('generate');
     },
-    [handleSelectTab]
+    [handleSelectTab, setImageGenBatchSeeds, setImageGenSeedImage]
   );
 
   const handleSendToPixelBlast = useCallback(
@@ -467,7 +430,7 @@ export default function App() {
         });
       }
     },
-    [handleSelectTab]
+    [handleSelectTab, setPixelBlastIncoming]
   );
 
   quickHandoffRef.current = {
@@ -477,12 +440,9 @@ export default function App() {
   };
 
   const handleOpenSetupDocs = useCallback(() => handleSelectTab('docs'), [handleSelectTab]);
-  const handleOpenCommandPalette = useCallback(() => {
-    setHasOpenedCommandPalette(true);
-    setIsCommandPaletteOpen(true);
-  }, []);
-  const handleCloseCommandPalette = useCallback(() => setIsCommandPaletteOpen(false), []);
-  const handleOpenAssistant = useCallback(() => setIsAssistantOpen(true), []);
+  const handleOpenCommandPalette = openCommandPalette;
+  const handleCloseCommandPalette = closeCommandPalette;
+  const handleOpenAssistant = useCallback(() => setIsAssistantOpen(true), [setIsAssistantOpen]);
 
   const handleOpenChatForPrompt = useCallback(
     (seedPrompt: string, initImageDataUrl?: string) => {
@@ -493,7 +453,7 @@ export default function App() {
       });
       setIsAssistantOpen(true);
     },
-    []
+    [setIsAssistantOpen, setSeededChatPrompt]
   );
 
   const handleSendPromptDraftToGen = useCallback(
@@ -906,9 +866,6 @@ export default function App() {
             onApplySetupWizard={handleApplySetupWizard}
             onDismissSetupWizard={handleDismissSetupWizard}
             notificationDockProps={{
-              notifications,
-              onDismissNotification: handleDismissNotification,
-              onClearAllNotifications: handleClearAllNotifications,
               archiveProgress,
               onPauseArchiveDownload: handlePauseArchiveDownload,
               onResumeArchiveDownload: handleResumeArchiveDownload,

@@ -26,14 +26,15 @@ import {
   type BackgroundJobSnapshot,
 } from '@/utils/core/backgroundJobTypes';
 import { useBackgroundJobs } from '@/hooks/useBackgroundJobs';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { ArchiveDownloadProgress } from '@/utils/scraper/archiveDownloader';
 import type { ProgressiveDownloadProgress } from '@/utils/scraper/progressiveDownloader';
 import { ArchiveDownloadBar } from '@/components/scraper/ArchiveDownloadBar';
 import { ProgressiveDownloadBar } from '@/components/scraper/ProgressiveDownloadBar';
 
 interface NotificationDockProps {
-  notifications: NotificationItem[];
-  onDismissNotification: (id: string) => void;
+  notifications?: NotificationItem[];
+  onDismissNotification?: (id: string) => void;
   onClearAllNotifications?: () => void;
   archiveProgress: ArchiveDownloadProgress | null;
   onPauseArchiveDownload?: () => void;
@@ -342,9 +343,9 @@ const BackgroundJobCard: React.FC<BackgroundJobCardProps> = ({
 };
 
 export const NotificationDock: React.FC<NotificationDockProps> = ({
-  notifications,
-  onDismissNotification,
-  onClearAllNotifications,
+  notifications: notificationsProp,
+  onDismissNotification: onDismissProp,
+  onClearAllNotifications: onClearAllProp,
   archiveProgress,
   onPauseArchiveDownload,
   onResumeArchiveDownload,
@@ -365,6 +366,14 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
 }) => {
   const [isArchiveCollapsed, setIsArchiveCollapsed] = useState(false);
   const [isDirectCollapsed, setIsDirectCollapsed] = useState(false);
+  const storeNotifications = useWorkspaceStore((s) => s.notifications);
+  const storeDismissNotification = useWorkspaceStore((s) => s.dismissNotification);
+  const storeClearAllNotifications = useWorkspaceStore((s) => s.clearAllNotifications);
+
+  const notifications = notificationsProp ?? storeNotifications;
+  const onDismissNotification = onDismissProp ?? storeDismissNotification;
+  const onClearAllNotifications = onClearAllProp ?? storeClearAllNotifications;
+
   const { jobs: backgroundJobs, cancelJob, dismissJob } = useBackgroundJobs();
 
   const visibleBackgroundJobs = backgroundJobs.slice(0, 2);

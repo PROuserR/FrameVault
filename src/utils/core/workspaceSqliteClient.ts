@@ -10,6 +10,11 @@
  */
 
 import { getSharedQueryClient, queryKeys } from '@/utils/core/queryClient';
+import {
+  SqliteWriteCoalescer,
+  type CoalescedGalleryMetaEntry,
+  type SqliteWriteMetricsSnapshot,
+} from '@/utils/core/sqliteWriteBatcher';
 
 export interface VirtualAlbum {
   id: string;
@@ -44,32 +49,10 @@ export interface SqliteWorkspaceState {
   albums: VirtualAlbum[];
 }
 
-const pendingSettingTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const pendingMaxWaitTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const pendingSettingsValues = new Map<string, unknown>();
+const pendingSettingsSnapshot = new Map<string, unknown>();
 let cachedSettingsMap: Record<string, unknown> = {};
 let workspaceStateInFlight: Promise<SqliteWorkspaceState | null> | null = null;
 let hasRegisteredUnloadFlush = false;
-
-function clearTimersForKey(key: string): void {
-  const t = pendingSettingTimers.get(key);
-  if (t) clearTimeout(t);
-  pendingSettingTimers.delete(key);
-
-  const mw = pendingMaxWaitTimers.get(key);
-  if (mw) clearTimeout(mw);
-  pendingMaxWaitTimers.delete(key);
-}
-
-export function getCachedSqliteSetting<T = unknown>(key: string): T | undefined {
-  if (pendingSettingsValues.has(key)) {
-    return pendingSettingsValues.get(key) as T;
-  }
-  if (Object.prototype.hasOwnProperty.call(cachedSettingsMap, key)) {
-    return cachedSettingsMap[key] as T;
-  }
-  return undefined;
-}
 
 function sendSettingsBatch(settings: Record<string, unknown>, keepalive = false): void {
   if (typeof fetch !== 'function' || typeof window === 'undefined') return;
@@ -111,32 +94,85 @@ function sendSettingsBatch(settings: Record<string, unknown>, keepalive = false)
   }).catch(() => {});
 }
 
-export function flushWorkspaceSettingsToSqlite(): void {
-  if (
-    pendingSettingsValues.size === 0 &&
-    pendingSettingTimers.size === 0 &&
-    pendingMaxWaitTimers.size === 0
-  ) {
+function sendGalleryMetaBatch(entries: CoalescedGalleryMetaEntry[], keepalive = false): void {
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || entries.length === 0) {
     return;
   }
 
-  for (const timer of pendingSettingTimers.values()) {
-    clearTimeout(timer);
-  }
-  pendingSettingTimers.clear();
+  const jsonBody = JSON.stringify({ entries });
+  const effectiveKeepalive = keepalive && jsonBody.length <= 58_000;
 
-  for (const timer of pendingMaxWaitTimers.values()) {
-    clearTimeout(timer);
+  if (
+    keepalive &&
+    jsonBody.length <= 58_000 &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.sendBeacon === 'function'
+  ) {
+    try {
+      const blob = new Blob([jsonBody], { type: 'application/json' });
+      if (navigator.sendBeacon('/api/storage/gallery-meta', blob)) {
+        return;
+      }
+    } catch {
+      // fall through to fetch
+    }
   }
-  pendingMaxWaitTimers.clear();
 
-  if (pendingSettingsValues.size === 0) return;
-  const batch: Record<string, unknown> = {};
-  for (const [key, value] of pendingSettingsValues.entries()) {
-    batch[key] = value;
+  void fetch('/api/storage/gallery-meta', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: jsonBody,
+    ...(effectiveKeepalive ? { keepalive: true } : {}),
+  }).catch(() => {});
+}
+
+type SqliteMetricsListener = (metrics: SqliteWriteMetricsSnapshot) => void;
+const sqliteMetricsListeners = new Set<SqliteMetricsListener>();
+
+export function subscribeSqliteWriteMetrics(listener: SqliteMetricsListener): () => void {
+  sqliteMetricsListeners.add(listener);
+  return () => {
+    sqliteMetricsListeners.delete(listener);
+  };
+}
+
+const sqliteWriteCoalescer = new SqliteWriteCoalescer({
+  commitSettings: (batch, keepalive) => {
+    for (const key of Object.keys(batch)) {
+      pendingSettingsSnapshot.delete(key);
+    }
+    sendSettingsBatch(batch, keepalive);
+  },
+  commitGalleryMeta: (entries, keepalive) => {
+    sendGalleryMetaBatch(entries, keepalive);
+  },
+  onMetricsChange: (metrics) => {
+    for (const listener of sqliteMetricsListeners) {
+      try {
+        listener(metrics);
+      } catch {
+        // ignore subscriber errors
+      }
+    }
+  },
+});
+
+export function getCachedSqliteSetting<T = unknown>(key: string): T | undefined {
+  if (pendingSettingsSnapshot.has(key)) {
+    return pendingSettingsSnapshot.get(key) as T;
   }
-  pendingSettingsValues.clear();
-  sendSettingsBatch(batch, true);
+  if (Object.prototype.hasOwnProperty.call(cachedSettingsMap, key)) {
+    return cachedSettingsMap[key] as T;
+  }
+  return undefined;
+}
+
+export function flushWorkspaceSettingsToSqlite(): void {
+  sqliteWriteCoalescer.flushAll(true);
+}
+
+export function getSqliteWriteMetrics() {
+  return sqliteWriteCoalescer.getMetrics();
 }
 
 function ensureUnloadFlushRegistered(): void {
@@ -179,6 +215,7 @@ export async function fetchWorkspaceStateFromSqlite(
           ? (data.settings as Record<string, unknown>)
           : {};
       cachedSettingsMap = { ...settings };
+      sqliteWriteCoalescer.seedCommittedSettings(settings);
       return {
         settings,
         galleryMeta:
@@ -226,32 +263,9 @@ export function saveWorkspaceSettingToSqlite(
   ensureUnloadFlushRegistered();
 
   cachedSettingsMap[key] = value;
-
-  if (delayMs <= 0) {
-    clearTimersForKey(key);
-    pendingSettingsValues.delete(key);
-    sendSettingsBatch({ [key]: value }, false);
-    return;
-  }
-
-  const existingDebounce = pendingSettingTimers.get(key);
-  if (existingDebounce) clearTimeout(existingDebounce);
-
-  pendingSettingsValues.set(key, value);
-
-  const commitKey = () => {
-    clearTimersForKey(key);
-    const valToSend = pendingSettingsValues.has(key) ? pendingSettingsValues.get(key) : value;
-    pendingSettingsValues.delete(key);
-    sendSettingsBatch({ [key]: valToSend }, false);
-  };
-
-  const timer = setTimeout(commitKey, delayMs);
-  pendingSettingTimers.set(key, timer);
-
-  if (maxWaitMs > delayMs && !pendingMaxWaitTimers.has(key)) {
-    const mwTimer = setTimeout(commitKey, maxWaitMs);
-    pendingMaxWaitTimers.set(key, mwTimer);
+  const result = sqliteWriteCoalescer.enqueueSetting(key, value, delayMs, maxWaitMs);
+  if (result.queued) {
+    pendingSettingsSnapshot.set(key, value);
   }
 }
 
@@ -259,8 +273,15 @@ export function saveWorkspaceSettingsBatchToSqlite(
   entries: Record<string, unknown>,
   delayMs = 120
 ): void {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return;
+  ensureUnloadFlushRegistered();
+
   for (const [k, v] of Object.entries(entries)) {
-    saveWorkspaceSettingToSqlite(k, v, delayMs);
+    cachedSettingsMap[k] = v;
+    const result = sqliteWriteCoalescer.enqueueSetting(k, v, delayMs, 850);
+    if (result.queued) {
+      pendingSettingsSnapshot.set(k, v);
+    }
   }
 }
 
@@ -269,10 +290,10 @@ export function deleteWorkspaceSettingsFromSqlite(keys: string[]): void {
   ensureUnloadFlushRegistered();
 
   for (const key of keys) {
-    clearTimersForKey(key);
-    pendingSettingsValues.delete(key);
+    pendingSettingsSnapshot.delete(key);
     delete cachedSettingsMap[key];
   }
+  sqliteWriteCoalescer.clearSettingKeys(keys);
 
   void fetch('/api/storage/state', {
     method: 'DELETE',
@@ -332,19 +353,42 @@ export function saveGalleryMetaEntriesToSqlite(
   if (typeof fetch !== 'function' || typeof window === 'undefined' || entries.length === 0) {
     return;
   }
+  ensureUnloadFlushRegistered();
+
+  // Optimistically merge into TanStack Query cache to prevent redundant GET refetches on rapid edits
   const sharedClient = getSharedQueryClient();
   if (sharedClient) {
-    const scopes = new Set(entries.map((e) => e.scope));
+    const scopes = new Set<string | undefined>([undefined, ...entries.map((e) => e.scope)]);
     scopes.forEach((s) => {
-      void sharedClient.invalidateQueries({ queryKey: queryKeys.galleryMeta(s) });
+      sharedClient.setQueryData<Record<string, SqliteGalleryMetaEntry>>(
+        queryKeys.galleryMeta(s),
+        (prev) => {
+          if (!prev) return prev;
+          const next = { ...prev };
+          for (const entry of entries) {
+            if (s && entry.scope !== s) continue;
+            const cur = next[entry.metaKey] || { updatedAt: entry.updatedAt ?? Date.now() };
+            next[entry.metaKey] = {
+              ...cur,
+              ...(Object.prototype.hasOwnProperty.call(entry, 'starred')
+                ? { starred: entry.starred }
+                : {}),
+              ...(Object.prototype.hasOwnProperty.call(entry, 'rating')
+                ? { rating: entry.rating }
+                : {}),
+              ...(Object.prototype.hasOwnProperty.call(entry, 'tags')
+                ? { tags: entry.tags }
+                : {}),
+              updatedAt: entry.updatedAt ?? Date.now(),
+            };
+          }
+          return next;
+        }
+      );
     });
   }
-  void fetch('/api/storage/gallery-meta', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ entries }),
-    keepalive: true,
-  }).catch(() => {});
+
+  sqliteWriteCoalescer.enqueueGalleryMeta(entries, 140, 700);
 }
 
 export async function listVirtualAlbums(): Promise<VirtualAlbum[]> {
@@ -533,7 +577,10 @@ export async function restoreSqliteBackupJson(
   if (!res.ok || !data?.result) {
     throw new Error(String(data?.error || 'Could not restore SQLite backup.'));
   }
-  // Refresh cached SQLite settings after restore
+  // Reset write coalescer hashes & refresh cached SQLite settings after restore
+  sqliteWriteCoalescer.resetAll();
+  cachedSettingsMap = {};
+  pendingSettingsSnapshot.clear();
   void fetchWorkspaceStateFromSqlite({ forceFresh: true });
   return {
     result: data.result as WorkspaceBackupRestoreResult,

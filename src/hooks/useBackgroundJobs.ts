@@ -5,26 +5,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
 import {
   cancelBackgroundJob,
   dismissBackgroundJob,
   enqueueBackgroundJob,
-  getBackgroundJobsSnapshot,
-  subscribeBackgroundJobs,
 } from '@/utils/core/backgroundJobsClient';
 import { isTerminalJobStatus } from '@/utils/core/backgroundJobTypes';
-
-const EMPTY_SERVER_SNAPSHOT: ReturnType<typeof getBackgroundJobsSnapshot> = [];
+import { useBackgroundJobsStore } from '@/stores/useBackgroundJobsStore';
 
 export function useBackgroundJobs() {
-  const jobs = useSyncExternalStore(
-    subscribeBackgroundJobs,
-    getBackgroundJobsSnapshot,
-    () => EMPTY_SERVER_SNAPSHOT
-  );
+  const jobs = useBackgroundJobsStore((state) => state.jobs);
 
-  const activeJobsCount = jobs.filter((job) => !isTerminalJobStatus(job.status)).length;
+  const activeJobsCount = useMemo(
+    () => jobs.filter((job) => !isTerminalJobStatus(job.status)).length,
+    [jobs]
+  );
 
   return {
     jobs,

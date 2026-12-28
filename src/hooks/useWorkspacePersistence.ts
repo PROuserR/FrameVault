@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  useState,
   useEffect,
   useRef,
   useCallback,
@@ -10,7 +9,9 @@ import {
   type SetStateAction,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useShallow } from 'zustand/react/shallow';
 import { queryKeys } from '@/utils/core/queryClient';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import {
   DEFAULT_STUDIO_THEME_CONFIG,
   STUDIO_THEME_PRESETS,
@@ -22,6 +23,7 @@ import {
 import {
   fetchWorkspaceStateFromSqlite,
   saveWorkspaceSettingToSqlite,
+  subscribeSqliteWriteMetrics,
 } from '@/utils/core/workspaceSqliteClient';
 import {
   SQLITE_KV_KEYS,
@@ -106,8 +108,6 @@ import {
 import type { RatingMap, TriageMap } from '@/utils/gallery/galleryTriageLogic';
 
 export interface UseWorkspacePersistenceOptions {
-  trayImages: ScrapedImage[];
-  setTrayImages: Dispatch<SetStateAction<ScrapedImage[]>>;
   images: ScrapedImage[];
   setImages: Dispatch<SetStateAction<ScrapedImage[]>>;
   pageTitle: string;
@@ -122,14 +122,10 @@ export interface UseWorkspacePersistenceOptions {
   setTriageMap: Dispatch<SetStateAction<TriageMap>>;
   ratingMap: RatingMap;
   setRatingMap: Dispatch<SetStateAction<RatingMap>>;
-  setIsAssistantOpen: Dispatch<SetStateAction<boolean>>;
   restorePausedDownloads: () => void;
-  showToast: (message: string, options?: Omit<NotificationInput, 'message'>) => void;
 }
 
 export function useWorkspacePersistence({
-  trayImages,
-  setTrayImages,
   images,
   setImages,
   pageTitle,
@@ -144,40 +140,67 @@ export function useWorkspacePersistence({
   setTriageMap,
   ratingMap,
   setRatingMap,
-  setIsAssistantOpen,
   restorePausedDownloads,
-  showToast,
 }: UseWorkspacePersistenceOptions) {
   const queryClient = useQueryClient();
 
-  const [themeConfig, setThemeConfig] = useState<StudioThemeConfig>(() => ({
-    ...DEFAULT_STUDIO_THEME_CONFIG,
-  }));
-  const [themeHydrated, setThemeHydrated] = useState<boolean>(false);
+  const {
+    themeConfig,
+    themeHydrated,
+    activeTab,
+    visitedTabs,
+    editorRequestedTool,
+    galleryRequestedSource,
+    requestedSettingsSection,
+    activeExportPreset,
+    relayUrl,
+    instagramMaxPosts,
+    showCapturePreviews,
+    isSidebarCollapsed,
+    isSetupWizardOpen,
+    setupWizardState,
+  } = useWorkspaceStore(
+    useShallow((s) => ({
+      themeConfig: s.themeConfig,
+      themeHydrated: s.themeHydrated,
+      activeTab: s.activeTab,
+      visitedTabs: s.visitedTabs,
+      editorRequestedTool: s.editorRequestedTool,
+      galleryRequestedSource: s.galleryRequestedSource,
+      requestedSettingsSection: s.requestedSettingsSection,
+      activeExportPreset: s.activeExportPreset,
+      relayUrl: s.relayUrl,
+      instagramMaxPosts: s.instagramMaxPosts,
+      showCapturePreviews: s.showCapturePreviews,
+      isSidebarCollapsed: s.isSidebarCollapsed,
+      isSetupWizardOpen: s.isSetupWizardOpen,
+      setupWizardState: s.setupWizardState,
+    }))
+  );
+
+  const setThemeConfig = useWorkspaceStore((s) => s.setThemeConfig);
+  const setThemeHydrated = useWorkspaceStore((s) => s.setThemeHydrated);
+  const setStoreActiveTab = useWorkspaceStore((s) => s.setActiveTab);
+  const markTabVisited = useWorkspaceStore((s) => s.markTabVisited);
+  const setEditorRequestedTool = useWorkspaceStore((s) => s.setEditorRequestedTool);
+  const setGalleryRequestedSource = useWorkspaceStore((s) => s.setGalleryRequestedSource);
+  const setRequestedSettingsSection = useWorkspaceStore((s) => s.setRequestedSettingsSection);
+  const setActiveExportPreset = useWorkspaceStore((s) => s.setActiveExportPreset);
+  const setRelayUrl = useWorkspaceStore((s) => s.setRelayUrl);
+  const setInstagramMaxPosts = useWorkspaceStore((s) => s.setInstagramMaxPosts);
+  const setShowCapturePreviews = useWorkspaceStore((s) => s.setShowCapturePreviews);
+  const setIsSidebarCollapsed = useWorkspaceStore((s) => s.setIsSidebarCollapsed);
+  const setIsSetupWizardOpen = useWorkspaceStore((s) => s.setIsSetupWizardOpen);
+  const setSetupWizardState = useWorkspaceStore((s) => s.setSetupWizardState);
+  const setTrayImages = useWorkspaceStore((s) => s.setTrayImages);
+  const setIsAssistantOpen = useWorkspaceStore((s) => s.setIsAssistantOpen);
+  const showToast = useWorkspaceStore((s) => s.showToast);
+
   const effectiveTheme = useMemo(
     () => resolveEffectiveStudioTheme(themeConfig),
     [themeConfig]
   );
   const theme = effectiveTheme.mode;
-
-  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('scraper');
-  const [visitedTabs, setVisitedTabs] = useState<Set<WorkspaceTabId>>(() => new Set(['scraper']));
-  const [editorRequestedTool, setEditorRequestedTool] = useState<UnifiedEditorTool | null>(null);
-  const [galleryRequestedSource, setGalleryRequestedSource] = useState<'local' | 'smb' | null>(null);
-  const [requestedSettingsSection, setRequestedSettingsSection] = useState<{
-    id: 'settings-section-account' | 'settings-section-backup';
-    nonce: number;
-  } | null>(null);
-
-  const [activeExportPreset, setActiveExportPreset] = useState<BatchExportPreset | null>(null);
-  const [relayUrl, setRelayUrl] = useState<string>('');
-  const [instagramMaxPosts, setInstagramMaxPosts] = useState<number>(200);
-  const [showCapturePreviews, setShowCapturePreviews] = useState<boolean>(true);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
-  const [isSetupWizardOpen, setIsSetupWizardOpen] = useState<boolean>(false);
-  const [setupWizardState, setSetupWizardState] = useState<SetupWizardState>(() => ({
-    ...DEFAULT_SETUP_WIZARD_STATE,
-  }));
 
   const sqliteWorkspaceHydratedRef = useRef<boolean>(false);
   const skipNextTraySaveRef = useRef<boolean>(false);
@@ -185,19 +208,9 @@ export function useWorkspacePersistence({
   const skipNextIgMaxSaveRef = useRef<boolean>(false);
   const skipFirstAutoSyncRef = useRef<boolean>(true);
 
-  const markTabVisited = useCallback((tab: WorkspaceTabId) => {
-    setVisitedTabs((prev) => {
-      if (prev.has(tab)) return prev;
-      const next = new Set(prev);
-      next.add(tab);
-      return next;
-    });
-  }, []);
-
   const handleSelectTab = useCallback(
     (nextTab: WorkspaceTabId) => {
-      markTabVisited(nextTab);
-      setActiveTab(nextTab);
+      setStoreActiveTab(nextTab);
       saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, nextTab, 80);
       try {
         const nextUrl = new URL(window.location.href);
@@ -213,7 +226,7 @@ export function useWorkspacePersistence({
         // ignore history errors inside sandboxed iframes
       }
     },
-    [markTabVisited]
+    [setStoreActiveTab]
   );
 
   const handleOpenSettingsSection = useCallback(
@@ -234,7 +247,7 @@ export function useWorkspacePersistence({
       };
       window.requestAnimationFrame(tryScroll);
     },
-    [handleSelectTab]
+    [handleSelectTab, setRequestedSettingsSection]
   );
 
   // Resolve persisted/system theme and initial URL ?tab= on client mount
@@ -243,8 +256,7 @@ export function useWorkspacePersistence({
       const params = new URLSearchParams(window.location.search);
       const resolved = resolveWorkspaceTabFromUrlParam(params.get('tab'));
       if (resolved.tab !== 'scraper') {
-        markTabVisited(resolved.tab);
-        setActiveTab(resolved.tab);
+        setStoreActiveTab(resolved.tab);
         if (resolved.editorTool) {
           setEditorRequestedTool(resolved.editorTool);
         }
@@ -263,8 +275,7 @@ export function useWorkspacePersistence({
       try {
         const params = new URLSearchParams(window.location.search);
         const resolved = resolveWorkspaceTabFromUrlParam(params.get('tab'));
-        markTabVisited(resolved.tab);
-        setActiveTab(resolved.tab);
+        setStoreActiveTab(resolved.tab);
         if (resolved.editorTool) {
           setEditorRequestedTool(resolved.editorTool);
         }
@@ -275,7 +286,7 @@ export function useWorkspacePersistence({
           setIsAssistantOpen(true);
         }
       } catch {
-        setActiveTab('scraper');
+        setStoreActiveTab('scraper');
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -460,8 +471,7 @@ export function useWorkspacePersistence({
               ? resolvedWizard.startingTab
               : null);
           if (targetTab && targetTab !== 'scraper') {
-            markTabVisited(targetTab);
-            setActiveTab(targetTab);
+            setStoreActiveTab(targetTab);
           }
         }
         sqliteWorkspaceHydratedRef.current = true;
@@ -529,33 +539,56 @@ export function useWorkspacePersistence({
       window.removeEventListener(LOCAL_PROFILE_APPLIED_EVENT, onLocalProfileApplied);
     };
   }, [
-    markTabVisited,
     queryClient,
     restorePausedDownloads,
     setActiveCaptureMode,
+    setActiveExportPreset,
+    setEditorRequestedTool,
+    setGalleryRequestedSource,
     setImages,
+    setInstagramMaxPosts,
     setIsAssistantOpen,
+    setIsSidebarCollapsed,
     setPageTitle,
     setRatingMap,
+    setRelayUrl,
+    setSetupWizardState,
+    setShowCapturePreviews,
     setSourceUrl,
+    setStoreActiveTab,
+    setThemeConfig,
+    setThemeHydrated,
     setTrayImages,
     setTriageMap,
     setUnshrunkCount,
   ]);
 
-  // Persist Working Tray changes into SQLite
+  // Persist Working Tray changes & mirror SQLite coalescer metrics via imperative subscriptions
+  // so background updates never force React re-renders of useWorkspacePersistence.
   useEffect(() => {
-    if (!sqliteWorkspaceHydratedRef.current) return;
-    if (skipNextTraySaveRef.current) {
-      skipNextTraySaveRef.current = false;
-      return;
-    }
-    saveWorkspaceSettingToSqlite(
-      SQLITE_KV_KEYS.workingTray,
-      sanitizeImagesForSqliteSnapshot(trayImages, 24),
-      220
+    const unsubTray = useWorkspaceStore.subscribe(
+      (s) => s.trayImages,
+      (nextTray) => {
+        if (!sqliteWorkspaceHydratedRef.current) return;
+        if (skipNextTraySaveRef.current) {
+          skipNextTraySaveRef.current = false;
+          return;
+        }
+        saveWorkspaceSettingToSqlite(
+          SQLITE_KV_KEYS.workingTray,
+          sanitizeImagesForSqliteSnapshot(nextTray, 24),
+          220
+        );
+      }
     );
-  }, [trayImages]);
+    const unsubMetrics = subscribeSqliteWriteMetrics((metrics) => {
+      useWorkspaceStore.getState().setSqliteSyncMetrics(metrics);
+    });
+    return () => {
+      unsubTray();
+      unsubMetrics();
+    };
+  }, []);
 
   // Persist Capture Studio results, triage flags, and star ratings into SQLite
   useEffect(() => {
@@ -733,17 +766,22 @@ export function useWorkspacePersistence({
       saveWorkspaceSettingToSqlite('setupWizard', nextWizardState);
 
       setIsSetupWizardOpen(false);
-      markTabVisited(config.startingTab);
-      setActiveTab(config.startingTab);
+      setStoreActiveTab(config.startingTab);
       saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, config.startingTab, 80);
       const profile = getSetupWizardProfile(config.profileId);
       showToast(`Applied "${profile.name}" setup preferences.`);
     },
-    [markTabVisited, showToast]
+    [setIsSetupWizardOpen, setIsSidebarCollapsed, setSetupWizardState, setShowCapturePreviews, setStoreActiveTab, setThemeConfig, showToast]
   );
 
-  const handleClearEditorRequestedTool = useCallback(() => setEditorRequestedTool(null), []);
-  const handleClearGalleryRequestedSource = useCallback(() => setGalleryRequestedSource(null), []);
+  const handleClearEditorRequestedTool = useCallback(
+    () => setEditorRequestedTool(null),
+    [setEditorRequestedTool]
+  );
+  const handleClearGalleryRequestedSource = useCallback(
+    () => setGalleryRequestedSource(null),
+    [setGalleryRequestedSource]
+  );
 
   return {
     themeConfig,
