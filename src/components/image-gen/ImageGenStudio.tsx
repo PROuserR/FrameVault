@@ -162,7 +162,8 @@ import {
 } from '@/utils/image-gen/batchImageGenLogic';
 import type { InpaintOutpaintCanvasHandle } from '@/components/image-gen/InpaintOutpaintCanvas';
 import { ImageGenOutputStage } from '@/components/image-gen/ImageGenOutputStage';
-import { AiWorkflowPanel } from '@/components/image-gen/AiWorkflowPanel';
+import { AiWorkflowPanel, type AiWorkflowInputMode } from '@/components/image-gen/AiWorkflowPanel';
+import { PromptScriptPanel } from '@/components/image-gen/PromptScriptPanel';
 import { AiWorkflowOutputStage } from '@/components/image-gen/AiWorkflowOutputStage';
 import { FamousAspectPresetPicker } from '@/components/image-gen/FamousAspectPresetPicker';
 import { SAMPLE_QWEN_EDIT_COMFY_WORKFLOW } from '@/components/image-gen/sampleQwenWorkflow';
@@ -181,7 +182,16 @@ import {
   expandWorkflowPlanToItems,
   planGalleryWorkflowWithLlm,
   summarizeWorkflowItems,
+  type AiWorkflowAspectRatio,
 } from '@/utils/image-gen/aiWorkflowPlanner';
+import {
+  MAX_SAVED_PROMPT_SCRIPTS,
+  compilePromptScriptToWorkflow,
+  parsePromptScript,
+  sanitizeSavedPromptScripts,
+  type PromptScriptTemplate,
+  type SavedPromptScript,
+} from '@/utils/image-gen/promptScriptLogic';
 import {
   IMAGE_GEN_UI_MODE_EVENT,
   type ImageGenQuickRecipe,
@@ -317,10 +327,19 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [studioWorkMode, setStudioWorkMode] = useState<'single' | 'workflow'>('single');
   const [mode, setMode] = useState<ImageGenGenerationMode>('txt2img');
 
-  // Automated Multi-Stage Gallery Workflow state
+  // Automated Multi-Stage Gallery Workflow & Prompt Script state
+  const [wfInputMode, setWfInputMode] = useState<AiWorkflowInputMode>('script');
+  const [wfScriptText, setWfScriptText] = useState<string>('');
+  const [wfScriptPrefix, setWfScriptPrefix] = useState<string>('');
+  const [wfScriptSuffix, setWfScriptSuffix] = useState<string>('');
+  const [wfScriptNeg, setWfScriptNeg] = useState<string>(
+    'lowres, deformed, blurry, watermark, text'
+  );
+  const [wfScriptRatio, setWfScriptRatio] = useState<AiWorkflowAspectRatio>('3:4');
+  const [wfSavedScripts, setWfSavedScripts] = useState<SavedPromptScript[]>([]);
   const [wfBriefPrompt, setWfBriefPrompt] = useState<string>('');
   const [wfConsistencyMode, setWfConsistencyMode] =
-    useState<AiWorkflowConsistencyMode>('chain-first-output');
+    useState<AiWorkflowConsistencyMode>('prompt-only');
   const [wfReferenceDataUrl, setWfReferenceDataUrl] = useState<string>('');
   const [wfAnchorOutputDataUrl, setWfAnchorOutputDataUrl] = useState<string>('');
   const [wfPlan, setWfPlan] = useState<AiGalleryWorkflowPlan | null>(null);
@@ -490,6 +509,9 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             setPromptHistory(
               (s.imageGenPromptHistory as PromptHistoryEntry[]).slice(0, 20)
             );
+          }
+          if (Array.isArray(s.imageGenPromptScripts)) {
+            setWfSavedScripts(sanitizeSavedPromptScripts(s.imageGenPromptScripts));
           }
 
           const hasIncomingBatch = Boolean(seededBatchImages && seededBatchImages.length > 0);
@@ -860,6 +882,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     if (draft.workflowBrief && draft.workflowBrief.trim()) {
       const briefText = draft.workflowBrief.trim();
       setStudioWorkMode('workflow');
+      setWfInputMode('brief');
       setWfBriefPrompt(briefText);
       setWfError(null);
       setWfIsPlanning(true);
@@ -2363,6 +2386,121 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     void compileWorkflowBrief(tpl.prompt, tpl.consistencyMode);
   };
 
+  const buildCompiledScriptWorkflow = () => {
+    const parsed = parsePromptScript(wfScriptText, {
+      prefix: wfScriptPrefix,
+      suffix: wfScriptSuffix,
+      negativePrompt: wfScriptNeg,
+      aspectRatio: wfScriptRatio,
+      operation: wfConsistencyMode === 'reference-edit' ? 'edit' : 'generate',
+    });
+    if (parsed.steps.length === 0) {
+      setWfError('Add at least one prompt to your list before running.');
+      return null;
+    }
+    return {
+      parsed,
+      ...compilePromptScriptToWorkflow(
+        parsed,
+        wfConsistencyMode,
+        wfPlan?.plannerSource.startsWith('Prompt Script') ? wfItems : undefined
+      ),
+    };
+  };
+
+  const handleLoadScriptQueue = () => {
+    if (wfIsRunning) return;
+    setWfError(null);
+    const compiled = buildCompiledScriptWorkflow();
+    if (!compiled) return;
+    setWfPlan(compiled.plan);
+    setWfItems(compiled.items);
+    onNotify?.(
+      `Loaded ${compiled.items.length} script slot${compiled.items.length === 1 ? '' : 's'} into workflow queue.`
+    );
+  };
+
+  const handleRunPromptScript = () => {
+    if (wfIsRunning) return;
+    setWfError(null);
+    const compiled = buildCompiledScriptWorkflow();
+    if (!compiled) return;
+    setWfPlan(compiled.plan);
+    setWfItems(compiled.items);
+    void executeWorkflowQueue(compiled.items, compiled.plan);
+  };
+
+  const handleApplyScriptTemplate = (tpl: PromptScriptTemplate) => {
+    setWfScriptText(tpl.script);
+    setWfScriptPrefix(tpl.prefix);
+    setWfScriptSuffix(tpl.suffix);
+    setWfScriptRatio(tpl.aspectRatio);
+    setWfConsistencyMode(tpl.consistencyMode);
+    setWfError(null);
+    const parsed = parsePromptScript(tpl.script, {
+      prefix: tpl.prefix,
+      suffix: tpl.suffix,
+      negativePrompt: wfScriptNeg,
+      aspectRatio: tpl.aspectRatio,
+      operation: tpl.consistencyMode === 'reference-edit' ? 'edit' : 'generate',
+    });
+    const compiled = compilePromptScriptToWorkflow(parsed, tpl.consistencyMode);
+    setWfPlan(compiled.plan);
+    setWfItems(compiled.items);
+    setWfAnchorOutputDataUrl('');
+    onNotify?.(`Loaded "${tpl.label}" script (${compiled.items.length} images).`);
+  };
+
+  const handleSavePromptScript = (name: string) => {
+    const cleanName = name.trim().slice(0, 64);
+    if (!cleanName || !wfScriptText.trim()) return;
+    const entry: SavedPromptScript = {
+      id: `ps_${Date.now().toString(36)}`,
+      name: cleanName,
+      script: wfScriptText,
+      prefix: wfScriptPrefix,
+      suffix: wfScriptSuffix,
+      negativePrompt: wfScriptNeg,
+      aspectRatio: wfScriptRatio,
+      consistencyMode: wfConsistencyMode,
+      updatedAt: Date.now(),
+    };
+    const next = [entry, ...wfSavedScripts.filter((s) => s.name !== cleanName)].slice(
+      0,
+      MAX_SAVED_PROMPT_SCRIPTS
+    );
+    setWfSavedScripts(next);
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenPromptScripts, next, 0);
+    onNotify?.(`Saved prompt script "${cleanName}".`);
+  };
+
+  const handleLoadSavedPromptScript = (saved: SavedPromptScript) => {
+    setWfScriptText(saved.script);
+    setWfScriptPrefix(saved.prefix);
+    setWfScriptSuffix(saved.suffix);
+    setWfScriptNeg(saved.negativePrompt);
+    setWfScriptRatio(saved.aspectRatio);
+    setWfConsistencyMode(saved.consistencyMode);
+    setWfError(null);
+    const parsed = parsePromptScript(saved.script, {
+      prefix: saved.prefix,
+      suffix: saved.suffix,
+      negativePrompt: saved.negativePrompt,
+      aspectRatio: saved.aspectRatio,
+      operation: saved.consistencyMode === 'reference-edit' ? 'edit' : 'generate',
+    });
+    const compiled = compilePromptScriptToWorkflow(parsed, saved.consistencyMode);
+    setWfPlan(compiled.plan);
+    setWfItems(compiled.items);
+    onNotify?.(`Loaded saved script "${saved.name}" (${compiled.items.length} images).`);
+  };
+
+  const handleDeleteSavedPromptScript = (id: string) => {
+    const next = wfSavedScripts.filter((s) => s.id !== id);
+    setWfSavedScripts(next);
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenPromptScripts, next, 0);
+  };
+
   const handleUpdateWorkflowStage = (stageId: string, patch: Partial<AiWorkflowStage>) => {
     setWfPlan((prev) => {
       if (!prev) return prev;
@@ -2552,6 +2690,11 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
           const results = await generateImagesWithLocalBackend(settings, reqParams, {
             signal: controller.signal,
             comfyCapabilities,
+            onStatus: (statusMsg) => {
+              setWfProgressText(
+                `#${slot.globalNumber}/${activePlan.totalTargetImages}: ${statusMsg}`
+              );
+            },
           });
           if (!results[0]) {
             throw new Error(`No output returned for #${slot.globalNumber}`);
@@ -2608,7 +2751,11 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                 : entry
             )
           );
-          if (/could not reach|connection refused|failed to fetch|networkerror/i.test(errMessage)) {
+          if (
+            /could not reach|connection refused|failed to fetch|networkerror|lost connection/i.test(
+              errMessage
+            )
+          ) {
             setWfError(`${errMessage} Paused remaining workflow shots so you can reconnect first.`);
             break;
           }
@@ -2980,6 +3127,55 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
 
           {studioWorkMode === 'workflow' ? (
             <AiWorkflowPanel
+              inputMode={wfInputMode}
+              onInputModeChange={setWfInputMode}
+              promptScriptSlot={
+                <PromptScriptPanel
+                  scriptText={wfScriptText}
+                  onScriptTextChange={setWfScriptText}
+                  prefix={wfScriptPrefix}
+                  onPrefixChange={setWfScriptPrefix}
+                  suffix={wfScriptSuffix}
+                  onSuffixChange={setWfScriptSuffix}
+                  negativePrompt={wfScriptNeg}
+                  onNegativePromptChange={setWfScriptNeg}
+                  defaultAspectRatio={wfScriptRatio}
+                  onDefaultAspectRatioChange={setWfScriptRatio}
+                  savedScripts={wfSavedScripts}
+                  onSaveScript={handleSavePromptScript}
+                  onLoadSavedScript={handleLoadSavedPromptScript}
+                  onDeleteSavedScript={handleDeleteSavedPromptScript}
+                  onApplyTemplate={handleApplyScriptTemplate}
+                  consistencyMode={wfConsistencyMode}
+                  onConsistencyModeChange={setWfConsistencyMode}
+                  referenceImageDataUrl={wfReferenceDataUrl}
+                  onReferenceImageChange={setWfReferenceDataUrl}
+                  onPasteReferenceFromClipboard={() => void handlePasteWorkflowRefFromClipboard()}
+                  anchorOutputDataUrl={wfAnchorOutputDataUrl}
+                  activeEngineLabel={
+                    isOnlineBackend
+                      ? activeOnlineModelLabel
+                      : settings.model || activeModelProfile.label
+                  }
+                  comfyWorkflowHint={
+                    settings.backend === 'comfyui'
+                      ? settings.comfyWorkflowTemplate?.trim()
+                        ? 'ComfyUI · Custom JSON'
+                        : `ComfyUI · ${settings.comfyPipeline || 'auto'}`
+                      : undefined
+                  }
+                  plan={wfPlan}
+                  summary={workflowSummary}
+                  isRunningWorkflow={wfIsRunning}
+                  workflowProgressText={wfProgressText}
+                  workflowError={wfError}
+                  onLoadScriptQueue={handleLoadScriptQueue}
+                  onRunScript={handleRunPromptScript}
+                  onStopWorkflow={handleStopWorkflow}
+                  onResetWorkflowQueue={handleResetWorkflowQueue}
+                  onRetryFailedWorkflow={handleRetryFailedWorkflow}
+                />
+              }
               briefPrompt={wfBriefPrompt}
               onBriefPromptChange={setWfBriefPrompt}
               consistencyMode={wfConsistencyMode}

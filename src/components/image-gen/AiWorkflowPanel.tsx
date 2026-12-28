@@ -9,6 +9,7 @@ import React, { useRef } from 'react';
 import {
   AlertCircle,
   ClipboardPaste,
+  FileCode2,
   Layers,
   Loader2,
   Play,
@@ -34,7 +35,12 @@ import {
   clampWorkflowCount,
 } from '@/utils/image-gen/aiWorkflowPlanner';
 
+export type AiWorkflowInputMode = 'script' | 'brief';
+
 interface AiWorkflowPanelProps {
+  inputMode?: AiWorkflowInputMode;
+  onInputModeChange?: (mode: AiWorkflowInputMode) => void;
+  promptScriptSlot?: React.ReactNode;
   briefPrompt: string;
   onBriefPromptChange: (value: string) => void;
   consistencyMode: AiWorkflowConsistencyMode;
@@ -64,6 +70,9 @@ interface AiWorkflowPanelProps {
 
 export const AiWorkflowPanel: React.FC<AiWorkflowPanelProps> = React.memo(
   ({
+    inputMode = 'brief',
+    onInputModeChange,
+    promptScriptSlot,
     briefPrompt,
     onBriefPromptChange,
     consistencyMode,
@@ -108,6 +117,51 @@ export const AiWorkflowPanel: React.FC<AiWorkflowPanelProps> = React.memo(
 
     return (
       <div data-testid="ai-workflow-panel" className="space-y-4">
+        {onInputModeChange && promptScriptSlot && (
+          <div
+            role="tablist"
+            aria-label="Workflow Input Mode"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EEEEEC] dark:bg-[#121216] border border-[#E2E2DF] dark:border-white/[0.08]"
+          >
+            <button
+              type="button"
+              role="tab"
+              data-testid="wf-tab-script"
+              aria-selected={inputMode === 'script'}
+              disabled={isRunningWorkflow}
+              onClick={() => onInputModeChange('script')}
+              className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                inputMode === 'script'
+                  ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-zinc-200'
+              }`}
+            >
+              <FileCode2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>Prompt Script</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="wf-tab-brief"
+              aria-selected={inputMode === 'brief'}
+              disabled={isRunningWorkflow}
+              onClick={() => onInputModeChange('brief')}
+              className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                inputMode === 'brief'
+                  ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-zinc-200'
+              }`}
+            >
+              <Wand2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>Brief Planner</span>
+            </button>
+          </div>
+        )}
+
+        {inputMode === 'script' && promptScriptSlot ? (
+          promptScriptSlot
+        ) : (
+        <>
         {/* Quick Workflow Templates */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -539,6 +593,8 @@ export const AiWorkflowPanel: React.FC<AiWorkflowPanelProps> = React.memo(
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
     );
   }

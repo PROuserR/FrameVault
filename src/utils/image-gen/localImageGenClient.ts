@@ -532,7 +532,8 @@ async function uploadComfyReferenceImage(options: {
   signal?: AbortSignal;
   useCache?: boolean;
 }): Promise<string> {
-  const cacheKey = `${options.transport}::${options.baseUrl}::${options.dataUrl.length}::${options.dataUrl.slice(0, 96)}`;
+  const mid = Math.floor(options.dataUrl.length / 2);
+  const cacheKey = `${options.transport}::${options.baseUrl}::${options.dataUrl.length}::${options.dataUrl.slice(0, 64)}::${options.dataUrl.slice(mid, mid + 64)}::${options.dataUrl.slice(-64)}`;
   if (options.useCache) {
     const cached = comfyUploadFilenameCache.get(cacheKey);
     if (cached) return cached;
@@ -913,6 +914,7 @@ export async function generateImagesWithLocalBackend(
         dataUrl: effectiveParams.initImageDataUrl,
         prefix: 'uip-init',
         signal: callbacks.signal,
+        useCache: true,
       });
 
       if (effectiveParams.maskDataUrl) {
@@ -922,6 +924,7 @@ export async function generateImagesWithLocalBackend(
           dataUrl: effectiveParams.maskDataUrl,
           prefix: 'uip-mask',
           signal: callbacks.signal,
+          useCache: true,
         });
       }
 

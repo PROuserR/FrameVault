@@ -80,6 +80,7 @@ export const SQLITE_KV_KEYS = {
   imageGenPromptHistory: 'imageGenPromptHistory',
   imageGenDraft: 'imageGenDraft',
   imageGenSession: 'imageGenSession',
+  imageGenPromptScripts: 'imageGenPromptScripts',
   photoEditorSession: 'photoEditorSession',
   gifMakerSession: 'gifMakerSession',
   faceSortSession: 'faceSortSession',

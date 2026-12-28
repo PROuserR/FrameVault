@@ -79,6 +79,7 @@ export interface AiWorkflowStepItem {
   aspectRatio: AiWorkflowAspectRatio;
   width: number;
   height: number;
+  seed?: number;
   status: AiWorkflowItemStatus;
   error?: string;
   outputArtifact?: GeneratedImageArtifact;
@@ -1109,7 +1110,12 @@ export function buildWorkflowStepRequestParams(params: {
   } = params;
 
   const isOnline = isOnlineImageGenBackend(settings.backend);
-  const resolvedSeed = baseSeed >= 0 ? baseSeed + item.index : -1;
+  const resolvedSeed =
+    typeof item.seed === 'number' && Number.isFinite(item.seed)
+      ? item.seed
+      : baseSeed >= 0
+        ? baseSeed + item.index
+        : -1;
 
   // Determine effective generation vs edit mode & reference image binding
   let effectiveMode: 'txt2img' | 'img2img' = item.operation === 'edit' ? 'img2img' : 'txt2img';

@@ -129,10 +129,10 @@ export const AiWorkflowOutputStage: React.FC<AiWorkflowOutputStageProps> = React
           </span>
           <div className="max-w-md space-y-1.5">
             <h2 className="font-display text-base sm:text-lg font-bold text-[#111113] dark:text-[#F4F4F6]">
-              Prompt-Driven Gallery Workflow Automation
+              Prompt Script &amp; Gallery Workflows
             </h2>
             <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
-              Describe how many images you want and break them into chapters — for instance, 50 character images spanning illustrations, front turnarounds, profiles, close-ups, and full scenes — then compile and generate the whole organized gallery automatically.
+              Enter a list of prompts separated by empty lines to run them sequentially into a contact sheet, or switch to Brief Planner to auto-draft multi-stage galleries.
             </p>
           </div>
         </div>
