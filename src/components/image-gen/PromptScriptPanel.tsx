@@ -362,9 +362,8 @@ Macro close-up on worn brass saxophone keys, shallow depth of field`}
             onClick={() => setShowDefaults((v) => !v)}
             className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold text-[#111113] dark:text-zinc-200 cursor-pointer"
           >
-            <span>Shared Prefix, Suffix &amp; Ratio</span>
+            <span>Shared Prefix &amp; Suffix</span>
             <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
-              <span>{defaultAspectRatio}</span>
               {showDefaults ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </span>
           </button>
