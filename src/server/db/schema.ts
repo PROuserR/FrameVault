@@ -18,6 +18,7 @@ import {
   type GalleryFolderFileInput,
   type GalleryFolderFileListEntry,
   type GalleryFolderFileSavedMeta,
+  type GalleryFolderManifestEntryInput,
   type GalleryMetaEntryInput,
   type PixelBlastDeckRecord,
   type PixelBlastSavedCardInput,
@@ -42,6 +43,7 @@ export type {
   GalleryFolderFileInput,
   GalleryFolderFileListEntry,
   GalleryFolderFileSavedMeta,
+  GalleryFolderManifestEntryInput,
   GalleryMetaEntryInput,
   PixelBlastDeckRecord,
   PixelBlastSavedCardInput,
@@ -149,6 +151,10 @@ export interface SqliteStore {
   reorderPixelBlastCards: (orderedIds: string[], deckId?: string) => PixelBlastSavedCardMeta[];
   movePixelBlastCardToDeck: (cardId: string, targetDeckId: string) => PixelBlastSavedCardMeta[];
   deletePixelBlastCard: (id: string) => boolean;
+  upsertGalleryFolderManifest: (
+    entries: GalleryFolderManifestEntryInput[],
+    replaceExisting?: boolean
+  ) => number;
   replaceGalleryFolderFiles: (
     entries: GalleryFolderFileInput[],
     replaceExisting?: boolean
@@ -288,7 +294,13 @@ CREATE TABLE IF NOT EXISTS gallery_folder_files (
   file_bytes BLOB NOT NULL,
   size_bytes INTEGER NOT NULL DEFAULT 0,
   is_inline_safe INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  width INTEGER NOT NULL DEFAULT 0,
+  height INTEGER NOT NULL DEFAULT 0,
+  last_modified INTEGER NOT NULL DEFAULT 0,
+  original_size_bytes INTEGER NOT NULL DEFAULT 0,
+  has_binary INTEGER NOT NULL DEFAULT 1,
+  is_thumbnail INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_gallery_folder_files_created ON gallery_folder_files(created_at DESC);
@@ -359,6 +371,25 @@ export function openAndMigrateSqliteDb(dbPath: string): {
   db.exec(
     'CREATE INDEX IF NOT EXISTS idx_pixel_blast_cards_deck_sort ON pixel_blast_cards(deck_id, sort_order ASC, created_at DESC);'
   );
+
+  // Migrate existing SQLite databases that created gallery_folder_files before manifest/dimension columns existed
+  const galleryFileColumns = db.prepare('PRAGMA table_info(gallery_folder_files)').all() as Array<{
+    name: string;
+  }>;
+  const existingGalleryColNames = new Set(galleryFileColumns.map((col) => col.name));
+  const missingGalleryCols: Array<[string, string]> = [
+    ['width', 'INTEGER NOT NULL DEFAULT 0'],
+    ['height', 'INTEGER NOT NULL DEFAULT 0'],
+    ['last_modified', 'INTEGER NOT NULL DEFAULT 0'],
+    ['original_size_bytes', 'INTEGER NOT NULL DEFAULT 0'],
+    ['has_binary', 'INTEGER NOT NULL DEFAULT 1'],
+    ['is_thumbnail', 'INTEGER NOT NULL DEFAULT 0'],
+  ];
+  for (const [colName, colDef] of missingGalleryCols) {
+    if (!existingGalleryColNames.has(colName)) {
+      db.exec(`ALTER TABLE gallery_folder_files ADD COLUMN ${colName} ${colDef};`);
+    }
+  }
 
   const ensureAtLeastOneDeck = () => {
     const row = db.prepare('SELECT COUNT(*) AS c FROM pixel_blast_decks').get() as

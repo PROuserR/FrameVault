@@ -104,12 +104,14 @@ import {
   setGalleryItemsStarredBatch,
 } from '@/utils/gallery/galleryMetadataStore';
 import {
+  deleteWorkspaceSettingsFromSqlite,
   fetchWorkspaceStateFromSqlite,
   getCachedSqliteSetting,
   saveWorkspaceSettingToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
 import {
   SQLITE_KV_KEYS,
+  sanitizeSmbGalleryCatalogSnapshot,
   sanitizeSmbGallerySessionSnapshot,
 } from '@/utils/core/workspacePersistenceLogic';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
@@ -237,6 +239,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   // Connected Share & Gallery State
   const [sessionId, setSessionId] = useState<string>('');
   const [isVirtualDemo, setIsVirtualDemo] = useState<boolean>(false);
+  const [authMode, setAuthMode] = useState<'guest' | 'credentials'>('guest');
   const [connectedUnc, setConnectedUnc] = useState<string>('');
   const [connectedDialect, setConnectedDialect] = useState<string>('SMB2 / SMB3');
   const [items, setItems] = useState<FolderGalleryItem[]>([]);
@@ -529,9 +532,20 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
               }
             });
           } else {
+            if (savedSmb.authMode === 'credentials' || savedSmb.authMode === 'guest') {
+              setAuthMode(savedSmb.authMode);
+            }
             if (savedSmb.expandedFolderPaths.length > 0) {
               setExpandedFolderPaths(new Set(['', ...savedSmb.expandedFolderPaths]));
             }
+            const resolvedHost = saved?.host || savedSmb.host;
+            const resolvedPort = saved?.port || savedSmb.port || 445;
+            const resolvedShare = saved?.share || savedSmb.share;
+            const resolvedSubPath = saved?.subPath ?? savedSmb.subPath;
+            const resolvedUsername = saved?.username ?? savedSmb.username;
+            const resolvedDomain = saved?.domain ?? savedSmb.domain;
+            const resolvedRecursive = saved?.recursive ?? savedSmb.recursive;
+
             if (!saved?.host && savedSmb.host) {
               setHost(savedSmb.host);
               setPort(savedSmb.port || 445);
@@ -542,13 +556,132 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
               setRecursive(savedSmb.recursive);
               setUncInput(formatSmbUncPath(savedSmb.host, savedSmb.share, savedSmb.subPath));
             }
-            setShowConnectionWorkbench(
-              savedSmb.isConnected ? true : savedSmb.showConnectionWorkbench
+
+            const savedCatalog = sanitizeSmbGalleryCatalogSnapshot(
+              state?.settings?.[SQLITE_KV_KEYS.smbGalleryCatalog] ??
+                getCachedSqliteSetting(SQLITE_KV_KEYS.smbGalleryCatalog)
             );
-            if (savedSmb.isConnected && !savedSmb.isVirtualDemo && savedSmb.host) {
-              setScanSummaryText(
-                `Restored settings for ${formatSmbUncPath(savedSmb.host, savedSmb.share)} — enter credentials and click Connect to re-open the live share.`
+            const hasMatchingCatalog = Boolean(
+              savedSmb.isConnected &&
+                savedCatalog &&
+                resolvedHost &&
+                resolvedShare &&
+                savedCatalog.host.toLowerCase() === resolvedHost.toLowerCase() &&
+                savedCatalog.share.toLowerCase() === resolvedShare.toLowerCase()
+            );
+
+            if (hasMatchingCatalog && savedCatalog) {
+              const catalogScope = buildSmbMetaScope(savedCatalog.host, savedCatalog.share);
+              metaScopeRef.current = catalogScope;
+              const hydratedCatalogItems = hydrateItemsWithMetadata(
+                savedCatalog.items,
+                catalogScope
               );
+              const validIds = new Set(hydratedCatalogItems.map((it) => it.id));
+              setItems(hydratedCatalogItems);
+              setOtherFiles(savedCatalog.otherFiles);
+              setRemoteFolders(savedCatalog.remoteFolders);
+              setConnectedUnc(
+                savedCatalog.connectedUnc ||
+                  formatSmbUncPath(savedCatalog.host, savedCatalog.share, savedCatalog.subPath)
+              );
+              setConnectedDialect(savedCatalog.connectedDialect || 'SMB2 / SMB3');
+              setTruncatedNotice(savedCatalog.truncatedNotice);
+              setFoldersTruncatedNotice(savedCatalog.foldersTruncatedNotice);
+              setSelectedIds(new Set(savedSmb.selectedIds.filter((id) => validIds.has(id))));
+              setLightboxItemId(
+                savedSmb.lightboxItemId && validIds.has(savedSmb.lightboxItemId)
+                  ? savedSmb.lightboxItemId
+                  : null
+              );
+              setShowConnectionWorkbench(savedSmb.showConnectionWorkbench);
+
+              void hydrateGalleryMetadataFromSqlite(catalogScope).then((map) => {
+                if (!cancelled) {
+                  setItems((prev) => hydrateItemsWithMetadata(prev, catalogScope, map));
+                }
+              });
+
+              if (savedSmb.authMode === 'guest') {
+                setScanSummaryText(
+                  `Restored cached index for ${formatSmbUncPath(resolvedHost, resolvedShare)} — reconnecting guest share in background...`
+                );
+                void (async () => {
+                  try {
+                    const res = await fetch('/api/smb/browse', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        host: resolvedHost,
+                        port: resolvedPort,
+                        share: resolvedShare,
+                        subPath: resolvedSubPath.trim(),
+                        domain: resolvedDomain.trim(),
+                        username: resolvedUsername.trim() || 'guest',
+                        password: '',
+                        recursive: resolvedRecursive,
+                        maxImages: DEFAULT_SMB_MAX_IMAGES,
+                        maxDirs: DEFAULT_SMB_MAX_DIRS,
+                        includeOtherFiles: true,
+                      }),
+                    });
+                    if (cancelled || !res.ok) {
+                      if (!cancelled) {
+                        setScanSummaryText(
+                          `Restored cached catalog for ${formatSmbUncPath(resolvedHost, resolvedShare)} — click Connect to refresh live previews.`
+                        );
+                      }
+                      return;
+                    }
+                    const data = await res.json();
+                    if (cancelled) return;
+                    const sid = String(data.sessionId || '');
+                    const records: SmbRemoteImageRecord[] = Array.isArray(data.items)
+                      ? data.items
+                      : [];
+                    const fileRecords: SmbRemoteFileRecord[] = Array.isArray(data.otherFiles)
+                      ? data.otherFiles
+                      : [];
+                    const folderRecords: SmbRemoteFolderRecord[] = Array.isArray(data.folders)
+                      ? data.folders
+                      : [];
+                    const mapped = mapSmbEntriesToGalleryItems(records, {
+                      sessionId: sid,
+                      share: resolvedShare,
+                    });
+                    const hydratedLive = hydrateItemsWithMetadata(mapped, catalogScope);
+                    setSessionId(sid);
+                    setItems(hydratedLive);
+                    setOtherFiles(fileRecords);
+                    setRemoteFolders(folderRecords);
+                    setConnectedUnc(
+                      formatSmbUncPath(resolvedHost, resolvedShare, resolvedSubPath)
+                    );
+                    setTruncatedNotice(Boolean(data.truncated));
+                    setFoldersTruncatedNotice(Boolean(data.foldersTruncated));
+                    setScanSummaryText(null);
+                  } catch {
+                    if (!cancelled) {
+                      setScanSummaryText(
+                        `Restored cached catalog for ${formatSmbUncPath(resolvedHost, resolvedShare)} — click Connect to refresh live previews.`
+                      );
+                    }
+                  }
+                })();
+              } else {
+                setScanSummaryText(
+                  `Restored cached catalog for ${formatSmbUncPath(resolvedHost, resolvedShare)} — re-enter credentials and click Connect to refresh live previews.`
+                );
+              }
+            } else {
+              setShowConnectionWorkbench(
+                savedSmb.isConnected ? true : savedSmb.showConnectionWorkbench
+              );
+              if (savedSmb.isConnected && !savedSmb.isVirtualDemo && savedSmb.host) {
+                setScanSummaryText(
+                  `Restored settings for ${formatSmbUncPath(savedSmb.host, savedSmb.share)} — enter credentials and click Connect to re-open the live share.`
+                );
+              }
             }
           }
         }
@@ -621,8 +754,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       return;
     }
     const snap = sanitizeSmbGallerySessionSnapshot({
-      isConnected: Boolean(sessionId),
+      isConnected: Boolean(sessionId || connectedUnc),
       isVirtualDemo,
+      authMode,
       host,
       port,
       share,
@@ -662,7 +796,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     }
   }, [
     sessionId,
+    connectedUnc,
     isVirtualDemo,
+    authMode,
     host,
     port,
     share,
@@ -1117,16 +1253,19 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         coverUrls: f.coverPaths?.map((p) => buildSmbThumbnailUrl(sid, p)),
       }));
 
+      const nextAuthMode: 'guest' | 'credentials' = password.trim() ? 'credentials' : 'guest';
+      setAuthMode(nextAuthMode);
       const smbScope = buildSmbMetaScope(activeHost, activeShare);
       metaScopeRef.current = smbScope;
       const hydratedMapped = hydrateItemsWithMetadata(mapped, smbScope);
       const mountedTree = buildFolderTree(hydratedMapped, activeShare, seeds);
       const totalFolderCount = countFolderTreeNodes(mountedTree);
+      const uncStr = formatSmbUncPath(activeHost, activeShare, subPath);
       setSessionId(sid);
       setItems(hydratedMapped);
       setOtherFiles(fileRecords);
       setRemoteFolders(folderRecords);
-      setConnectedUnc(formatSmbUncPath(activeHost, activeShare, subPath));
+      setConnectedUnc(uncStr);
       setTruncatedNotice(Boolean(data.truncated));
       setFoldersTruncatedNotice(Boolean(data.foldersTruncated));
       setBrowseMode('folders');
@@ -1143,6 +1282,25 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       resetGalleryFilters();
       setVisibleLimit(60);
       setShowConnectionWorkbench(false);
+
+      const catalogSnap = sanitizeSmbGalleryCatalogSnapshot({
+        host: activeHost,
+        port,
+        share: activeShare,
+        subPath: subPath.trim(),
+        connectedUnc: uncStr,
+        connectedDialect,
+        truncatedNotice: Boolean(data.truncated),
+        foldersTruncatedNotice: Boolean(data.foldersTruncated),
+        items: hydratedMapped,
+        otherFiles: fileRecords,
+        remoteFolders: folderRecords,
+        savedAt: Date.now(),
+      });
+      if (catalogSnap) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.smbGalleryCatalog, catalogSnap, 0);
+      }
+
       void hydrateGalleryMetadataFromSqlite(smbScope).then((map) => {
         setItems((prev) => hydrateItemsWithMetadata(prev, smbScope, map));
       });
@@ -1277,6 +1435,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     setLightboxItemId(null);
     resetGalleryFilters();
     setShowConnectionWorkbench(true);
+    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.smbGalleryCatalog]);
     onNotify?.('Disconnected SMB network share session.');
   };
 

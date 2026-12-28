@@ -220,7 +220,7 @@ export function useWorkspacePersistence({
   const handleSelectTab = useCallback(
     (nextTab: WorkspaceTabId) => {
       setStoreActiveTab(nextTab);
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, nextTab, 80);
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, nextTab, 0);
       try {
         const nextUrl = new URL(window.location.href);
         if (nextTab === 'scraper') {
@@ -821,7 +821,7 @@ export function useWorkspacePersistence({
 
       setIsSetupWizardOpen(false);
       setStoreActiveTab(config.startingTab);
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, config.startingTab, 80);
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.lastActiveTab, config.startingTab, 0);
       const profile = getSetupWizardProfile(config.profileId);
       showToast(`Applied "${profile.name}" setup preferences.`);
     },

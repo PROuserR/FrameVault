@@ -31,6 +31,7 @@ import {
 } from '@/utils/gallery/folderTreeLogic';
 import {
   clearLocalFolderBlobs,
+  encodeCompactStorageThumbnail,
   extractDimensionsAndThumbnail,
   getCachedThumbnailMeta,
   registerLocalFolderBlob,
@@ -57,7 +58,9 @@ import {
   fetchWorkspaceStateFromSqlite,
   getCachedSqliteSetting,
   saveGalleryFolderFilesToSqlite,
+  saveGalleryFolderManifestToSqlite,
   saveWorkspaceSettingToSqlite,
+  type SqliteGalleryFolderManifestEntry,
 } from '@/utils/core/workspaceSqliteClient';
 import {
   SAMPLE_FOLDER_BLUEPRINT,
@@ -154,6 +157,8 @@ export function useFolderGallerySession({
   const hasHydratedSessionRef = useRef<boolean>(false);
   const skipNextViewSaveRef = useRef<boolean>(false);
   const skipNextSessionSaveRef = useRef<boolean>(false);
+  const isBackedByGalleryFilesRef = useRef<boolean>(false);
+  const isPersistingRef = useRef<boolean>(false);
 
   const revokeStoredObjectUrls = useCallback(() => {
     for (const url of objectUrlsRef.current) {
@@ -209,11 +214,19 @@ export function useFolderGallerySession({
       otherFiles?: LocalOtherFileRecord[];
       expandedFolderPaths?: string[];
       faceScanMap?: Record<string, FaceScanResult>;
+      backedByGalleryFiles?: boolean;
+      expectedItemCount?: number;
     }) =>
       sanitizeLocalGallerySessionSnapshot({
         folderName: overrides?.folderName ?? folderNameRef.current,
         items: overrides?.items ?? itemsRef.current,
         otherFiles: overrides?.otherFiles ?? otherFilesRef.current,
+        ...(typeof overrides?.backedByGalleryFiles === 'boolean'
+          ? { backedByGalleryFiles: overrides.backedByGalleryFiles }
+          : {}),
+        ...(typeof overrides?.expectedItemCount === 'number'
+          ? { expectedItemCount: overrides.expectedItemCount }
+          : {}),
         browseMode: viewFields.browseMode,
         currentFolderPath: viewFields.currentFolderPath,
         includeNestedInFolder: viewFields.includeNestedInFolder,
@@ -303,9 +316,10 @@ export function useFolderGallerySession({
 
     const hydrate = async () => {
       try {
-        const [workspaceState] = await Promise.all([
+        const [workspaceState, , filesRes] = await Promise.all([
           fetchWorkspaceStateFromSqlite(),
           hydrateGalleryMetadataFromSqlite('local'),
+          fetchGalleryFolderFilesListFromSqlite(),
         ]);
         if (cancelled || ingestGenerationRef.current !== genId) return;
 
@@ -329,23 +343,73 @@ export function useFolderGallerySession({
         const savedView = sanitizeLocalGalleryViewStateSnapshot(cachedViewSetting);
         const savedSession = sanitizeLocalGallerySessionSnapshot(cachedSessionSetting);
 
+        const hasFilesInDb = Boolean(filesRes && filesRes.files.length > 0);
+        const savedTotalCount = savedSession
+          ? savedSession.items.length + savedSession.otherFiles.length
+          : 0;
+        const folderNameMismatch = Boolean(
+          hasFilesInDb &&
+            savedSession &&
+            filesRes?.folderName &&
+            savedSession.folderName &&
+            filesRes.folderName !== savedSession.folderName
+        );
+        const shouldReconstructFromFiles = Boolean(
+          hasFilesInDb &&
+            (!savedSession ||
+              savedSession.backedByGalleryFiles ||
+              savedSession.items.length === 0 ||
+              folderNameMismatch ||
+              filesRes!.files.length > savedTotalCount)
+        );
+
         let effectiveSession: LocalGallerySessionSnapshot | null = null;
         let reconstructedFromFiles = false;
 
+        if (shouldReconstructFromFiles && filesRes) {
+          const reconstructed = reconstructLocalGalleryFromCachedFiles(filesRes.files, savedView);
+          if (reconstructed) {
+            // Preserve any previously saved face scan results whose IDs match reconstructed items
+            const validRecIds = new Set(reconstructed.items.map((it) => it.id));
+            const preservedFaceScans: Record<string, FaceScanResult> = {};
+            if (savedSession?.faceScanMap) {
+              for (const [k, v] of Object.entries(savedSession.faceScanMap)) {
+                if (validRecIds.has(k)) preservedFaceScans[k] = v;
+              }
+            }
+            const merged = savedSession
+              ? mergeLocalGallerySessionWithView(
+                  {
+                    ...reconstructed,
+                    faceScanMap: preservedFaceScans,
+                    selectedIds:
+                      savedView?.selectedIds && savedView.selectedIds.length > 0
+                        ? savedView.selectedIds.filter((id) => validRecIds.has(id))
+                        : savedSession.selectedIds.filter((id) => validRecIds.has(id)),
+                    lightboxItemId:
+                      savedView?.lightboxItemId && validRecIds.has(savedView.lightboxItemId)
+                        ? savedView.lightboxItemId
+                        : savedSession.lightboxItemId &&
+                            validRecIds.has(savedSession.lightboxItemId)
+                          ? savedSession.lightboxItemId
+                          : null,
+                  },
+                  savedView
+                )
+              : reconstructed;
+            effectiveSession = merged;
+            reconstructedFromFiles = true;
+          }
+        }
+
         if (
+          !effectiveSession &&
           savedSession &&
           (savedSession.items.length > 0 ||
             savedSession.otherFiles.length > 0 ||
             savedSession.folderName.length > 0)
         ) {
           effectiveSession = mergeLocalGallerySessionWithView(savedSession, savedView);
-        } else {
-          const filesRes = await fetchGalleryFolderFilesListFromSqlite();
-          if (cancelled || ingestGenerationRef.current !== genId) return;
-          if (filesRes && filesRes.files.length > 0) {
-            effectiveSession = reconstructLocalGalleryFromCachedFiles(filesRes.files, savedView);
-            reconstructedFromFiles = true;
-          }
         }
 
         if (!effectiveSession) {
@@ -359,6 +423,9 @@ export function useFolderGallerySession({
           return;
         }
 
+        const isBacked = Boolean(reconstructedFromFiles || effectiveSession.backedByGalleryFiles);
+        isBackedByGalleryFilesRef.current = isBacked;
+
         const hydratedItems = hydrateItemsWithMetadata(effectiveSession.items, 'local');
         const validIds = new Set(hydratedItems.map((it) => it.id));
         const restoredSelected = new Set(
@@ -370,7 +437,7 @@ export function useFolderGallerySession({
             : null;
 
         skipNextViewSaveRef.current = true;
-        skipNextSessionSaveRef.current = !reconstructedFromFiles;
+        skipNextSessionSaveRef.current = !reconstructedFromFiles || Boolean(savedSession?.backedByGalleryFiles);
         hasHydratedSessionRef.current = true;
 
         setFolderName(effectiveSession.folderName);
@@ -383,12 +450,15 @@ export function useFolderGallerySession({
         setLightboxItemId(restoredLightboxId);
         applyRestoredSnapshotView(effectiveSession);
 
-        if (reconstructedFromFiles) {
+        if (reconstructedFromFiles && !savedSession?.backedByGalleryFiles) {
           saveWorkspaceSettingToSqlite(
             SQLITE_KV_KEYS.localGallerySession,
             {
               ...effectiveSession,
-              items: hydratedItems,
+              backedByGalleryFiles: true,
+              expectedItemCount: hydratedItems.length,
+              items: hydratedItems.length > 100 ? [] : hydratedItems,
+              otherFiles: hydratedItems.length > 100 ? [] : effectiveSession.otherFiles,
               selectedIds: Array.from(restoredSelected),
               lightboxItemId: restoredLightboxId,
               savedAt: Date.now(),
@@ -398,7 +468,11 @@ export function useFolderGallerySession({
         }
 
         const itemsNeedingDimensions = hydratedItems.filter(
-          (it) => it.mediaKind !== 'video' && (it.width <= 0 || it.height <= 0)
+          (it) =>
+            it.hasBinary !== false &&
+            Boolean(it.previewUrl) &&
+            it.mediaKind !== 'video' &&
+            (it.width <= 0 || it.height <= 0)
         );
         if (itemsNeedingDimensions.length > 0) {
           void runThumbnailHydration(
@@ -456,6 +530,7 @@ export function useFolderGallerySession({
   // Full gallery session persistence (items, companion files, face scan map, view fields)
   useEffect(() => {
     if (!hasHydratedSessionRef.current) return;
+    if (isPersistingRef.current) return;
     if (skipNextSessionSaveRef.current) {
       skipNextSessionSaveRef.current = false;
       return;
@@ -463,6 +538,22 @@ export function useFolderGallerySession({
     const hasContent =
       folderName.trim().length > 0 || items.length > 0 || otherFiles.length > 0;
     if (!hasContent) return;
+
+    // Big or gallery_folder_files-backed folders persist a tiny header (<4 KB)
+    // so keepalive/unload always succeeds and full items reconstruct from gallery_folder_files.
+    if (isBackedByGalleryFilesRef.current || items.length > 100) {
+      if (items.length === 0 && otherFiles.length === 0) return;
+      const headerSnap = buildCurrentSessionSnapshot({
+        items: [],
+        otherFiles: [],
+        backedByGalleryFiles: true,
+        expectedItemCount: items.length,
+      });
+      if (headerSnap) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, headerSnap, 220, 800);
+      }
+      return;
+    }
 
     const sessionSnap = buildCurrentSessionSnapshot();
     if (!sessionSnap) return;
@@ -606,124 +697,350 @@ export function useFolderGallerySession({
         }.`
       );
 
-      const MAX_PERSIST_FILES = 200;
-      const MAX_PERSIST_BYTES = 25 * 1024 * 1024;
-      const persistCandidates: Array<{
+      const MAX_PERSIST_FILES = 3000;
+      const MAX_FULL_RES_SINGLE_BYTES = 450 * 1024;
+      const MAX_FULL_RES_TOTAL_BYTES = 32 * 1024 * 1024;
+      const MAX_DIRECT_NON_IMAGE_BYTES = 25 * 1024 * 1024;
+      const BATCH_MAX_FILES = 25;
+      const BATCH_MAX_BYTES = 3.5 * 1024 * 1024;
+
+      isBackedByGalleryFilesRef.current = true;
+      isPersistingRef.current = true;
+
+      // Immediately flush compact view + header so folder path and expected count survive an instant reload
+      const initialExpandedArr = Array.from(defaultExpanded);
+      const initialViewSnap = buildCurrentViewSnapshot({
+        folderName: resolvedLabel,
+        expandedFolderPaths: initialExpandedArr,
+      });
+      if (initialViewSnap) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, initialViewSnap, 0);
+      }
+      const initialHeaderSnap = buildCurrentSessionSnapshot({
+        folderName: resolvedLabel,
+        items: [],
+        otherFiles: [],
+        expandedFolderPaths: initialExpandedArr,
+        backedByGalleryFiles: true,
+        expectedItemCount: hydratedItems.length,
+      });
+      if (initialHeaderSnap) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, initialHeaderSnap, 0);
+      }
+
+      type PersistCandidate = {
         id: string;
         kind: 'media' | 'other';
+        mediaKind: 'image' | 'video' | 'audio' | 'other';
         file: Blob;
         filename: string;
         relativePath: string;
-      }> = [];
+        mimeType: string;
+        width: number;
+        height: number;
+        lastModified: number;
+        originalSizeBytes: number;
+        signature: string;
+      };
+
+      const persistCandidates: PersistCandidate[] = [];
       mediaEntries.forEach(({ file }, idx) => {
         const it = hydratedItems[idx];
-        if (
-          it &&
-          file.size > 0 &&
-          file.size <= MAX_PERSIST_BYTES &&
-          persistCandidates.length < MAX_PERSIST_FILES
-        ) {
-          persistCandidates.push({
-            id: it.id,
-            kind: 'media',
-            file,
-            filename: it.filename,
-            relativePath: it.relativePath,
-          });
-        }
+        if (!it || persistCandidates.length >= MAX_PERSIST_FILES) return;
+        persistCandidates.push({
+          id: it.id,
+          kind: 'media',
+          mediaKind: it.mediaKind || 'image',
+          file,
+          filename: it.filename,
+          relativePath: it.relativePath,
+          mimeType: it.mimeType || file.type || getMediaMimeTypeByFilename(it.filename),
+          width: it.width || 0,
+          height: it.height || 0,
+          lastModified: it.lastModified || stamp,
+          originalSizeBytes: it.sizeBytes || file.size || 0,
+          signature: it.fileSignature || buildFolderFileSignature(it.relativePath, file.size || 0, it.lastModified || stamp),
+        });
       });
       nonMediaEntries.forEach(({ file }, idx) => {
         const other = initialOtherFiles[idx];
-        if (
-          other &&
-          file.size > 0 &&
-          file.size <= MAX_PERSIST_BYTES &&
-          persistCandidates.length < MAX_PERSIST_FILES
-        ) {
-          persistCandidates.push({
-            id: other.id,
-            kind: 'other',
-            file,
-            filename: other.filename,
-            relativePath: other.relativePath,
-          });
-        }
+        if (!other || persistCandidates.length >= MAX_PERSIST_FILES) return;
+        persistCandidates.push({
+          id: other.id,
+          kind: 'other',
+          mediaKind: 'other',
+          file,
+          filename: other.filename,
+          relativePath: other.relativePath,
+          mimeType: other.mimeType || file.type || 'application/octet-stream',
+          width: 0,
+          height: 0,
+          lastModified: other.lastModified || stamp,
+          originalSizeBytes: other.sizeBytes || file.size || 0,
+          signature: '',
+        });
       });
 
+      const willCompactSet = new Set<string>();
+      for (const c of persistCandidates) {
+        const isAnimatedOrVector =
+          /\.(?:gif|svg)(?:[?#]|$)/i.test(c.filename) || /image\/(gif|svg)/i.test(c.mimeType);
+        if (
+          c.kind === 'media' &&
+          c.mediaKind === 'image' &&
+          !isAnimatedOrVector &&
+          c.originalSizeBytes > MAX_FULL_RES_SINGLE_BYTES
+        ) {
+          willCompactSet.add(c.id);
+        }
+      }
+      const decodeTargetsForHydration = pendingDecode.filter(
+        ({ item }) => !willCompactSet.has(item.id)
+      );
+
       const persistBinaryPromise = (async () => {
-        if (persistCandidates.length === 0) return;
-        const UPLOAD_BATCH_SIZE = 10;
-        const allDurableUrlMap = new Map<string, string>();
-        for (let start = 0; start < persistCandidates.length; start += UPLOAD_BATCH_SIZE) {
-          if (ingestGenerationRef.current !== genId) return;
-          const chunk = persistCandidates.slice(start, start + UPLOAD_BATCH_SIZE);
-          const saved = await saveGalleryFolderFilesToSqlite(
-            chunk.map(({ id, file, filename, relativePath }) => ({
-              id,
-              file,
-              filename,
-              relativePath,
-            })),
+        try {
+          if (persistCandidates.length === 0) return;
+
+          // 1) Commit full JSON manifest FIRST (replace = true on chunk 0) so no subfolder is ever empty on reload
+          const manifestEntries: SqliteGalleryFolderManifestEntry[] = persistCandidates.map((c) => ({
+            id: c.id,
+            filename: c.filename,
+            relativePath: c.relativePath,
+            mimeType: c.mimeType,
+            ...(c.width > 0 ? { width: c.width } : {}),
+            ...(c.height > 0 ? { height: c.height } : {}),
+            ...(c.lastModified > 0 ? { lastModified: c.lastModified } : {}),
+            ...(c.originalSizeBytes > 0 ? { originalSizeBytes: c.originalSizeBytes } : {}),
+          }));
+
+          const manifestOk = await saveGalleryFolderManifestToSqlite(
+            manifestEntries,
             resolvedLabel,
-            start === 0
+            true
           );
-          if (ingestGenerationRef.current !== genId || !saved || saved.length === 0) {
-            continue;
-          }
-          const urlMap = new Map(saved.map((entry) => [entry.id, entry.url]));
-          for (const [k, v] of urlMap.entries()) {
-            allDurableUrlMap.set(k, v);
-          }
-          for (const entry of chunk) {
-            const durableUrl = urlMap.get(entry.id);
-            if (durableUrl && entry.kind === 'media') {
-              setCachedImageBlob(durableUrl, entry.file);
+          if (ingestGenerationRef.current !== genId || !manifestOk) return;
+
+          // 2) Smart-hybrid binary uploads in byte-budgeted batches (replace = false)
+          let cumulativeFullResBytes = 0;
+          type PreparedUpload = {
+            id: string;
+            kind: 'media' | 'other';
+            file: Blob;
+            filename: string;
+            relativePath: string;
+            mimeType: string;
+            width: number;
+            height: number;
+            lastModified: number;
+            originalSizeBytes: number;
+            isThumbnail: boolean;
+          };
+
+          const flushBatch = async (batch: PreparedUpload[]) => {
+            if (batch.length === 0 || ingestGenerationRef.current !== genId) return;
+            const saved = await saveGalleryFolderFilesToSqlite(
+              batch.map((b) => ({
+                id: b.id,
+                file: b.file,
+                filename: b.filename,
+                relativePath: b.relativePath,
+                mimeType: b.mimeType,
+                width: b.width,
+                height: b.height,
+                lastModified: b.lastModified,
+                originalSizeBytes: b.originalSizeBytes,
+                isThumbnail: b.isThumbnail,
+              })),
+              resolvedLabel,
+              false
+            );
+            if (ingestGenerationRef.current !== genId || !saved || saved.length === 0) return;
+            const metaById = new Map(saved.map((entry) => [entry.id, entry]));
+            const batchById = new Map(batch.map((b) => [b.id, b]));
+            for (const b of batch) {
+              const savedEntry = metaById.get(b.id);
+              if (savedEntry?.url && b.kind === 'media' && !b.isThumbnail) {
+                setCachedImageBlob(savedEntry.url, b.file);
+              }
+            }
+            setItems((prev) =>
+              prev.map((it) => {
+                const savedEntry = metaById.get(it.id);
+                const orig = batchById.get(it.id);
+                if (!savedEntry?.url || !orig) return it;
+                if (orig.isThumbnail) {
+                  // Keep high-res blob: URL for active session previewUrl; store durable thumbnailUrl
+                  return {
+                    ...it,
+                    thumbnailUrl: savedEntry.url,
+                    hasBinary: true,
+                    isThumbnail: true,
+                    ...(orig.width > 0 && it.width <= 0 ? { width: orig.width } : {}),
+                    ...(orig.height > 0 && it.height <= 0 ? { height: orig.height } : {}),
+                  };
+                }
+                return {
+                  ...it,
+                  previewUrl: savedEntry.url,
+                  hasBinary: true,
+                  ...(orig.width > 0 && it.width <= 0 ? { width: orig.width } : {}),
+                  ...(orig.height > 0 && it.height <= 0 ? { height: orig.height } : {}),
+                };
+              })
+            );
+            setOtherFiles((prev) =>
+              prev.map((of) => {
+                const savedEntry = metaById.get(of.id);
+                return savedEntry?.url ? { ...of, downloadUrl: savedEntry.url } : of;
+              })
+            );
+          };
+
+          let batch: PreparedUpload[] = [];
+          let batchBytes = 0;
+
+          const PREP_WAVE_SIZE = 12;
+          for (let i = 0; i < persistCandidates.length; i += PREP_WAVE_SIZE) {
+            if (ingestGenerationRef.current !== genId) return;
+            const wave = persistCandidates.slice(i, i + PREP_WAVE_SIZE);
+            const preparedWave = await Promise.all(
+              wave.map(async (c): Promise<PreparedUpload | null> => {
+                if (c.originalSizeBytes <= 0) return null;
+                if (c.kind === 'media' && c.mediaKind === 'image') {
+                  const isAnimatedOrVector =
+                    /\.(?:gif|svg)(?:[?#]|$)/i.test(c.filename) ||
+                    /image\/(gif|svg)/i.test(c.mimeType);
+                  const keepFullRes =
+                    (isAnimatedOrVector && c.originalSizeBytes <= 10 * 1024 * 1024) ||
+                    (c.originalSizeBytes <= MAX_FULL_RES_SINGLE_BYTES &&
+                      cumulativeFullResBytes + c.originalSizeBytes <= MAX_FULL_RES_TOTAL_BYTES);
+
+                  if (keepFullRes) {
+                    cumulativeFullResBytes += c.originalSizeBytes;
+                    return {
+                      id: c.id,
+                      kind: c.kind,
+                      file: c.file,
+                      filename: c.filename,
+                      relativePath: c.relativePath,
+                      mimeType: c.mimeType,
+                      width: c.width,
+                      height: c.height,
+                      lastModified: c.lastModified,
+                      originalSizeBytes: c.originalSizeBytes,
+                      isThumbnail: false,
+                    };
+                  }
+
+                  const compacted = await encodeCompactStorageThumbnail({
+                    file: c.file,
+                    filename: c.filename,
+                    signature: c.signature,
+                    maxEdge: 480,
+                  });
+                  if (compacted.width > 0 && compacted.height > 0 && ingestGenerationRef.current === genId) {
+                    setItems((prev) =>
+                      prev.map((it) =>
+                        it.id === c.id && (it.width <= 0 || it.height <= 0)
+                          ? { ...it, width: compacted.width, height: compacted.height }
+                          : it
+                      )
+                    );
+                  }
+                  if (compacted.blob && compacted.blob.size > 0) {
+                    return {
+                      id: c.id,
+                      kind: c.kind,
+                      file: compacted.blob,
+                      filename: c.filename,
+                      relativePath: c.relativePath,
+                      mimeType: compacted.blob.type || 'image/webp',
+                      width: compacted.width || c.width,
+                      height: compacted.height || c.height,
+                      lastModified: c.lastModified,
+                      originalSizeBytes: c.originalSizeBytes,
+                      isThumbnail: true,
+                    };
+                  }
+                  return null;
+                }
+
+                // Video, audio, or companion file: upload directly only within remaining budget
+                if (
+                  c.originalSizeBytes <= MAX_DIRECT_NON_IMAGE_BYTES &&
+                  cumulativeFullResBytes + c.originalSizeBytes <= MAX_FULL_RES_TOTAL_BYTES
+                ) {
+                  cumulativeFullResBytes += c.originalSizeBytes;
+                  return {
+                    id: c.id,
+                    kind: c.kind,
+                    file: c.file,
+                    filename: c.filename,
+                    relativePath: c.relativePath,
+                    mimeType: c.mimeType,
+                    width: c.width,
+                    height: c.height,
+                    lastModified: c.lastModified,
+                    originalSizeBytes: c.originalSizeBytes,
+                    isThumbnail: false,
+                  };
+                }
+                return null;
+              })
+            );
+
+            for (const prepared of preparedWave) {
+              if (!prepared) continue;
+              if (
+                batch.length >= BATCH_MAX_FILES ||
+                (batch.length > 0 && batchBytes + prepared.file.size > BATCH_MAX_BYTES)
+              ) {
+                await flushBatch(batch);
+                batch = [];
+                batchBytes = 0;
+              }
+              batch.push(prepared);
+              batchBytes += prepared.file.size;
             }
           }
-          setItems((prev) =>
-            prev.map((it) => {
-              const durableUrl = urlMap.get(it.id);
-              return durableUrl ? { ...it, previewUrl: durableUrl } : it;
-            })
-          );
-          setOtherFiles((prev) =>
-            prev.map((of) => {
-              const durableUrl = urlMap.get(of.id);
-              return durableUrl ? { ...of, downloadUrl: durableUrl } : of;
-            })
-          );
-        }
 
-        if (ingestGenerationRef.current !== genId) return;
-        const finalItems = itemsRef.current.map((it) => {
-          const durable = allDurableUrlMap.get(it.id);
-          return durable ? { ...it, previewUrl: durable } : it;
-        });
-        const finalOthers = otherFilesRef.current.map((of) => {
-          const durable = allDurableUrlMap.get(of.id);
-          return durable ? { ...of, downloadUrl: durable } : of;
-        });
-        const expandedArr = Array.from(expandedFolderPathsRef.current);
-        const finalSnap = buildCurrentSessionSnapshot({
-          folderName: resolvedLabel,
-          items: finalItems,
-          otherFiles: finalOthers,
-          expandedFolderPaths: expandedArr,
-        });
-        const finalViewSnap = buildCurrentViewSnapshot({
-          folderName: resolvedLabel,
-          expandedFolderPaths: expandedArr,
-        });
-        if (finalViewSnap) {
-          saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, finalViewSnap, 0);
-        }
-        if (finalSnap && (finalSnap.items.length > 0 || finalSnap.otherFiles.length > 0)) {
-          saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, finalSnap, 0);
+          if (batch.length > 0) {
+            await flushBatch(batch);
+          }
+
+          if (ingestGenerationRef.current !== genId) return;
+          const expandedArr = Array.from(expandedFolderPathsRef.current);
+          const finalViewSnap = buildCurrentViewSnapshot({
+            folderName: resolvedLabel,
+            expandedFolderPaths: expandedArr,
+          });
+          if (finalViewSnap) {
+            saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, finalViewSnap, 0);
+          }
+          const finalHeaderSnap = buildCurrentSessionSnapshot({
+            folderName: resolvedLabel,
+            items: [],
+            otherFiles: [],
+            expandedFolderPaths: expandedArr,
+            backedByGalleryFiles: true,
+            expectedItemCount: itemsRef.current.length,
+          });
+          if (finalHeaderSnap) {
+            saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, finalHeaderSnap, 0);
+          }
+        } finally {
+          if (ingestGenerationRef.current === genId) {
+            isPersistingRef.current = false;
+          }
         }
       })();
 
-      if (pendingDecode.length > 0) {
-        await Promise.all([runThumbnailHydration(pendingDecode, genId), persistBinaryPromise]);
+      if (decodeTargetsForHydration.length > 0) {
+        await Promise.all([
+          runThumbnailHydration(decodeTargetsForHydration, genId),
+          persistBinaryPromise,
+        ]);
       } else {
         await persistBinaryPromise;
       }
@@ -778,6 +1095,8 @@ export function useFolderGallerySession({
 
   const handleLoadSampleFolder = useCallback(async () => {
     const genId = ++ingestGenerationRef.current;
+    isBackedByGalleryFilesRef.current = false;
+    isPersistingRef.current = false;
     abortFaceScanAndReset();
     revokeStoredObjectUrls();
     setSelectedIds(new Set());
@@ -868,6 +1187,51 @@ export function useFolderGallerySession({
       `Loaded ${hydratedSamples.length} works and ${sampleOtherFiles.length} companion files across nested folders.`
     );
 
+    const immediateExpandedArr = Array.from(defaultExpanded);
+    const immediateViewSnap = sanitizeLocalGalleryViewStateSnapshot({
+      folderName: 'Curated_Atelier',
+      browseMode: 'folders',
+      currentFolderPath: '',
+      includeNestedInFolder: false,
+      showFolderSidebar: viewFields.showFolderSidebar,
+      expandedFolderPaths: immediateExpandedArr,
+      layoutMode: 'grid',
+      gridZoom: viewFields.gridZoom,
+      gridFitMode: viewFields.gridFitMode,
+      sortField: 'name',
+      sortDirection: 'asc',
+      searchQuery: '',
+      subfolderFilter: 'all',
+      formatFilter: 'all',
+      mediaKindFilter: 'all',
+      orientationFilter: 'all',
+      favoritesOnly: false,
+      ratingFilter: 0,
+      tagFilter: 'all',
+      showSmartFilters: false,
+      onlyHumanFaces: false,
+      activeAlbumId: null,
+      selectedIds: [],
+      lightboxItemId: null,
+      visibleLimit: 60,
+      savedAt: Date.now(),
+    });
+    const immediateSessionSnap = sanitizeLocalGallerySessionSnapshot({
+      ...(immediateViewSnap || {}),
+      folderName: 'Curated_Atelier',
+      backedByGalleryFiles: false,
+      items: hydratedSamples,
+      otherFiles: sampleOtherFiles,
+      faceScanMap: {},
+      savedAt: Date.now(),
+    });
+    if (immediateViewSnap) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, immediateViewSnap, 0);
+    }
+    if (immediateSessionSnap) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, immediateSessionSnap, 0);
+    }
+
     const persistSamplePromise = (async () => {
       const saved = await saveGalleryFolderFilesToSqlite(
         [
@@ -896,18 +1260,21 @@ export function useFolderGallerySession({
       if (saved && saved.length > 0) {
         setOtherFiles(durableOthers);
       }
-      const snap = buildCurrentSessionSnapshot({
+      const snap = sanitizeLocalGallerySessionSnapshot({
+        ...(immediateViewSnap || {}),
         folderName: 'Curated_Atelier',
+        backedByGalleryFiles: false,
         items: hydratedSamples,
         otherFiles: durableOthers,
-        expandedFolderPaths: Array.from(defaultExpanded),
+        faceScanMap: {},
+        savedAt: Date.now(),
       });
-      const viewSnap = buildCurrentViewSnapshot({
-        folderName: 'Curated_Atelier',
-        expandedFolderPaths: Array.from(defaultExpanded),
-      });
-      if (viewSnap) {
-        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, viewSnap, 0);
+      if (immediateViewSnap) {
+        saveWorkspaceSettingToSqlite(
+          SQLITE_KV_KEYS.localGalleryViewState,
+          { ...immediateViewSnap, savedAt: Date.now() },
+          0
+        );
       }
       if (snap) {
         saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, snap, 0);
@@ -924,8 +1291,6 @@ export function useFolderGallerySession({
     }
   }, [
     abortFaceScanAndReset,
-    buildCurrentSessionSnapshot,
-    buildCurrentViewSnapshot,
     onNotify,
     resetIngestViewState,
     revokeStoredObjectUrls,
@@ -937,6 +1302,9 @@ export function useFolderGallerySession({
     setLightboxItemId,
     setOtherFiles,
     setSelectedIds,
+    viewFields.gridFitMode,
+    viewFields.gridZoom,
+    viewFields.showFolderSidebar,
   ]);
 
   const handleDrop = useCallback(
@@ -984,6 +1352,8 @@ export function useFolderGallerySession({
 
   const resetGalleryUiState = useCallback(() => {
     ingestGenerationRef.current += 1;
+    isBackedByGalleryFilesRef.current = false;
+    isPersistingRef.current = false;
     abortFaceScanAndReset();
     revokeStoredObjectUrls();
     setItems([]);

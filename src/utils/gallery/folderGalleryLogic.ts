@@ -69,6 +69,8 @@ export interface FolderGalleryItem {
   mediaKind?: GalleryMediaKind; // Defaults to 'image' when omitted
   durationSec?: number;
   mimeType?: string;
+  hasBinary?: boolean; // False when only manifest metadata is persisted (e.g. >25 MB video or pending upload)
+  isThumbnail?: boolean; // True when persisted previewUrl points to a compact <=480px WebP thumbnail
 }
 
 export interface FolderGalleryFilterOptions {

@@ -300,6 +300,123 @@ export async function extractDimensionsAndThumbnail(params: {
 }
 
 /**
+ * Decodes a local image Blob once to extract natural `{ width, height }` and generate
+ * a compact <=maxEdge WebP/JPEG Blob suitable for durable SQLite caching of large folders.
+ * Also warms the in-memory LRU thumbnail cache so grid rendering avoids decoding twice.
+ */
+export async function encodeCompactStorageThumbnail(params: {
+  file: Blob;
+  filename: string;
+  signature: string;
+  maxEdge?: number;
+}): Promise<{ blob: Blob | null; width: number; height: number }> {
+  const { file, filename, signature, maxEdge = THUMB_MAX_EDGE } = params;
+  const isAnimatedOrVector =
+    /\.(?:gif|svg)(?:[?#]|$)/i.test(filename || '') ||
+    Boolean(file.type && /image\/(gif|svg)/i.test(file.type));
+
+  if (isAnimatedOrVector) {
+    return { blob: null, width: 0, height: 0 };
+  }
+
+  let source: CanvasImageSource | null = null;
+  let width = 0;
+  let height = 0;
+  let bitmapToClose: ImageBitmap | null = null;
+  let tempObjectUrl: string | null = null;
+
+  try {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bitmap = await createImageBitmap(file);
+        source = bitmap;
+        bitmapToClose = bitmap;
+        width = bitmap.width || 0;
+        height = bitmap.height || 0;
+      } catch {
+        // Fallback to HTMLImageElement below
+      }
+    }
+
+    if ((!source || width <= 0 || height <= 0) && typeof URL?.createObjectURL === 'function') {
+      tempObjectUrl = URL.createObjectURL(file);
+      const imgEl = await probeDimensionsViaHtmlImage(tempObjectUrl);
+      if (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+        source = imgEl;
+        width = imgEl.naturalWidth;
+        height = imgEl.naturalHeight;
+      }
+    }
+
+    if (!source || width <= 0 || height <= 0 || typeof document === 'undefined') {
+      return { blob: null, width, height };
+    }
+
+    const target = computeThumbnailDimensions(width, height, maxEdge);
+    const outW = target.width > 0 ? target.width : width;
+    const outH = target.height > 0 ? target.height : height;
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return { blob: null, width, height };
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, outW, outH);
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      const tryFormat = (mime: string, fallbackMime?: string) => {
+        try {
+          canvas.toBlob(
+            (b) => {
+              if (b && b.size > 0 && (file.size <= 0 || b.size < file.size)) {
+                resolve(b);
+                return;
+              }
+              if (fallbackMime) {
+                tryFormat(fallbackMime);
+                return;
+              }
+              resolve(null);
+            },
+            mime,
+            0.78
+          );
+        } catch {
+          if (fallbackMime) tryFormat(fallbackMime);
+          else resolve(null);
+        }
+      };
+      tryFormat('image/webp', 'image/jpeg');
+    });
+
+    if (blob && blob.size > 0 && typeof URL?.createObjectURL === 'function' && signature) {
+      const existing = getCachedThumbnailMeta(signature);
+      if (!existing || !existing.thumbnailUrl) {
+        setCachedThumbnailMeta(signature, {
+          width,
+          height,
+          thumbnailUrl: URL.createObjectURL(blob),
+          thumbBytes: blob.size,
+          isObjectUrl: true,
+        });
+      }
+    }
+
+    return { blob, width, height };
+  } finally {
+    bitmapToClose?.close?.();
+    if (tempObjectUrl && typeof URL?.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(tempObjectUrl);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+/**
  * Resolves the original `Blob` for a Folder Gallery item using zero-network caches first:
  * 1) Direct local File/Blob reference, 2) `clientImageCache` RAM cache,
  * 3) `fetch(..., { cache: 'force-cache' })` which also warms `clientImageCache` for later reuse.

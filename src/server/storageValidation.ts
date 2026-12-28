@@ -721,7 +721,7 @@ export function parsePixelBlastDataUrl(
 }
 
 export const MAX_GALLERY_FOLDER_FILE_BYTES = 25 * 1024 * 1024; // 25 MB per persisted gallery file
-export const MAX_GALLERY_FOLDER_FILES = 200; // max files persisted for the active local gallery folder
+export const MAX_GALLERY_FOLDER_FILES = 3000; // max files persisted for the active local gallery folder
 export const ALLOWED_GALLERY_FILE_ID_RE = /^[a-zA-Z0-9._:-]{1,140}$/;
 
 /**
@@ -756,6 +756,24 @@ export interface GalleryFolderFileInput {
   filename?: string;
   mimeType?: string;
   fileBytes: Uint8Array;
+  width?: number;
+  height?: number;
+  lastModified?: number;
+  originalSizeBytes?: number;
+  isThumbnail?: boolean;
+}
+
+export interface GalleryFolderManifestEntryInput {
+  id: string;
+  folderName?: string;
+  relativePath?: string;
+  filename?: string;
+  mimeType?: string;
+  width?: number;
+  height?: number;
+  lastModified?: number;
+  originalSizeBytes?: number;
+  isThumbnail?: boolean;
 }
 
 export interface GalleryFolderFileSavedMeta {
@@ -764,6 +782,12 @@ export interface GalleryFolderFileSavedMeta {
   relativePath: string;
   mimeType: string;
   sizeBytes: number;
+  originalSizeBytes: number;
+  width: number;
+  height: number;
+  lastModified: number;
+  hasBinary: boolean;
+  isThumbnail: boolean;
   isInlineSafe: boolean;
   url: string;
 }

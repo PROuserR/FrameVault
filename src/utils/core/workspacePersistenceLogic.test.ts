@@ -17,6 +17,7 @@ import {
   sanitizeLocalGallerySessionSnapshot,
   sanitizeLocalGalleryViewStateSnapshot,
   sanitizePixelBlastSessionSnapshot,
+  sanitizeSmbGalleryCatalogSnapshot,
   sanitizeSmbGallerySessionSnapshot,
   sanitizeTabIdForSqlite,
 } from './workspacePersistenceLogic';
@@ -512,5 +513,158 @@ test('sanitizeFaceSortSessionSnapshot and sanitizeAssistantSessionSnapshot prese
   assert.equal(assistantSnap.chatMessages.length, 2);
   assert.equal(assistantSnap.captionStyle, 'alt_text');
 });
+
+test('reconstructLocalGalleryFromCachedFiles restores 600 items across nested subfolders including manifest-only entries', () => {
+  const files = Array.from({ length: 600 }, (_, i) => {
+    const folderIdx = i % 8;
+    const isManifestOnly = i % 5 === 0;
+    const isThumb = !isManifestOnly && i % 2 === 0;
+    return {
+      id: `fg_big_${i}`,
+      folderName: 'MegaShoot',
+      relativePath: `MegaShoot/Set_${folderIdx}/photo_${String(i).padStart(4, '0')}.jpg`,
+      filename: `photo_${String(i).padStart(4, '0')}.jpg`,
+      mimeType: isThumb ? 'image/webp' : 'image/jpeg',
+      sizeBytes: isManifestOnly ? 0 : isThumb ? 12_000 : 180_000,
+      originalSizeBytes: 2_400_000 + i * 100,
+      width: 4000,
+      height: 3000,
+      lastModified: 1_700_000_000_000 + i * 1000,
+      hasBinary: !isManifestOnly,
+      isThumbnail: isThumb,
+      url: isManifestOnly ? '' : `/api/storage/gallery-files/fg_big_${i}`,
+      createdAt: 1_700_000_000_000,
+    };
+  });
+
+  const view = sanitizeLocalGalleryViewStateSnapshot({
+    folderName: 'MegaShoot',
+    currentFolderPath: 'Set_3',
+    layoutMode: 'masonry',
+    sortField: 'size',
+    sortDirection: 'desc',
+    expandedFolderPaths: ['', 'Set_3'],
+    selectedIds: ['fg_big_3', 'fg_big_0'],
+    lightboxItemId: 'fg_big_3',
+    visibleLimit: 180,
+    savedAt: 1_700_000_999_000,
+  });
+
+  const reconstructed = reconstructLocalGalleryFromCachedFiles(files, view);
+  assert.ok(reconstructed);
+  assert.equal(reconstructed.folderName, 'MegaShoot');
+  assert.equal(reconstructed.backedByGalleryFiles, true);
+  assert.equal(reconstructed.expectedItemCount, 600);
+  assert.equal(reconstructed.items.length, 600);
+  assert.equal(reconstructed.currentFolderPath, 'Set_3');
+  assert.equal(reconstructed.layoutMode, 'masonry');
+  assert.equal(reconstructed.sortField, 'size');
+  assert.equal(reconstructed.sortDirection, 'desc');
+  assert.deepEqual(reconstructed.selectedIds, ['fg_big_3', 'fg_big_0']);
+  assert.equal(reconstructed.lightboxItemId, 'fg_big_3');
+
+  const manifestOnlyItem = reconstructed.items.find((it) => it.id === 'fg_big_0');
+  assert.ok(manifestOnlyItem);
+  assert.equal(manifestOnlyItem.hasBinary, false);
+  assert.equal(manifestOnlyItem.previewUrl, '');
+  assert.equal(manifestOnlyItem.sizeBytes, 2_400_000);
+  assert.equal(manifestOnlyItem.width, 4000);
+  assert.equal(manifestOnlyItem.height, 3000);
+
+  const thumbItem = reconstructed.items.find((it) => it.id === 'fg_big_2');
+  assert.ok(thumbItem);
+  assert.equal(thumbItem.hasBinary, true);
+  assert.equal(thumbItem.isThumbnail, true);
+  assert.equal(thumbItem.thumbnailUrl, '/api/storage/gallery-files/fg_big_2');
+  assert.equal(thumbItem.sizeBytes, 2_400_200);
+});
+
+test('sanitizeLocalGallerySessionSnapshot preserves header metadata when backedByGalleryFiles is true', () => {
+  const header = sanitizeLocalGallerySessionSnapshot({
+    folderName: 'Archive_2026',
+    backedByGalleryFiles: true,
+    expectedItemCount: 420,
+    items: [],
+    otherFiles: [],
+    currentFolderPath: 'Day_2/RAW',
+    selectedIds: ['fg_123', 'fg_456'],
+    lightboxItemId: 'fg_123',
+    faceScanMap: {
+      fg_123: { hasHumanFace: true, faceCount: 1, confidence: 0.91, subjectSummary: 'Portrait' },
+    },
+    savedAt: 1_700_000_500_000,
+  });
+
+  assert.ok(header);
+  assert.equal(header.backedByGalleryFiles, true);
+  assert.equal(header.expectedItemCount, 420);
+  assert.equal(header.items.length, 0);
+  assert.equal(header.currentFolderPath, 'Day_2/RAW');
+  assert.deepEqual(header.selectedIds, ['fg_123', 'fg_456']);
+  assert.equal(header.lightboxItemId, 'fg_123');
+  assert.equal(header.faceScanMap['fg_123'].faceCount, 1);
+});
+
+test('sanitizeSmbGalleryCatalogSnapshot preserves non-secret catalog and strips ephemeral SMB URLs and secrets', () => {
+  const catalog = sanitizeSmbGalleryCatalogSnapshot({
+    host: '192.168.1.50',
+    port: 445,
+    share: 'Photos',
+    subPath: '2026',
+    password: 'SHOULD_NEVER_BE_STORED',
+    token: 'SECRET_TOKEN',
+    connectedUnc: '\\\\192.168.1.50\\Photos\\2026',
+    connectedDialect: 'SMB3.1.1',
+    items: [
+      {
+        id: 'smb_1',
+        filename: 'ridge.jpg',
+        relativePath: 'Trips/ridge.jpg',
+        subfolder: 'Trips',
+        previewUrl: '/api/smb/file?sessionId=temp123&path=Trips/ridge.jpg',
+        thumbnailUrl: '/api/smb/file?sessionId=temp123&path=Trips/ridge.jpg&thumb=1',
+        width: 3200,
+        height: 2400,
+        sizeBytes: 1_200_000,
+        format: 'JPG',
+        starred: true,
+        tags: ['alpine'],
+      },
+    ],
+    otherFiles: [
+      {
+        relativePath: 'Trips/notes.txt',
+        filename: 'notes.txt',
+        subfolder: 'Trips',
+        sizeBytes: 256,
+        lastModified: 1_700_000_000_000,
+        ext: 'TXT',
+      },
+    ],
+    remoteFolders: [
+      {
+        path: 'Trips',
+        name: 'Trips',
+        parentPath: '',
+        directImageCount: 1,
+        directOtherFileCount: 1,
+        directSubfolderCount: 0,
+        directBytes: 1_200_256,
+      },
+    ],
+  });
+
+  assert.ok(catalog);
+  assert.equal('password' in catalog, false);
+  assert.equal('token' in catalog, false);
+  assert.equal(catalog.items.length, 1);
+  assert.equal(catalog.items[0].previewUrl, '');
+  assert.equal(catalog.items[0].thumbnailUrl, undefined);
+  assert.equal(catalog.items[0].hasBinary, false);
+  assert.equal(catalog.items[0].starred, true);
+  assert.equal(catalog.otherFiles.length, 1);
+  assert.equal(catalog.remoteFolders.length, 1);
+});
+
 
 

@@ -833,6 +833,76 @@ test('SQLite backup exports Pixel Blast deck/card metadata without blobs and res
   }
 });
 
+test('gallery_folder_files supports >200 manifest entries, metadata columns, and preserves binaries across manifest upserts', () => {
+  const store = createSqliteStore(':memory:');
+  try {
+    const manifest = Array.from({ length: 350 }, (_, i) => ({
+      id: `fg_manifest_${i}`,
+      folderName: 'BigFolder',
+      relativePath: `BigFolder/sub_${i % 7}/img_${i}.jpg`,
+      filename: `img_${i}.jpg`,
+      mimeType: 'image/jpeg',
+      width: 1920,
+      height: 1080,
+      lastModified: 1_700_000_000_000 + i * 100,
+      originalSizeBytes: 500_000 + i,
+    }));
+
+    const inserted = store.upsertGalleryFolderManifest(manifest, true);
+    assert.equal(inserted, 350);
+
+    const listedInitial = store.listGalleryFolderFiles();
+    assert.equal(listedInitial.length, 350);
+    assert.equal(listedInitial[0].hasBinary, false);
+    assert.equal(listedInitial[0].url, '');
+    assert.equal(listedInitial[0].originalSizeBytes, 500_000);
+    assert.equal(listedInitial[0].width, 1920);
+    assert.equal(listedInitial[0].height, 1080);
+    assert.equal(store.getGalleryFolderFileBinary('fg_manifest_0'), null);
+
+    // Upload compact thumbnail binary for item 0 without wiping the other 349 manifest entries
+    const thumbBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]);
+    const saved = store.replaceGalleryFolderFiles(
+      [
+        {
+          id: 'fg_manifest_0',
+          folderName: 'BigFolder',
+          relativePath: 'BigFolder/sub_0/img_0.jpg',
+          filename: 'img_0.jpg',
+          mimeType: 'image/webp',
+          fileBytes: thumbBytes,
+          width: 4000,
+          height: 3000,
+          lastModified: 1_700_000_000_000,
+          originalSizeBytes: 2_500_000,
+          isThumbnail: true,
+        },
+      ],
+      false
+    );
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].hasBinary, true);
+    assert.equal(saved[0].isThumbnail, true);
+    assert.equal(saved[0].originalSizeBytes, 2_500_000);
+    assert.equal(saved[0].width, 4000);
+
+    const bin = store.getGalleryFolderFileBinary('fg_manifest_0');
+    assert.ok(bin);
+    assert.deepEqual(Array.from(bin.bytes), Array.from(thumbBytes));
+
+    // Re-upserting manifest with replaceExisting = false must preserve existing binary bytes
+    store.upsertGalleryFolderManifest([manifest[0]], false);
+    const binAfterManifest = store.getGalleryFolderFileBinary('fg_manifest_0');
+    assert.ok(binAfterManifest);
+    assert.deepEqual(Array.from(binAfterManifest.bytes), Array.from(thumbBytes));
+
+    assert.equal(store.listGalleryFolderFiles().length, 350);
+  } finally {
+    store.close();
+  }
+});
+
+
 
 
 

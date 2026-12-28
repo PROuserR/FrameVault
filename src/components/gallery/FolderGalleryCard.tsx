@@ -262,11 +262,16 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
                 </div>
               </div>
             ) : hasError || !displaySrc ? (
-              <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 bg-gradient-to-br from-[#F4F4F1] to-[#E6E6E2] dark:from-[#18181D] dark:to-[#09090B] text-zinc-500 dark:text-zinc-400">
+              <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 p-4 bg-gradient-to-br from-[#F4F4F1] to-[#E6E6E2] dark:from-[#18181D] dark:to-[#09090B] text-zinc-500 dark:text-zinc-400">
                 <ImageOff className="w-6 h-6 opacity-70" />
                 <span className="text-[11px] font-medium truncate max-w-full px-2">
                   {item.filename}
                 </span>
+                {item.hasBinary === false && (
+                  <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500">
+                    Preview not cached
+                  </span>
+                )}
               </div>
             ) : (
               /* eslint-disable-next-line @next/next/no-img-element */

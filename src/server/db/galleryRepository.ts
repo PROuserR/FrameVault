@@ -42,6 +42,7 @@ export type GalleryRepository = Pick<
   | 'getAlbumItems'
   | 'addItemsToAlbum'
   | 'removeItemsFromAlbum'
+  | 'upsertGalleryFolderManifest'
   | 'replaceGalleryFolderFiles'
   | 'getGalleryFolderCacheStats'
   | 'listGalleryFolderFiles'
@@ -436,6 +437,142 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
       };
     },
 
+    upsertGalleryFolderManifest(entries, replaceExisting = true) {
+      if (!Array.isArray(entries)) {
+        return 0;
+      }
+
+      const now = Date.now();
+      const validated: Array<{
+        id: string;
+        folderName: string;
+        relativePath: string;
+        filename: string;
+        mimeType: string;
+        isInlineSafe: boolean;
+        width: number;
+        height: number;
+        lastModified: number;
+        originalSizeBytes: number;
+        isThumbnail: boolean;
+      }> = [];
+
+      for (const raw of entries.slice(0, MAX_GALLERY_FOLDER_FILES)) {
+        if (!isValidGalleryFolderFileId(raw?.id)) {
+          throw new SqliteAuthError('Invalid gallery file ID.', 400);
+        }
+        const filename = String(raw.filename || 'file').trim().slice(0, 220) || 'file';
+        const relativePath =
+          String(raw.relativePath || filename)
+            .trim()
+            .replace(/\\/g, '/')
+            .replace(/^\/+/, '')
+            .slice(0, 360) || filename;
+        const folderName = String(raw.folderName || '').trim().slice(0, 160);
+        const { mimeType, isInlineSafe } = classifyGalleryFolderFileMime(raw.mimeType, filename);
+        const width =
+          typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width > 0
+            ? Math.round(raw.width)
+            : 0;
+        const height =
+          typeof raw.height === 'number' && Number.isFinite(raw.height) && raw.height > 0
+            ? Math.round(raw.height)
+            : 0;
+        const lastModified =
+          typeof raw.lastModified === 'number' && Number.isFinite(raw.lastModified) && raw.lastModified > 0
+            ? Math.round(raw.lastModified)
+            : now;
+        const originalSizeBytes =
+          typeof raw.originalSizeBytes === 'number' &&
+          Number.isFinite(raw.originalSizeBytes) &&
+          raw.originalSizeBytes > 0
+            ? Math.round(raw.originalSizeBytes)
+            : 0;
+
+        validated.push({
+          id: raw.id.trim(),
+          folderName,
+          relativePath,
+          filename,
+          mimeType,
+          isInlineSafe,
+          width,
+          height,
+          lastModified,
+          originalSizeBytes,
+          isThumbnail: Boolean(raw.isThumbnail),
+        });
+      }
+
+      const emptyBlob = new Uint8Array(0);
+      const upsertStmt = db.prepare(`
+        INSERT INTO gallery_folder_files (
+          id, folder_name, relative_path, filename, mime_type,
+          file_bytes, size_bytes, is_inline_safe, created_at,
+          width, height, last_modified, original_size_bytes, has_binary, is_thumbnail
+        )
+        VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          folder_name = excluded.folder_name,
+          relative_path = excluded.relative_path,
+          filename = excluded.filename,
+          mime_type = CASE WHEN gallery_folder_files.has_binary = 1 THEN gallery_folder_files.mime_type ELSE excluded.mime_type END,
+          is_inline_safe = CASE WHEN gallery_folder_files.has_binary = 1 THEN gallery_folder_files.is_inline_safe ELSE excluded.is_inline_safe END,
+          width = CASE WHEN excluded.width > 0 THEN excluded.width ELSE gallery_folder_files.width END,
+          height = CASE WHEN excluded.height > 0 THEN excluded.height ELSE gallery_folder_files.height END,
+          last_modified = CASE WHEN excluded.last_modified > 0 THEN excluded.last_modified ELSE gallery_folder_files.last_modified END,
+          original_size_bytes = CASE WHEN excluded.original_size_bytes > 0 THEN excluded.original_size_bytes ELSE gallery_folder_files.original_size_bytes END,
+          is_thumbnail = CASE WHEN gallery_folder_files.has_binary = 1 THEN gallery_folder_files.is_thumbnail ELSE excluded.is_thumbnail END
+      `);
+      const existingCheckStmt = db.prepare('SELECT 1 FROM gallery_folder_files WHERE id = ?');
+
+      let applied = 0;
+      db.exec('BEGIN');
+      try {
+        let currentCount = 0;
+        if (replaceExisting) {
+          db.exec('DELETE FROM gallery_folder_files;');
+        } else {
+          const existingCountRow = db
+            .prepare('SELECT COUNT(*) AS c FROM gallery_folder_files')
+            .get() as { c: number } | undefined;
+          currentCount = Number(existingCountRow?.c || 0);
+        }
+
+        for (const item of validated) {
+          if (!replaceExisting) {
+            const exists = existingCheckStmt.get(item.id);
+            if (!exists) {
+              if (currentCount >= MAX_GALLERY_FOLDER_FILES) continue;
+              currentCount += 1;
+            }
+          }
+          upsertStmt.run(
+            item.id,
+            item.folderName,
+            item.relativePath,
+            item.filename,
+            item.mimeType,
+            emptyBlob,
+            item.isInlineSafe ? 1 : 0,
+            now,
+            item.width,
+            item.height,
+            item.lastModified,
+            item.originalSizeBytes,
+            item.isThumbnail ? 1 : 0
+          );
+          applied += 1;
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+
+      return applied;
+    },
+
     replaceGalleryFolderFiles(entries, replaceExisting = true) {
       if (!Array.isArray(entries)) {
         return [];
@@ -450,6 +587,11 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
         mimeType: string;
         fileBytes: Uint8Array;
         sizeBytes: number;
+        originalSizeBytes: number;
+        width: number;
+        height: number;
+        lastModified: number;
+        isThumbnail: boolean;
         isInlineSafe: boolean;
       }> = [];
 
@@ -473,6 +615,24 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
             .slice(0, 360) || filename;
         const folderName = String(raw.folderName || '').trim().slice(0, 160);
         const { mimeType, isInlineSafe } = classifyGalleryFolderFileMime(raw.mimeType, filename);
+        const width =
+          typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width > 0
+            ? Math.round(raw.width)
+            : 0;
+        const height =
+          typeof raw.height === 'number' && Number.isFinite(raw.height) && raw.height > 0
+            ? Math.round(raw.height)
+            : 0;
+        const lastModified =
+          typeof raw.lastModified === 'number' && Number.isFinite(raw.lastModified) && raw.lastModified > 0
+            ? Math.round(raw.lastModified)
+            : now;
+        const originalSizeBytes =
+          typeof raw.originalSizeBytes === 'number' &&
+          Number.isFinite(raw.originalSizeBytes) &&
+          raw.originalSizeBytes > 0
+            ? Math.round(raw.originalSizeBytes)
+            : raw.fileBytes.byteLength;
 
         validated.push({
           id: raw.id.trim(),
@@ -482,6 +642,11 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
           mimeType,
           fileBytes: raw.fileBytes,
           sizeBytes: raw.fileBytes.byteLength,
+          originalSizeBytes,
+          width,
+          height,
+          lastModified,
+          isThumbnail: Boolean(raw.isThumbnail),
           isInlineSafe,
         });
       }
@@ -489,9 +654,10 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
       const upsertStmt = db.prepare(`
         INSERT INTO gallery_folder_files (
           id, folder_name, relative_path, filename, mime_type,
-          file_bytes, size_bytes, is_inline_safe, created_at
+          file_bytes, size_bytes, is_inline_safe, created_at,
+          width, height, last_modified, original_size_bytes, has_binary, is_thumbnail
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
         ON CONFLICT(id) DO UPDATE SET
           folder_name = excluded.folder_name,
           relative_path = excluded.relative_path,
@@ -500,25 +666,37 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
           file_bytes = excluded.file_bytes,
           size_bytes = excluded.size_bytes,
           is_inline_safe = excluded.is_inline_safe,
-          created_at = excluded.created_at
+          created_at = excluded.created_at,
+          width = CASE WHEN excluded.width > 0 THEN excluded.width ELSE gallery_folder_files.width END,
+          height = CASE WHEN excluded.height > 0 THEN excluded.height ELSE gallery_folder_files.height END,
+          last_modified = CASE WHEN excluded.last_modified > 0 THEN excluded.last_modified ELSE gallery_folder_files.last_modified END,
+          original_size_bytes = CASE WHEN excluded.original_size_bytes > 0 THEN excluded.original_size_bytes ELSE gallery_folder_files.original_size_bytes END,
+          has_binary = 1,
+          is_thumbnail = excluded.is_thumbnail
       `);
+      const existingCheckStmt = db.prepare('SELECT 1 FROM gallery_folder_files WHERE id = ?');
+      const saved: typeof validated = [];
 
       db.exec('BEGIN');
       try {
+        let currentCount = 0;
         if (replaceExisting) {
           db.exec('DELETE FROM gallery_folder_files;');
         } else {
           const existingCountRow = db
             .prepare('SELECT COUNT(*) AS c FROM gallery_folder_files')
             .get() as { c: number } | undefined;
-          const existingCount = Number(existingCountRow?.c || 0);
-          if (existingCount + validated.length > MAX_GALLERY_FOLDER_FILES) {
-            const room = Math.max(0, MAX_GALLERY_FOLDER_FILES - existingCount);
-            validated.splice(room);
-          }
+          currentCount = Number(existingCountRow?.c || 0);
         }
 
         for (const item of validated) {
+          if (!replaceExisting) {
+            const exists = existingCheckStmt.get(item.id);
+            if (!exists) {
+              if (currentCount >= MAX_GALLERY_FOLDER_FILES) continue;
+              currentCount += 1;
+            }
+          }
           upsertStmt.run(
             item.id,
             item.folderName,
@@ -528,8 +706,14 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
             item.fileBytes,
             item.sizeBytes,
             item.isInlineSafe ? 1 : 0,
-            now
+            now,
+            item.width,
+            item.height,
+            item.lastModified,
+            item.originalSizeBytes,
+            item.isThumbnail ? 1 : 0
           );
+          saved.push(item);
         }
         db.exec('COMMIT');
       } catch (err) {
@@ -537,12 +721,18 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
         throw err;
       }
 
-      return validated.map((item) => ({
+      return saved.map((item) => ({
         id: item.id,
         filename: item.filename,
         relativePath: item.relativePath,
         mimeType: item.mimeType,
-        sizeBytes: item.sizeBytes,
+        sizeBytes: item.originalSizeBytes > 0 ? item.originalSizeBytes : item.sizeBytes,
+        originalSizeBytes: item.originalSizeBytes,
+        width: item.width,
+        height: item.height,
+        lastModified: item.lastModified,
+        hasBinary: true,
+        isThumbnail: item.isThumbnail,
         isInlineSafe: item.isInlineSafe,
         url: `/api/storage/gallery-files/${encodeURIComponent(item.id)}`,
       }));
@@ -561,7 +751,10 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
     listGalleryFolderFiles() {
       const rows = db
         .prepare(
-          'SELECT id, folder_name, relative_path, filename, mime_type, size_bytes, is_inline_safe, created_at FROM gallery_folder_files ORDER BY relative_path ASC, filename ASC'
+          `SELECT id, folder_name, relative_path, filename, mime_type, size_bytes, is_inline_safe,
+                  created_at, width, height, last_modified, original_size_bytes, has_binary, is_thumbnail
+           FROM gallery_folder_files
+           ORDER BY relative_path ASC, filename ASC`
         )
         .all() as Array<{
         id: string;
@@ -572,19 +765,33 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
         size_bytes: number;
         is_inline_safe: number;
         created_at: number;
+        width: number;
+        height: number;
+        last_modified: number;
+        original_size_bytes: number;
+        has_binary: number;
+        is_thumbnail: number;
       }>;
       return rows.map((row) => {
         const classified = classifyGalleryFolderFileMime(row.mime_type, row.filename);
+        const hasBinary = row.has_binary === 1 && Number(row.size_bytes) > 0;
         const isInlineSafe = row.is_inline_safe === 1 && classified.isInlineSafe;
+        const originalSizeBytes = Number(row.original_size_bytes) || Number(row.size_bytes) || 0;
         return {
           id: row.id,
           folderName: row.folder_name || '',
           filename: row.filename || 'file',
           relativePath: row.relative_path || row.filename || 'file',
           mimeType: classified.mimeType,
-          sizeBytes: Number(row.size_bytes) || 0,
+          sizeBytes: originalSizeBytes,
+          originalSizeBytes,
+          width: Number(row.width) || 0,
+          height: Number(row.height) || 0,
+          lastModified: Number(row.last_modified) || Number(row.created_at) || Date.now(),
+          hasBinary,
+          isThumbnail: row.is_thumbnail === 1,
           isInlineSafe,
-          url: `/api/storage/gallery-files/${encodeURIComponent(row.id)}`,
+          url: hasBinary ? `/api/storage/gallery-files/${encodeURIComponent(row.id)}` : '',
           createdAt: Number(row.created_at) || Date.now(),
         };
       });
@@ -599,7 +806,7 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
       if (!isValidGalleryFolderFileId(id)) return null;
       const row = db
         .prepare(
-          'SELECT mime_type, file_bytes, filename, is_inline_safe FROM gallery_folder_files WHERE id = ?'
+          'SELECT mime_type, file_bytes, filename, is_inline_safe, has_binary FROM gallery_folder_files WHERE id = ?'
         )
         .get(id.trim()) as
         | {
@@ -607,9 +814,12 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
             file_bytes: Uint8Array | null;
             filename: string;
             is_inline_safe: number;
+            has_binary: number;
           }
         | undefined;
-      if (!row || !row.file_bytes || row.file_bytes.byteLength === 0) return null;
+      if (!row || row.has_binary === 0 || !row.file_bytes || row.file_bytes.byteLength === 0) {
+        return null;
+      }
       const classified = classifyGalleryFolderFileMime(row.mime_type, row.filename);
       const isInlineSafe = row.is_inline_safe === 1 && classified.isInlineSafe;
       return {

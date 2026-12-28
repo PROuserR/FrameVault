@@ -900,6 +900,12 @@ export interface SqliteGalleryFolderFileMeta {
   relativePath: string;
   mimeType: string;
   sizeBytes: number;
+  originalSizeBytes?: number;
+  width?: number;
+  height?: number;
+  lastModified?: number;
+  hasBinary?: boolean;
+  isThumbnail?: boolean;
   isInlineSafe: boolean;
   url: string;
 }
@@ -907,6 +913,18 @@ export interface SqliteGalleryFolderFileMeta {
 export interface SqliteGalleryFolderFileListEntry extends SqliteGalleryFolderFileMeta {
   folderName: string;
   createdAt: number;
+}
+
+export interface SqliteGalleryFolderManifestEntry {
+  id: string;
+  filename: string;
+  relativePath: string;
+  mimeType?: string;
+  width?: number;
+  height?: number;
+  lastModified?: number;
+  originalSizeBytes?: number;
+  isThumbnail?: boolean;
 }
 
 export interface GalleryFolderCacheStats {
@@ -960,12 +978,51 @@ export async function fetchGalleryFolderFilesListFromSqlite(): Promise<GalleryFo
   }
 }
 
+export async function saveGalleryFolderManifestToSqlite(
+  entries: SqliteGalleryFolderManifestEntry[],
+  folderName: string,
+  replaceExisting = true
+): Promise<boolean> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined' || entries.length === 0) {
+    return false;
+  }
+  const CHUNK_SIZE = 400;
+  try {
+    for (let start = 0; start < entries.length; start += CHUNK_SIZE) {
+      const chunk = entries.slice(start, start + CHUNK_SIZE);
+      const body = JSON.stringify({
+        action: 'manifest',
+        folderName,
+        replace: replaceExisting && start === 0,
+        entries: chunk,
+      });
+      const res = await fetch('/api/storage/gallery-files', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        ...(body.length <= 58_000 ? { keepalive: true } : {}),
+      });
+      if (!res.ok) return false;
+    }
+    notifyGalleryCacheChanged();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function saveGalleryFolderFilesToSqlite(
   entries: Array<{
     id: string;
     file: Blob;
     filename: string;
     relativePath: string;
+    mimeType?: string;
+    width?: number;
+    height?: number;
+    lastModified?: number;
+    originalSizeBytes?: number;
+    isThumbnail?: boolean;
   }>,
   folderName: string,
   replaceExisting = true
@@ -981,6 +1038,16 @@ export async function saveGalleryFolderFilesToSqlite(
       id: e.id,
       filename: e.filename,
       relativePath: e.relativePath,
+      ...(e.mimeType ? { mimeType: e.mimeType } : {}),
+      ...(typeof e.width === 'number' && e.width > 0 ? { width: Math.round(e.width) } : {}),
+      ...(typeof e.height === 'number' && e.height > 0 ? { height: Math.round(e.height) } : {}),
+      ...(typeof e.lastModified === 'number' && e.lastModified > 0
+        ? { lastModified: Math.round(e.lastModified) }
+        : {}),
+      ...(typeof e.originalSizeBytes === 'number' && e.originalSizeBytes > 0
+        ? { originalSizeBytes: Math.round(e.originalSizeBytes) }
+        : {}),
+      ...(e.isThumbnail ? { isThumbnail: true } : {}),
     }));
     form.append('meta', JSON.stringify(meta));
     for (const e of entries) {

@@ -48,6 +48,10 @@ import type {
   CaptionedImageResult,
   GemmaChatTurn,
 } from '@/utils/assistant/gemmaCaptionLogic';
+import type {
+  SmbRemoteFileRecord,
+  SmbRemoteFolderRecord,
+} from '@/utils/smb/smbGalleryLogic';
 
 export const SQLITE_KV_KEYS = {
   themeConfig: 'themeConfig',
@@ -63,6 +67,7 @@ export const SQLITE_KV_KEYS = {
   localGallerySession: 'localGallerySession',
   localGalleryViewState: 'localGalleryViewState',
   smbGallerySession: 'smbGallerySession',
+  smbGalleryCatalog: 'smbGalleryCatalog',
   instagramMaxPosts: 'instagramMaxPosts',
   pixelBlastRecords: 'pixelBlastRecords',
   pixelBlastMusic: 'pixelBlastMusic',
@@ -221,6 +226,8 @@ export interface LocalGallerySessionSnapshot extends LocalGalleryViewStateSnapsh
   items: FolderGalleryItem[];
   otherFiles: LocalOtherFileRecord[];
   faceScanMap: Record<string, FaceScanResult>;
+  backedByGalleryFiles?: boolean;
+  expectedItemCount?: number;
 }
 
 export interface CachedGalleryFileRecordInput {
@@ -230,6 +237,12 @@ export interface CachedGalleryFileRecordInput {
   filename: string;
   mimeType: string;
   sizeBytes: number;
+  originalSizeBytes?: number;
+  width?: number;
+  height?: number;
+  lastModified?: number;
+  hasBinary?: boolean;
+  isThumbnail?: boolean;
   url: string;
   createdAt?: number;
 }
@@ -237,6 +250,7 @@ export interface CachedGalleryFileRecordInput {
 export interface SmbGallerySessionSnapshot {
   isConnected: boolean;
   isVirtualDemo: boolean;
+  authMode?: 'guest' | 'credentials';
   host: string;
   port: number;
   share: string;
@@ -269,6 +283,21 @@ export interface SmbGallerySessionSnapshot {
   lightboxItemId: string | null;
   visibleLimit: number;
   showConnectionWorkbench: boolean;
+  savedAt: number;
+}
+
+export interface SmbGalleryCatalogSnapshot {
+  host: string;
+  port: number;
+  share: string;
+  subPath: string;
+  connectedUnc: string;
+  connectedDialect: string;
+  truncatedNotice: boolean;
+  foldersTruncatedNotice: boolean;
+  items: FolderGalleryItem[];
+  otherFiles: SmbRemoteFileRecord[];
+  remoteFolders: SmbRemoteFolderRecord[];
   savedAt: number;
 }
 
@@ -960,7 +989,7 @@ export function sanitizeLocalGalleryViewStateSnapshot(
     lightboxItemId: lightboxRaw || null,
     visibleLimit:
       Number.isFinite(rawVisibleLimit) && rawVisibleLimit >= 60
-        ? Math.min(1000, rawVisibleLimit)
+        ? Math.min(3000, rawVisibleLimit)
         : 60,
     savedAt:
       typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) && obj.savedAt > 0
@@ -976,16 +1005,22 @@ export function sanitizeLocalGallerySessionSnapshot(
   const obj = raw as Record<string, unknown>;
 
   const folderName = typeof obj.folderName === 'string' ? obj.folderName.trim().slice(0, 160) : '';
+  const backedByGalleryFiles = Boolean(obj.backedByGalleryFiles);
+  const rawExpected = Number(obj.expectedItemCount);
+  const expectedItemCount =
+    Number.isFinite(rawExpected) && rawExpected >= 0 ? Math.round(rawExpected) : undefined;
   const items: FolderGalleryItem[] = [];
   const seenItemIds = new Set<string>();
 
   if (Array.isArray(obj.items)) {
-    for (const rawItem of obj.items.slice(0, 250)) {
+    for (const rawItem of obj.items.slice(0, 3000)) {
       if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
       const rec = rawItem as Record<string, unknown>;
       const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 140) : '';
       if (!id || seenItemIds.has(id)) continue;
-      if (!isPersistableImageUrl(rec.previewUrl, 120_000)) continue;
+      const hasExplicitNoBinary = rec.hasBinary === false;
+      const previewPersistable = isPersistableImageUrl(rec.previewUrl, 120_000);
+      if (!previewPersistable && !hasExplicitNoBinary) continue;
 
       const mediaKind: GalleryMediaKind =
         rec.mediaKind === 'video' || rec.mediaKind === 'audio' ? rec.mediaKind : 'image';
@@ -1029,7 +1064,7 @@ export function sanitizeLocalGallerySessionSnapshot(
           typeof rec.subfolder === 'string' && rec.subfolder.trim()
             ? rec.subfolder.trim().slice(0, 260)
             : 'Root',
-        previewUrl: String(rec.previewUrl).trim(),
+        previewUrl: previewPersistable ? String(rec.previewUrl).trim() : '',
         ...(thumbnailUrl ? { thumbnailUrl } : {}),
         ...(typeof rec.fileSignature === 'string' && rec.fileSignature.trim()
           ? { fileSignature: rec.fileSignature.trim().slice(0, 320) }
@@ -1069,6 +1104,8 @@ export function sanitizeLocalGallerySessionSnapshot(
         ...(typeof rec.mimeType === 'string' && rec.mimeType.trim()
           ? { mimeType: rec.mimeType.trim().slice(0, 80) }
           : {}),
+        ...(typeof rec.hasBinary === 'boolean' ? { hasBinary: rec.hasBinary } : {}),
+        ...(typeof rec.isThumbnail === 'boolean' ? { isThumbnail: rec.isThumbnail } : {}),
       });
     }
   }
@@ -1076,7 +1113,7 @@ export function sanitizeLocalGallerySessionSnapshot(
   const otherFiles: LocalOtherFileRecord[] = [];
   const seenOtherIds = new Set<string>();
   if (Array.isArray(obj.otherFiles)) {
-    for (const rawOther of obj.otherFiles.slice(0, 200)) {
+    for (const rawOther of obj.otherFiles.slice(0, 1000)) {
       if (!rawOther || typeof rawOther !== 'object' || Array.isArray(rawOther)) continue;
       const rec = rawOther as Record<string, unknown>;
       const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 140) : '';
@@ -1116,24 +1153,32 @@ export function sanitizeLocalGallerySessionSnapshot(
     }
   }
 
-  if (items.length === 0 && otherFiles.length === 0 && !folderName) {
+  if (items.length === 0 && otherFiles.length === 0 && !folderName && !backedByGalleryFiles) {
     return null;
   }
 
   const view = sanitizeLocalGalleryViewStateSnapshot(obj);
-  const selectedIds = sanitizeStringIdArray(view?.selectedIds, 250, seenItemIds);
-  const lightboxItemId =
-    view?.lightboxItemId && seenItemIds.has(view.lightboxItemId) ? view.lightboxItemId : null;
+  const preserveHeaderSelections = backedByGalleryFiles && items.length === 0;
+  const selectedIds = preserveHeaderSelections
+    ? sanitizeStringIdArray(view?.selectedIds, 250)
+    : sanitizeStringIdArray(view?.selectedIds, 250, seenItemIds);
+  const lightboxItemId = preserveHeaderSelections
+    ? view?.lightboxItemId || null
+    : view?.lightboxItemId && seenItemIds.has(view.lightboxItemId)
+      ? view.lightboxItemId
+      : null;
 
   return {
     folderName: folderName || 'Local Folder',
     items,
     otherFiles,
+    ...(backedByGalleryFiles ? { backedByGalleryFiles: true } : {}),
+    ...(typeof expectedItemCount === 'number' ? { expectedItemCount } : {}),
     browseMode: view?.browseMode || 'folders',
     currentFolderPath: view?.currentFolderPath || '',
     includeNestedInFolder: view?.includeNestedInFolder || false,
     showFolderSidebar: view?.showFolderSidebar ?? true,
-    expandedFolderPaths: view?.expandedFolderPaths || [''],
+    expandedFolderPaths: sanitizeExpandedFolderPathsList(view?.expandedFolderPaths),
     layoutMode: view?.layoutMode || 'grid',
     gridZoom: view?.gridZoom || 3,
     gridFitMode: view?.gridFitMode || 'cover',
@@ -1154,7 +1199,10 @@ export function sanitizeLocalGallerySessionSnapshot(
     selectedIds,
     lightboxItemId,
     visibleLimit: view?.visibleLimit || 60,
-    faceScanMap: sanitizeFaceScanMap(obj.faceScanMap, seenItemIds),
+    faceScanMap: sanitizeFaceScanMap(
+      obj.faceScanMap,
+      preserveHeaderSelections ? undefined : seenItemIds
+    ),
     savedAt: view?.savedAt || Date.now(),
   };
 }
@@ -1219,7 +1267,13 @@ export function reconstructLocalGalleryFromCachedFiles(
 
   for (const file of files) {
     if (!file || typeof file.id !== 'string' || !file.id.trim()) continue;
-    if (!isPersistableImageUrl(file.url, 120_000)) continue;
+    const hasBinary =
+      typeof file.hasBinary === 'boolean'
+        ? file.hasBinary
+        : isPersistableImageUrl(file.url, 120_000);
+    const persistableUrl = hasBinary && isPersistableImageUrl(file.url, 120_000) ? file.url : '';
+    if (hasBinary && !persistableUrl) continue;
+
     const filename = (file.filename || 'file').trim() || 'file';
     const relativePath = (file.relativePath || filename).trim() || filename;
     const mimeType = (file.mimeType || getMediaMimeTypeByFilename(filename)).trim();
@@ -1227,7 +1281,22 @@ export function reconstructLocalGalleryFromCachedFiles(
       typeof file.createdAt === 'number' && Number.isFinite(file.createdAt) && file.createdAt > 0
         ? Math.round(file.createdAt)
         : Date.now();
-    const sizeBytes = Math.max(0, Math.round(Number(file.sizeBytes) || 0));
+    const lastModified =
+      typeof file.lastModified === 'number' &&
+      Number.isFinite(file.lastModified) &&
+      file.lastModified > 0
+        ? Math.round(file.lastModified)
+        : createdAt;
+    const originalSize = Math.max(0, Math.round(Number(file.originalSizeBytes) || 0));
+    const sizeBytes = originalSize > 0 ? originalSize : Math.max(0, Math.round(Number(file.sizeBytes) || 0));
+    const width =
+      typeof file.width === 'number' && Number.isFinite(file.width) && file.width > 0
+        ? Math.round(file.width)
+        : 0;
+    const height =
+      typeof file.height === 'number' && Number.isFinite(file.height) && file.height > 0
+        ? Math.round(file.height)
+        : 0;
 
     if (isSupportedGalleryMediaFile({ name: filename, type: mimeType })) {
       items.push({
@@ -1235,17 +1304,20 @@ export function reconstructLocalGalleryFromCachedFiles(
         filename,
         relativePath,
         subfolder: extractSubfolderPath(relativePath),
-        previewUrl: file.url,
-        fileSignature: buildFolderFileSignature(relativePath, sizeBytes, createdAt),
-        width: 0,
-        height: 0,
+        previewUrl: persistableUrl,
+        ...(file.isThumbnail && persistableUrl ? { thumbnailUrl: persistableUrl } : {}),
+        fileSignature: buildFolderFileSignature(relativePath, sizeBytes, lastModified),
+        width,
+        height,
         sizeBytes,
-        lastModified: createdAt,
+        lastModified,
         format: extractMediaFormat(filename, mimeType),
         mediaKind: getGalleryMediaKind({ name: filename, type: mimeType }),
         mimeType,
         starred: false,
         rotationDeg: 0,
+        hasBinary,
+        ...(file.isThumbnail ? { isThumbnail: true } : {}),
       });
     } else {
       otherFiles.push({
@@ -1254,10 +1326,10 @@ export function reconstructLocalGalleryFromCachedFiles(
         relativePath,
         subfolder: normalizeFolderNodePath(extractSubfolderPath(relativePath)),
         sizeBytes,
-        lastModified: createdAt,
+        lastModified,
         ext: extractLocalFileExtension(filename),
         mimeType: mimeType || 'application/octet-stream',
-        downloadUrl: file.url,
+        ...(persistableUrl ? { downloadUrl: persistableUrl } : {}),
       });
     }
   }
@@ -1269,6 +1341,8 @@ export function reconstructLocalGalleryFromCachedFiles(
     folderName: fallbackFolderName,
     items,
     otherFiles,
+    backedByGalleryFiles: true,
+    expectedItemCount: items.length,
   });
   if (!base) return null;
   return mergeLocalGallerySessionWithView(base, view);
@@ -1285,6 +1359,9 @@ export function sanitizeSmbGallerySessionSnapshot(
   return {
     isConnected: Boolean(obj.isConnected),
     isVirtualDemo: Boolean(obj.isVirtualDemo),
+    ...(obj.authMode === 'guest' || obj.authMode === 'credentials'
+      ? { authMode: obj.authMode }
+      : {}),
     host: typeof obj.host === 'string' ? obj.host.trim().slice(0, 200) : '',
     port: Number.isFinite(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 445,
     share: typeof obj.share === 'string' ? obj.share.trim().slice(0, 160) : '',
@@ -1319,6 +1396,198 @@ export function sanitizeSmbGallerySessionSnapshot(
     showConnectionWorkbench:
       typeof obj.showConnectionWorkbench === 'boolean' ? obj.showConnectionWorkbench : true,
     savedAt: view?.savedAt || Date.now(),
+  };
+}
+
+/**
+ * Sanitizes a non-secret cached SMB share catalog (items, companion files, folder tree)
+ * so previously browsed network folders stay visible immediately after page reload.
+ * Strictly excludes passwords, tokens, and session secrets.
+ */
+export function sanitizeSmbGalleryCatalogSnapshot(
+  raw: unknown
+): SmbGalleryCatalogSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const host = typeof obj.host === 'string' ? obj.host.trim().slice(0, 200) : '';
+  const share = typeof obj.share === 'string' ? obj.share.trim().slice(0, 160) : '';
+  if (!host || !share) return null;
+
+  const rawPort = Math.round(Number(obj.port));
+  const port = Number.isFinite(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 445;
+
+  const items: FolderGalleryItem[] = [];
+  const seenItemIds = new Set<string>();
+  if (Array.isArray(obj.items)) {
+    for (const rawItem of obj.items.slice(0, 600)) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const rec = rawItem as Record<string, unknown>;
+      const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 140) : '';
+      if (!id || seenItemIds.has(id)) continue;
+      seenItemIds.add(id);
+
+      const mediaKind: GalleryMediaKind =
+        rec.mediaKind === 'video' || rec.mediaKind === 'audio' ? rec.mediaKind : 'image';
+      const rawRotation = Math.round(Number(rec.rotationDeg) || 0);
+      const rotationDeg =
+        rawRotation === 90 || rawRotation === 180 || rawRotation === 270 ? rawRotation : 0;
+      const tags = Array.isArray(rec.tags)
+        ? rec.tags
+            .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+            .map((t) => t.trim().slice(0, 28))
+            .slice(0, 20)
+        : undefined;
+      const rawRating = Math.round(Number(rec.rating) || 0);
+      const rating = rawRating >= 1 && rawRating <= 5 ? rawRating : undefined;
+
+      // Strip ephemeral session-bound /api/smb/file?sessionId=... URLs so reloaded cards don't 404
+      // before reconnecting, while preserving metadata, folder structure, and filenames.
+      const rawPreview = typeof rec.previewUrl === 'string' ? rec.previewUrl.trim() : '';
+      const safePreview =
+        rawPreview &&
+        !rawPreview.includes('/api/smb/') &&
+        isPersistableImageUrl(rawPreview, 32_000)
+          ? rawPreview
+          : '';
+      const rawThumb = typeof rec.thumbnailUrl === 'string' ? rec.thumbnailUrl.trim() : '';
+      const safeThumb =
+        rawThumb && !rawThumb.includes('/api/smb/') && isPersistableImageUrl(rawThumb, 32_000)
+          ? rawThumb
+          : undefined;
+
+      items.push({
+        id,
+        filename:
+          typeof rec.filename === 'string' && rec.filename.trim()
+            ? rec.filename.trim().slice(0, 220)
+            : 'media_file',
+        relativePath:
+          typeof rec.relativePath === 'string' && rec.relativePath.trim()
+            ? rec.relativePath.trim().slice(0, 360)
+            : 'media_file',
+        subfolder:
+          typeof rec.subfolder === 'string' && rec.subfolder.trim()
+            ? rec.subfolder.trim().slice(0, 260)
+            : 'Root',
+        previewUrl: safePreview,
+        ...(safeThumb ? { thumbnailUrl: safeThumb } : {}),
+        ...(typeof rec.fileSignature === 'string' && rec.fileSignature.trim()
+          ? { fileSignature: rec.fileSignature.trim().slice(0, 320) }
+          : {}),
+        width:
+          typeof rec.width === 'number' && Number.isFinite(rec.width) && rec.width > 0
+            ? Math.round(rec.width)
+            : 0,
+        height:
+          typeof rec.height === 'number' && Number.isFinite(rec.height) && rec.height > 0
+            ? Math.round(rec.height)
+            : 0,
+        sizeBytes:
+          typeof rec.sizeBytes === 'number' && Number.isFinite(rec.sizeBytes) && rec.sizeBytes > 0
+            ? Math.round(rec.sizeBytes)
+            : 0,
+        lastModified:
+          typeof rec.lastModified === 'number' &&
+          Number.isFinite(rec.lastModified) &&
+          rec.lastModified > 0
+            ? Math.round(rec.lastModified)
+            : Date.now(),
+        format:
+          typeof rec.format === 'string' && rec.format.trim()
+            ? rec.format.trim().slice(0, 16)
+            : 'JPG',
+        starred: Boolean(rec.starred),
+        ...(rating ? { rating } : {}),
+        ...(tags && tags.length > 0 ? { tags } : {}),
+        rotationDeg,
+        mediaKind,
+        hasBinary: Boolean(safePreview || safeThumb),
+      });
+    }
+  }
+
+  const otherFiles: SmbRemoteFileRecord[] = [];
+  const seenOtherPaths = new Set<string>();
+  if (Array.isArray(obj.otherFiles)) {
+    for (const rawOther of obj.otherFiles.slice(0, 300)) {
+      if (!rawOther || typeof rawOther !== 'object' || Array.isArray(rawOther)) continue;
+      const rec = rawOther as Record<string, unknown>;
+      const relativePath =
+        typeof rec.relativePath === 'string' ? rec.relativePath.trim().slice(0, 360) : '';
+      if (!relativePath || seenOtherPaths.has(relativePath)) continue;
+      seenOtherPaths.add(relativePath);
+      otherFiles.push({
+        relativePath,
+        filename:
+          typeof rec.filename === 'string' && rec.filename.trim()
+            ? rec.filename.trim().slice(0, 220)
+            : 'file',
+        subfolder: typeof rec.subfolder === 'string' ? rec.subfolder.trim().slice(0, 260) : '',
+        sizeBytes:
+          typeof rec.sizeBytes === 'number' && Number.isFinite(rec.sizeBytes) && rec.sizeBytes > 0
+            ? Math.round(rec.sizeBytes)
+            : 0,
+        lastModified:
+          typeof rec.lastModified === 'number' &&
+          Number.isFinite(rec.lastModified) &&
+          rec.lastModified > 0
+            ? Math.round(rec.lastModified)
+            : Date.now(),
+        ext: typeof rec.ext === 'string' ? rec.ext.trim().slice(0, 16) : 'FILE',
+      });
+    }
+  }
+
+  const remoteFolders: SmbRemoteFolderRecord[] = [];
+  const seenFolderPaths = new Set<string>();
+  if (Array.isArray(obj.remoteFolders)) {
+    for (const rawFolder of obj.remoteFolders.slice(0, 500)) {
+      if (!rawFolder || typeof rawFolder !== 'object' || Array.isArray(rawFolder)) continue;
+      const rec = rawFolder as Record<string, unknown>;
+      const folderPath = typeof rec.path === 'string' ? rec.path.trim().slice(0, 260) : '';
+      if (seenFolderPaths.has(folderPath)) continue;
+      seenFolderPaths.add(folderPath);
+      remoteFolders.push({
+        path: folderPath,
+        name: typeof rec.name === 'string' ? rec.name.trim().slice(0, 160) : folderPath || share,
+        parentPath: typeof rec.parentPath === 'string' ? rec.parentPath.trim().slice(0, 260) : '',
+        directImageCount: Math.max(0, Math.round(Number(rec.directImageCount) || 0)),
+        directOtherFileCount: Math.max(0, Math.round(Number(rec.directOtherFileCount) || 0)),
+        directSubfolderCount: Math.max(0, Math.round(Number(rec.directSubfolderCount) || 0)),
+        directBytes: Math.max(0, Math.round(Number(rec.directBytes) || 0)),
+        ...(rec.skipped ? { skipped: true } : {}),
+        ...(rec.truncated ? { truncated: true } : {}),
+        ...(typeof rec.error === 'string' && rec.error.trim()
+          ? { error: rec.error.trim().slice(0, 160) }
+          : {}),
+      });
+    }
+  }
+
+  if (items.length === 0 && otherFiles.length === 0 && remoteFolders.length === 0) {
+    return null;
+  }
+
+  return {
+    host,
+    port,
+    share,
+    subPath: typeof obj.subPath === 'string' ? obj.subPath.trim().slice(0, 260) : '',
+    connectedUnc:
+      typeof obj.connectedUnc === 'string' ? obj.connectedUnc.trim().slice(0, 320) : '',
+    connectedDialect:
+      typeof obj.connectedDialect === 'string'
+        ? obj.connectedDialect.trim().slice(0, 48)
+        : 'SMB2 / SMB3',
+    truncatedNotice: Boolean(obj.truncatedNotice),
+    foldersTruncatedNotice: Boolean(obj.foldersTruncatedNotice),
+    items,
+    otherFiles,
+    remoteFolders,
+    savedAt:
+      typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) && obj.savedAt > 0
+        ? Math.round(obj.savedAt)
+        : Date.now(),
   };
 }
 
