@@ -105,8 +105,13 @@ import {
 } from '@/utils/gallery/galleryMetadataStore';
 import {
   fetchWorkspaceStateFromSqlite,
+  getCachedSqliteSetting,
   saveWorkspaceSettingToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
+import {
+  SQLITE_KV_KEYS,
+  sanitizeSmbGallerySessionSnapshot,
+} from '@/utils/core/workspacePersistenceLogic';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
 import {
   classifyResolution,
@@ -328,6 +333,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const activeSessionIdRef = useRef<string>('');
   const hasHydratedSettingsRef = useRef<boolean>(false);
+  const hasHydratedSmbSessionRef = useRef<boolean>(false);
+  const skipNextSmbSessionSaveRef = useRef<boolean>(false);
   const hasSavedSubnetRef = useRef<boolean>(false);
   const isVirtualDemoRef = useRef<boolean>(false);
 
@@ -389,7 +396,7 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     };
   }, []);
 
-  // Restore saved non-secret SMB hostname & connection settings from SQLite (no browser storage)
+  // Restore saved non-secret SMB hostname, connection settings, and full SMB Gallery session from SQLite
   useEffect(() => {
     let cancelled = false;
     void fetchWorkspaceStateFromSqlite()
@@ -434,14 +441,128 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         if (Array.isArray(state?.albums)) {
           setAlbums(state.albums);
         }
+
+        const savedSmb = sanitizeSmbGallerySessionSnapshot(
+          state?.settings?.[SQLITE_KV_KEYS.smbGallerySession] ??
+            getCachedSqliteSetting(SQLITE_KV_KEYS.smbGallerySession)
+        );
+        if (savedSmb) {
+          skipNextSmbSessionSaveRef.current = true;
+          setLayoutMode(savedSmb.layoutMode);
+          setGridZoom(savedSmb.gridZoom);
+          setGridFitMode(savedSmb.gridFitMode);
+          setSortField(savedSmb.sortField);
+          setSortDirection(savedSmb.sortDirection);
+          setSearchQuery(savedSmb.searchQuery);
+          setSubfolderFilter(savedSmb.subfolderFilter);
+          setFormatFilter(savedSmb.formatFilter);
+          setMediaKindFilter(savedSmb.mediaKindFilter);
+          setOrientationFilter(savedSmb.orientationFilter);
+          setFavoritesOnly(savedSmb.favoritesOnly);
+          setRatingFilter(savedSmb.ratingFilter);
+          setTagFilter(savedSmb.tagFilter);
+          setSmartFilters(savedSmb.smartFilters);
+          setShowSmartFilters(savedSmb.showSmartFilters);
+          setBrowseMode(savedSmb.browseMode);
+          setCurrentFolderPath(savedSmb.currentFolderPath);
+          setIncludeNestedInFolder(savedSmb.includeNestedInFolder);
+          if (typeof window === 'undefined' || window.innerWidth >= 1024) {
+            setShowFolderSidebar(savedSmb.showFolderSidebar);
+          }
+          setActiveAlbumId(savedSmb.activeAlbumId);
+          setVisibleLimit(savedSmb.visibleLimit);
+
+          if (savedSmb.isConnected && savedSmb.isVirtualDemo) {
+            const demo = getVirtualSmbDemoExhibition();
+            const activeShare =
+              savedSmb.share && demo.itemsByShare[savedSmb.share]
+                ? savedSmb.share
+                : demo.shares[0].share;
+            let demoItems = demo.itemsByShare[activeShare] || [];
+            if (savedSmb.subPath.trim()) {
+              const cleanFilter = savedSmb.subPath.trim().toLowerCase().replace(/\\/g, '/');
+              demoItems = demoItems.filter((it) =>
+                it.subfolder.toLowerCase().includes(cleanFilter)
+              );
+            }
+            const demoScope = buildSmbMetaScope(demo.device.hostname, activeShare);
+            metaScopeRef.current = demoScope;
+            const hydratedDemoItems = hydrateItemsWithMetadata(demoItems, demoScope);
+            const demoTree = buildFolderTree(hydratedDemoItems, activeShare);
+            const validIds = new Set(hydratedDemoItems.map((it) => it.id));
+            const restoredSelected = new Set(
+              savedSmb.selectedIds.filter((id) => validIds.has(id))
+            );
+            const restoredLightboxId =
+              savedSmb.lightboxItemId && validIds.has(savedSmb.lightboxItemId)
+                ? savedSmb.lightboxItemId
+                : null;
+
+            setIsVirtualDemo(true);
+            setDiscoveredDevices([demo.device]);
+            setProbedShares(demo.shares);
+            setHost(demo.device.ip);
+            setPort(demo.device.port);
+            setShare(activeShare);
+            setSubPath(savedSmb.subPath);
+            setUncInput(formatSmbUncPath(demo.device.ip, activeShare, savedSmb.subPath));
+            setSessionId(`virtual-${activeShare}`);
+            setItems(hydratedDemoItems);
+            setOtherFiles([]);
+            setRemoteFolders([]);
+            setConnectedUnc(formatSmbUncPath(demo.device.hostname, activeShare, savedSmb.subPath));
+            setConnectedDialect(demo.device.dialect);
+            setTruncatedNotice(false);
+            setFoldersTruncatedNotice(false);
+            setExpandedFolderPaths(
+              savedSmb.expandedFolderPaths.length > 0
+                ? new Set(['', ...savedSmb.expandedFolderPaths])
+                : getDefaultExpandedFolderPaths(demoTree, 2)
+            );
+            setSelectedIds(restoredSelected);
+            setLightboxItemId(restoredLightboxId);
+            setShowConnectionWorkbench(savedSmb.showConnectionWorkbench);
+
+            void hydrateGalleryMetadataFromSqlite(demoScope).then((map) => {
+              if (!cancelled) {
+                setItems((prev) => hydrateItemsWithMetadata(prev, demoScope, map));
+              }
+            });
+          } else {
+            if (savedSmb.expandedFolderPaths.length > 0) {
+              setExpandedFolderPaths(new Set(['', ...savedSmb.expandedFolderPaths]));
+            }
+            if (!saved?.host && savedSmb.host) {
+              setHost(savedSmb.host);
+              setPort(savedSmb.port || 445);
+              setShare(savedSmb.share);
+              setSubPath(savedSmb.subPath);
+              setUsername(savedSmb.username);
+              setDomain(savedSmb.domain);
+              setRecursive(savedSmb.recursive);
+              setUncInput(formatSmbUncPath(savedSmb.host, savedSmb.share, savedSmb.subPath));
+            }
+            setShowConnectionWorkbench(
+              savedSmb.isConnected ? true : savedSmb.showConnectionWorkbench
+            );
+            if (savedSmb.isConnected && !savedSmb.isVirtualDemo && savedSmb.host) {
+              setScanSummaryText(
+                `Restored settings for ${formatSmbUncPath(savedSmb.host, savedSmb.share)} — enter credentials and click Connect to re-open the live share.`
+              );
+            }
+          }
+        }
       })
       .finally(() => {
-        hasHydratedSettingsRef.current = true;
+        if (!cancelled) {
+          hasHydratedSettingsRef.current = true;
+          hasHydratedSmbSessionRef.current = true;
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setActiveAlbumId, setAlbums]);
 
   // Auto-save non-secret SMB hostname & settings to SQLite whenever they change
   useEffect(() => {
@@ -490,6 +611,90 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     directProbeHost,
     includePort139,
     recentProfiles,
+  ]);
+
+  // Persist non-secret SMB gallery session, active Virtual NAS connection, folder path, filters, selection, & lightbox
+  useEffect(() => {
+    if (!hasHydratedSmbSessionRef.current) return;
+    if (skipNextSmbSessionSaveRef.current) {
+      skipNextSmbSessionSaveRef.current = false;
+      return;
+    }
+    const snap = sanitizeSmbGallerySessionSnapshot({
+      isConnected: Boolean(sessionId),
+      isVirtualDemo,
+      host,
+      port,
+      share,
+      subPath,
+      username,
+      domain,
+      recursive,
+      showConnectionWorkbench,
+      browseMode,
+      currentFolderPath,
+      includeNestedInFolder,
+      showFolderSidebar,
+      expandedFolderPaths: Array.from(expandedFolderPaths),
+      layoutMode,
+      gridZoom,
+      gridFitMode,
+      sortField,
+      sortDirection,
+      searchQuery,
+      subfolderFilter,
+      formatFilter,
+      mediaKindFilter,
+      orientationFilter,
+      favoritesOnly,
+      ratingFilter,
+      tagFilter,
+      smartFilters,
+      showSmartFilters,
+      activeAlbumId,
+      selectedIds: Array.from(selectedIds),
+      lightboxItemId,
+      visibleLimit,
+      savedAt: Date.now(),
+    });
+    if (snap) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.smbGallerySession, snap, 140, 500);
+    }
+  }, [
+    sessionId,
+    isVirtualDemo,
+    host,
+    port,
+    share,
+    subPath,
+    username,
+    domain,
+    recursive,
+    showConnectionWorkbench,
+    browseMode,
+    currentFolderPath,
+    includeNestedInFolder,
+    showFolderSidebar,
+    expandedFolderPaths,
+    layoutMode,
+    gridZoom,
+    gridFitMode,
+    sortField,
+    sortDirection,
+    searchQuery,
+    subfolderFilter,
+    formatFilter,
+    mediaKindFilter,
+    orientationFilter,
+    favoritesOnly,
+    ratingFilter,
+    tagFilter,
+    smartFilters,
+    showSmartFilters,
+    activeAlbumId,
+    selectedIds,
+    lightboxItemId,
+    visibleLimit,
   ]);
 
   // Fetch detected Wi-Fi / LAN interfaces once on mount

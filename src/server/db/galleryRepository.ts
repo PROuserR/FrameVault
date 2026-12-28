@@ -44,6 +44,7 @@ export type GalleryRepository = Pick<
   | 'removeItemsFromAlbum'
   | 'replaceGalleryFolderFiles'
   | 'getGalleryFolderCacheStats'
+  | 'listGalleryFolderFiles'
   | 'clearGalleryFolderFiles'
   | 'getGalleryFolderFileBinary'
   | 'saveStudioAssets'
@@ -555,6 +556,38 @@ export function createGalleryRepository(db: DatabaseSync): GalleryRepository {
         fileCount: Number(row?.c || 0),
         totalBytes: Number(row?.bytes || 0),
       };
+    },
+
+    listGalleryFolderFiles() {
+      const rows = db
+        .prepare(
+          'SELECT id, folder_name, relative_path, filename, mime_type, size_bytes, is_inline_safe, created_at FROM gallery_folder_files ORDER BY relative_path ASC, filename ASC'
+        )
+        .all() as Array<{
+        id: string;
+        folder_name: string;
+        relative_path: string;
+        filename: string;
+        mime_type: string;
+        size_bytes: number;
+        is_inline_safe: number;
+        created_at: number;
+      }>;
+      return rows.map((row) => {
+        const classified = classifyGalleryFolderFileMime(row.mime_type, row.filename);
+        const isInlineSafe = row.is_inline_safe === 1 && classified.isInlineSafe;
+        return {
+          id: row.id,
+          folderName: row.folder_name || '',
+          filename: row.filename || 'file',
+          relativePath: row.relative_path || row.filename || 'file',
+          mimeType: classified.mimeType,
+          sizeBytes: Number(row.size_bytes) || 0,
+          isInlineSafe,
+          url: `/api/storage/gallery-files/${encodeURIComponent(row.id)}`,
+          createdAt: Number(row.created_at) || Date.now(),
+        };
+      });
     },
 
     clearGalleryFolderFiles() {

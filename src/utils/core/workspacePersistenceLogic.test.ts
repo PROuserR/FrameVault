@@ -6,10 +6,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  mergeLocalGallerySessionWithView,
+  reconstructLocalGalleryFromCachedFiles,
+  sanitizeAssistantSessionSnapshot,
+  sanitizeCaptureDraftSnapshot,
   sanitizeCaptureSessionSnapshot,
+  sanitizeFaceSortSessionSnapshot,
   sanitizeImageGenDraftSnapshot,
   sanitizeImagesForSqliteSnapshot,
+  sanitizeLocalGallerySessionSnapshot,
+  sanitizeLocalGalleryViewStateSnapshot,
   sanitizePixelBlastSessionSnapshot,
+  sanitizeSmbGallerySessionSnapshot,
   sanitizeTabIdForSqlite,
 } from './workspacePersistenceLogic';
 import { createInitialGameState } from '@/utils/pixel-blast/pixelBlastLogic';
@@ -263,4 +271,246 @@ test('sanitizeGalleryActiveSource and sanitizeLocalGallerySessionSnapshot strip 
   assert.equal(restored.otherFiles[0].downloadUrl, '/api/storage/gallery-files/other_1');
   assert.equal(restored.otherFiles[1].downloadUrl, undefined);
 });
+
+test('mergeLocalGallerySessionWithView prefers fresher view state and prunes invalid selection or lightbox IDs', () => {
+  const session = sanitizeLocalGallerySessionSnapshot({
+    folderName: 'Curated_Atelier',
+    currentFolderPath: '',
+    layoutMode: 'grid',
+    selectedIds: ['item_1'],
+    lightboxItemId: null,
+    items: [
+      {
+        id: 'item_1',
+        filename: 'a.jpg',
+        relativePath: 'Curated_Atelier/2026/a.jpg',
+        subfolder: '2026',
+        previewUrl: '/samples/atelier_1.jpg',
+        width: 1200,
+        height: 800,
+        sizeBytes: 1000,
+        lastModified: 1700000000000,
+        format: 'JPG',
+        starred: false,
+        rotationDeg: 0,
+      },
+      {
+        id: 'item_2',
+        filename: 'b.jpg',
+        relativePath: 'Curated_Atelier/2026/b.jpg',
+        subfolder: '2026',
+        previewUrl: '/samples/atelier_2.jpg',
+        width: 1200,
+        height: 800,
+        sizeBytes: 1000,
+        lastModified: 1700000000000,
+        format: 'JPG',
+        starred: true,
+        rotationDeg: 0,
+      },
+    ],
+    savedAt: 1000,
+  });
+  assert.ok(session);
+
+  const newerView = sanitizeLocalGalleryViewStateSnapshot({
+    folderName: 'Curated_Atelier',
+    currentFolderPath: '2026',
+    layoutMode: 'masonry',
+    favoritesOnly: true,
+    onlyHumanFaces: true,
+    activeAlbumId: 'alb_fav',
+    selectedIds: ['item_2', 'missing_id'],
+    lightboxItemId: 'item_2',
+    visibleLimit: 120,
+    smartFilters: { datePreset: '7d', sizePreset: 'medium', tagFilters: ['editorial'] },
+    showSmartFilters: true,
+    savedAt: 2000,
+  });
+  assert.ok(newerView);
+
+  const merged = mergeLocalGallerySessionWithView(session, newerView);
+  assert.equal(merged.currentFolderPath, '2026');
+  assert.equal(merged.layoutMode, 'masonry');
+  assert.equal(merged.favoritesOnly, true);
+  assert.equal(merged.onlyHumanFaces, true);
+  assert.equal(merged.activeAlbumId, 'alb_fav');
+  assert.deepEqual(merged.selectedIds, ['item_2']);
+  assert.equal(merged.lightboxItemId, 'item_2');
+  assert.equal(merged.visibleLimit, 120);
+  assert.equal(merged.showSmartFilters, true);
+  assert.deepEqual(merged.smartFilters.tagFilters, ['editorial']);
+});
+
+test('reconstructLocalGalleryFromCachedFiles restores media items, companion files, and view state', () => {
+  const view = sanitizeLocalGalleryViewStateSnapshot({
+    folderName: 'Exhibition_Set',
+    currentFolderPath: 'Room_A',
+    layoutMode: 'list',
+    selectedIds: ['fg_1'],
+    lightboxItemId: 'fg_1',
+    savedAt: 5000,
+  });
+
+  const rebuilt = reconstructLocalGalleryFromCachedFiles(
+    [
+      {
+        id: 'fg_1',
+        folderName: 'Exhibition_Set',
+        relativePath: 'Exhibition_Set/Room_A/photo.jpg',
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 4200,
+        createdAt: 4000,
+        url: '/api/storage/gallery-files/fg_1',
+      },
+      {
+        id: 'other_1',
+        folderName: 'Exhibition_Set',
+        relativePath: 'Exhibition_Set/notes.txt',
+        filename: 'notes.txt',
+        mimeType: 'text/plain',
+        sizeBytes: 120,
+        createdAt: 4000,
+        url: '/api/storage/gallery-files/other_1',
+      },
+    ],
+    view
+  );
+
+  assert.ok(rebuilt);
+  assert.equal(rebuilt.folderName, 'Exhibition_Set');
+  assert.equal(rebuilt.currentFolderPath, 'Room_A');
+  assert.equal(rebuilt.layoutMode, 'list');
+  assert.deepEqual(rebuilt.selectedIds, ['fg_1']);
+  assert.equal(rebuilt.lightboxItemId, 'fg_1');
+  assert.equal(rebuilt.items.length, 1);
+  assert.equal(rebuilt.items[0].previewUrl, '/api/storage/gallery-files/fg_1');
+  assert.equal(rebuilt.otherFiles.length, 1);
+  assert.equal(rebuilt.otherFiles[0].downloadUrl, '/api/storage/gallery-files/other_1');
+});
+
+test('sanitizeSmbGallerySessionSnapshot omits secret password fields and restores SMB workspace state', () => {
+  const snap = sanitizeSmbGallerySessionSnapshot({
+    isConnected: true,
+    isVirtualDemo: true,
+    host: '192.168.1.42',
+    port: 445,
+    share: 'StudioArchive',
+    password: 'super-secret-password',
+    currentFolderPath: 'Lookbooks',
+    layoutMode: 'masonry',
+    favoritesOnly: true,
+    selectedIds: ['demo_1'],
+    lightboxItemId: 'demo_1',
+    showConnectionWorkbench: false,
+  });
+
+  assert.ok(snap);
+  assert.equal(snap.isConnected, true);
+  assert.equal(snap.isVirtualDemo, true);
+  assert.equal(snap.share, 'StudioArchive');
+  assert.equal(snap.currentFolderPath, 'Lookbooks');
+  assert.equal(snap.layoutMode, 'masonry');
+  assert.equal(snap.showConnectionWorkbench, false);
+  assert.equal('password' in (snap as unknown as Record<string, unknown>), false);
+});
+
+test('sanitizeCaptureDraftSnapshot and CaptureSession selectedImageId/faceScanMap sanitize safely', () => {
+  const draft = sanitizeCaptureDraftSnapshot({
+    mode: 'paste',
+    url: 'https://studio.example.com',
+    customHtml: '<img src="https://studio.example.com/a.jpg" />',
+    nestedMaxGalleries: 999,
+    igProfileInput: '@studio_handle',
+  });
+  assert.ok(draft);
+  assert.equal(draft.mode, 'paste');
+  assert.equal(draft.nestedMaxGalleries, 200);
+  assert.equal(draft.igProfileInput, '@studio_handle');
+
+  const session = sanitizeCaptureSessionSnapshot({
+    images: [
+      {
+        id: 'cap-1',
+        thumbnailUrl: 'https://studio.example.com/a.jpg',
+        fullUrl: 'https://studio.example.com/a.jpg',
+        altText: 'A',
+        format: 'jpg',
+        isUnshrunk: true,
+        unshrinkMethod: 'Direct',
+        filename: 'a.jpg',
+      },
+    ],
+    selectedImageId: 'cap-1',
+    faceScanMap: {
+      'cap-1': { hasHumanFace: true, faceCount: 1, confidence: 0.96, subjectSummary: '1 portrait' },
+      orphan: { hasHumanFace: false, faceCount: 0, confidence: 0.1, subjectSummary: '' },
+    },
+  });
+  assert.ok(session);
+  assert.equal(session.selectedImageId, 'cap-1');
+  assert.equal(Object.keys(session.faceScanMap).length, 1);
+  assert.equal(session.faceScanMap['cap-1'].faceCount, 1);
+});
+
+test('sanitizeFaceSortSessionSnapshot and sanitizeAssistantSessionSnapshot preserve valid items and drop stale blobs', () => {
+  const faceSnap = sanitizeFaceSortSessionSnapshot({
+    intakeMode: 'browser',
+    sourceLabel: 'Sample Portrait Batch',
+    folderNamingMode: 'descriptive',
+    items: [
+      {
+        id: 'sample_1',
+        sourceKind: 'browser',
+        filename: 'random_001.jpg',
+        relativePath: 'random_001.jpg',
+        previewUrl: '/samples/humans/random_001.jpg',
+        sizeBytes: 12000,
+      },
+      {
+        id: 'dead_blob',
+        sourceKind: 'browser',
+        filename: 'dead.jpg',
+        relativePath: 'dead.jpg',
+        previewUrl: 'blob:http://localhost:3000/expired',
+        sizeBytes: 12000,
+      },
+    ],
+    clusters: [
+      {
+        clusterId: 'person_1',
+        folderName: 'Person 1',
+        displayName: 'Person 1',
+        summary: 'Studio portrait',
+        dominantFaceShape: 'oval',
+        dominantSomatotype: 'mesomorph',
+        matchRationale: 'High confidence',
+        confidence: 0.92,
+        isNonHuman: false,
+        imageIds: ['sample_1', 'dead_blob'],
+      },
+    ],
+    activeClusterId: 'person_1',
+  });
+  assert.ok(faceSnap);
+  assert.equal(faceSnap.items.length, 1);
+  assert.equal(faceSnap.folderNamingMode, 'descriptive');
+  assert.deepEqual(faceSnap.clusters[0].imageIds, ['sample_1']);
+
+  const assistantSnap = sanitizeAssistantSessionSnapshot({
+    subMode: 'chat',
+    chatInput: 'Compare lighting setup',
+    chatMessages: [
+      { role: 'user', text: 'Analyze this frame' },
+      { role: 'assistant', text: 'Warm rim light from 45 degrees.' },
+    ],
+    captionStyle: 'alt_text',
+  });
+  assert.ok(assistantSnap);
+  assert.equal(assistantSnap.chatInput, 'Compare lighting setup');
+  assert.equal(assistantSnap.chatMessages.length, 2);
+  assert.equal(assistantSnap.captionStyle, 'alt_text');
+});
+
 

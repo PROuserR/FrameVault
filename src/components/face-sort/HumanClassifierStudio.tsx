@@ -40,6 +40,18 @@ import { triggerBlobDownload } from '@/utils/scraper/downloader';
 import { fetchApiJson } from '@/utils/core/safeFetchJson';
 import { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import { resolveSeededPreviewUrl } from '@/utils/gallery/folderGalleryLogic';
+import {
+  SQLITE_KV_KEYS,
+  sanitizeFaceSortSessionSnapshot,
+} from '@/utils/core/workspacePersistenceLogic';
+import {
+  clearStudioAssetsFromSqlite,
+  deleteWorkspaceSettingsFromSqlite,
+  fetchWorkspaceStateFromSqlite,
+  getCachedSqliteSetting,
+  saveWorkspaceSettingToSqlite,
+  uploadStudioAssetsToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
 
 interface ClassifierImageItem {
   id: string;
@@ -175,6 +187,9 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
   const revokableUrlsRef = useRef<string[]>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
   const onClearSeededRef = useRef(onClearSeeded);
+  const hasHydratedRef = useRef<boolean>(false);
+  const userTouchedRef = useRef<boolean>(false);
+  const skipNextSaveRef = useRef<boolean>(false);
 
   useEffect(() => {
     onClearSeededRef.current = onClearSeeded;
@@ -226,9 +241,115 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
     revokableUrlsRef.current = [];
   };
 
+  // Hydrate persisted Face & ID Sort session from SQLite on mount
+  useEffect(() => {
+    const applySnapshot = (raw: unknown) => {
+      const snap = sanitizeFaceSortSessionSnapshot(raw);
+      if (!snap) return false;
+      skipNextSaveRef.current = true;
+      setIntakeMode(snap.intakeMode);
+      setSourceLabel(snap.sourceLabel);
+      setFolderNamingMode(snap.folderNamingMode);
+      setDiskPathInput(snap.diskPathInput);
+      setDiskScannedRoot(snap.diskScannedRoot);
+      setDiskOutputDir(snap.diskOutputDir);
+      setDiskRecursive(snap.diskRecursive);
+      setItems(
+        snap.items.map((it) => ({
+          id: it.id,
+          sourceKind: it.sourceKind,
+          filename: it.filename,
+          relativePath: it.relativePath,
+          previewUrl: it.previewUrl,
+          sizeBytes: it.sizeBytes,
+        }))
+      );
+      setProfiles(snap.profiles);
+      setClusters(snap.clusters);
+      setActiveClusterId(snap.activeClusterId);
+      setStatusMsg(snap.statusMsg);
+      return true;
+    };
+
+    const cached = getCachedSqliteSetting(SQLITE_KV_KEYS.faceSortSession);
+    if (cached && (!seededScrapedImages || seededScrapedImages.length === 0) && !userTouchedRef.current) {
+      applySnapshot(cached);
+      hasHydratedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite()
+      .then((ws) => {
+        if (cancelled) return;
+        if (
+          ws?.settings?.[SQLITE_KV_KEYS.faceSortSession] &&
+          (!seededScrapedImages || seededScrapedImages.length === 0) &&
+          !userTouchedRef.current
+        ) {
+          applySnapshot(ws.settings[SQLITE_KV_KEYS.faceSortSession]);
+        }
+        hasHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (!cancelled) hasHydratedRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-save Face & ID Sort state & results to SQLite
+  useEffect(() => {
+    if (!hasHydratedRef.current) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    const snap = sanitizeFaceSortSessionSnapshot({
+      intakeMode,
+      sourceLabel,
+      folderNamingMode,
+      diskPathInput,
+      diskScannedRoot,
+      diskOutputDir,
+      diskRecursive,
+      items: items.map((it) => ({
+        id: it.id,
+        sourceKind: it.sourceKind,
+        filename: it.filename,
+        relativePath: it.relativePath,
+        previewUrl: it.previewUrl,
+        sizeBytes: it.sizeBytes,
+      })),
+      profiles,
+      clusters,
+      activeClusterId,
+      statusMsg,
+      savedAt: Date.now(),
+    });
+    if (!snap) return;
+    if (items.length > 0 && snap.items.length === 0) return;
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.faceSortSession, snap, 220, 800);
+  }, [
+    intakeMode,
+    sourceLabel,
+    folderNamingMode,
+    diskPathInput,
+    diskScannedRoot,
+    diskOutputDir,
+    diskRecursive,
+    items,
+    profiles,
+    clusters,
+    activeClusterId,
+    statusMsg,
+  ]);
+
   // Seed scraped images when sent from GalleryView
   useEffect(() => {
     if (!seededScrapedImages || seededScrapedImages.length === 0) return;
+    userTouchedRef.current = true;
     clearRevokableUrls();
     const stamp = Date.now();
     const imported: ClassifierImageItem[] = seededScrapedImages.slice(0, 200).map((img, idx) => {
@@ -317,6 +438,7 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
       };
     });
 
+    userTouchedRef.current = true;
     resetClassificationState();
     setItems((prev) => (append ? [...prev, ...mapped].slice(0, 250) : mapped));
     setDiskScannedRoot('');
@@ -324,9 +446,30 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
     setStatusMsg(
       `Loaded ${mapped.length} image${mapped.length === 1 ? '' : 's'}. Ready to analyze facial structure & body proportions.`
     );
+
+    void uploadStudioAssetsToSqlite(
+      'classifier',
+      mapped.map((m) => ({
+        id: m.id,
+        file: m.file!,
+        filename: m.filename,
+        relativePath: m.relativePath,
+      })),
+      !append
+    ).then((saved) => {
+      if (!saved || saved.length === 0) return;
+      const urlMap = new Map(saved.map((entry) => [entry.id, entry.url]));
+      setItems((prev) =>
+        prev.map((it) => {
+          const durable = urlMap.get(it.id);
+          return durable ? { ...it, previewUrl: durable } : it;
+        })
+      );
+    });
   };
 
   const handleLoadSampleBatch = async () => {
+    userTouchedRef.current = true;
     setErrorMsg(null);
     clearRevokableUrls();
     resetClassificationState();
@@ -339,15 +482,12 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
           if (!res.ok) throw new Error(`Failed to fetch sample image ${fname}`);
           const blob = await res.blob();
           const file = new File([blob], fname, { type: blob.type || 'image/jpeg' });
-          const objUrl = URL.createObjectURL(file);
-          revokableUrlsRef.current.push(objUrl);
           return {
             id: `sample_${idx + 1}`,
             sourceKind: 'browser',
             filename: fname,
             relativePath: fname,
-            previewUrl: objUrl,
-            objectUrlToRevoke: objUrl,
+            previewUrl: url,
             file,
             sizeBytes: file.size,
           };
@@ -1091,10 +1231,14 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    userTouchedRef.current = true;
                     clearRevokableUrls();
                     setItems([]);
+                    setSourceLabel('');
                     resetClassificationState();
                     setStatusMsg(null);
+                    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.faceSortSession]);
+                    void clearStudioAssetsFromSqlite('classifier');
                   }}
                   disabled={isClassifying}
                   className="inline-flex items-center gap-1 text-zinc-500 hover:text-rose-600 dark:hover:text-rose-400 font-sans font-medium cursor-pointer disabled:opacity-40"

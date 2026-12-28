@@ -51,6 +51,17 @@ import {
   runCustomLlmChatTurn,
 } from '@/utils/assistant/customLlmClient';
 import { LlmProviderPanel } from '@/components/assistant/LlmProviderPanel';
+import {
+  SQLITE_KV_KEYS,
+  sanitizeAssistantSessionSnapshot,
+} from '@/utils/core/workspacePersistenceLogic';
+import {
+  deleteWorkspaceSettingsFromSqlite,
+  fetchWorkspaceStateFromSqlite,
+  getCachedSqliteSetting,
+  saveWorkspaceSettingToSqlite,
+  uploadStudioAssetsToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
 
 interface GemmaStudioProps {
   seededScrapedImages?: ScrapedImage[];
@@ -361,6 +372,9 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
   const revokableUrlsRef = useRef<string[]>([]);
   const onClearSeededRef = useRef(onClearSeeded);
   onClearSeededRef.current = onClearSeeded;
+  const hasHydratedSessionRef = useRef<boolean>(false);
+  const userTouchedSessionRef = useRef<boolean>(false);
+  const skipNextSessionSaveRef = useRef<boolean>(false);
 
   const refreshRuntimeStatus = useCallback(async () => {
     try {
@@ -424,9 +438,116 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
     };
   }, []);
 
+  // Hydrate previous AI Assistant chat & auto-captioner session from SQLite
+  useEffect(() => {
+    const applySnapshot = (raw: unknown) => {
+      const snap = sanitizeAssistantSessionSnapshot(raw);
+      if (!snap) return false;
+      skipNextSessionSaveRef.current = true;
+      setSubMode(snap.subMode);
+      setChatInput(snap.chatInput);
+      setChatMessages(snap.chatMessages);
+      setCaptionSourceMode(snap.captionSourceMode);
+      setCaptionStyle(snap.captionStyle);
+      setCustomCaptionFocus(snap.customCaptionFocus);
+      setDirPathInput(snap.dirPathInput);
+      setScannedDirRoot(snap.scannedDirRoot);
+      setDirRecursive(snap.dirRecursive);
+      setWriteSidecars(snap.writeSidecars);
+      if (snap.selectedCaptionItems.length > 0) {
+        setSelectedCaptionItems(snap.selectedCaptionItems);
+        const urls: Record<string, string> = {};
+        snap.selectedCaptionItems.forEach((it) => {
+          urls[it.id] = it.previewUrl;
+        });
+        setPreviewUrlById(urls);
+      }
+      if (snap.captionResults.length > 0) {
+        setCaptionResults(snap.captionResults);
+      }
+      return true;
+    };
+
+    const cached = getCachedSqliteSetting(SQLITE_KV_KEYS.assistantSession);
+    if (cached && (!seededScrapedImages || seededScrapedImages.length === 0) && !userTouchedSessionRef.current) {
+      applySnapshot(cached);
+      hasHydratedSessionRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite()
+      .then((ws) => {
+        if (cancelled) return;
+        if (
+          ws?.settings?.[SQLITE_KV_KEYS.assistantSession] &&
+          (!seededScrapedImages || seededScrapedImages.length === 0) &&
+          !userTouchedSessionRef.current
+        ) {
+          applySnapshot(ws.settings[SQLITE_KV_KEYS.assistantSession]);
+        }
+        hasHydratedSessionRef.current = true;
+      })
+      .catch(() => {
+        if (!cancelled) hasHydratedSessionRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-save AI Assistant chat & auto-captioner session to SQLite
+  useEffect(() => {
+    if (!hasHydratedSessionRef.current) return;
+    if (skipNextSessionSaveRef.current) {
+      skipNextSessionSaveRef.current = false;
+      return;
+    }
+    const snap = sanitizeAssistantSessionSnapshot({
+      subMode,
+      chatInput,
+      chatMessages,
+      captionSourceMode,
+      selectedCaptionItems: selectedCaptionItems.map((it) => ({
+        id: it.id,
+        filename: it.filename,
+        relativePath: it.relativePath,
+        previewUrl: previewUrlById[it.id] || it.previewUrl,
+        remoteUrl: it.remoteUrl,
+        referer: it.referer,
+        sizeBytes: it.sizeBytes,
+      })),
+      captionResults,
+      captionStyle,
+      customCaptionFocus,
+      dirPathInput,
+      scannedDirRoot,
+      dirRecursive,
+      writeSidecars,
+      savedAt: Date.now(),
+    });
+    if (!snap) return;
+    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.assistantSession, snap, 220, 800);
+  }, [
+    subMode,
+    chatInput,
+    chatMessages,
+    captionSourceMode,
+    selectedCaptionItems,
+    previewUrlById,
+    captionResults,
+    captionStyle,
+    customCaptionFocus,
+    dirPathInput,
+    scannedDirRoot,
+    dirRecursive,
+    writeSidecars,
+  ]);
+
   // Accept scraped gallery handoff into Auto-Captioner
   useEffect(() => {
     if (!seededScrapedImages || seededScrapedImages.length === 0) return;
+    userTouchedSessionRef.current = true;
     const mapped: LocalCaptionInputItem[] = seededScrapedImages.slice(0, 100).map((img, idx) => ({
       id: `seed_${idx + 1}_${img.id}`,
       filename: img.filename || `scraped_${idx + 1}.jpg`,
@@ -684,6 +805,7 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
 
     const newItems: LocalCaptionInputItem[] = [];
     const previewPatch: Record<string, string> = {};
+    const uploadEntries: Array<{ id: string; file: Blob; filename: string; relativePath: string }> = [];
 
     for (let i = 0; i < Math.min(120, fileArray.length); i++) {
       const f = fileArray[i];
@@ -696,22 +818,43 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
       } catch {
         continue;
       }
+      const relativePath = (f as any).webkitRelativePath || f.name;
       newItems.push({
         id,
         filename: f.name,
-        relativePath: (f as any).webkitRelativePath || f.name,
+        relativePath,
         previewUrl: objectUrl,
         objectUrlToRevoke: objectUrl,
         dataUrl,
         sizeBytes: f.size,
       });
       previewPatch[id] = objectUrl;
+      uploadEntries.push({ id, file: f, filename: f.name, relativePath });
     }
 
     if (newItems.length > 0) {
+      userTouchedSessionRef.current = true;
       setSelectedCaptionItems((prev) => [...prev, ...newItems].slice(0, 120));
       setPreviewUrlById((prev) => ({ ...prev, ...previewPatch }));
       setCaptionError(null);
+
+      void uploadStudioAssetsToSqlite('classifier', uploadEntries, false).then((saved) => {
+        if (!saved || saved.length === 0) return;
+        const urlMap = new Map(saved.map((entry) => [entry.id, entry.url]));
+        setSelectedCaptionItems((prev) =>
+          prev.map((it) => {
+            const durable = urlMap.get(it.id);
+            return durable ? { ...it, previewUrl: durable } : it;
+          })
+        );
+        setPreviewUrlById((prev) => {
+          const next = { ...prev };
+          for (const [id, durable] of urlMap.entries()) {
+            next[id] = durable;
+          }
+          return next;
+        });
+      });
     }
   };
 
@@ -1358,10 +1501,19 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    userTouchedSessionRef.current = true;
                     if (isChatStreaming) chatAbortRef.current?.abort();
                     setChatMessages([]);
                     setStreamingAssistantText('');
                     setChatError(null);
+                    if (
+                      selectedCaptionItems.length === 0 &&
+                      captionResults.length === 0 &&
+                      !dirPathInput.trim() &&
+                      !chatInput.trim()
+                    ) {
+                      deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.assistantSession]);
+                    }
                   }}
                   className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-zinc-500 hover:text-rose-600 dark:text-zinc-400 dark:hover:text-rose-400 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800/70 transition-colors cursor-pointer"
                 >
@@ -1747,8 +1899,12 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          userTouchedSessionRef.current = true;
                           setSelectedCaptionItems([]);
                           setCaptionResults([]);
+                          if (chatMessages.length === 0 && !chatInput.trim() && !dirPathInput.trim()) {
+                            deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.assistantSession]);
+                          }
                         }}
                         className="text-rose-600 dark:text-rose-400 hover:underline font-medium cursor-pointer"
                       >

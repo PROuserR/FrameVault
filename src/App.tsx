@@ -220,6 +220,10 @@ export default function App() {
   } = useWorkspacePersistence({
     images,
     setImages,
+    selectedImageId: selectedImage?.id ?? null,
+    setSelectedImage,
+    faceScanMap,
+    setFaceScanMap,
     pageTitle,
     setPageTitle,
     sourceUrl,

@@ -16,6 +16,7 @@ import {
   type BackupRestoreMode,
   type GalleryFolderCacheStats,
   type GalleryFolderFileInput,
+  type GalleryFolderFileListEntry,
   type GalleryFolderFileSavedMeta,
   type GalleryMetaEntryInput,
   type PixelBlastDeckRecord,
@@ -39,6 +40,7 @@ export type {
   BackupRestoreMode,
   GalleryFolderCacheStats,
   GalleryFolderFileInput,
+  GalleryFolderFileListEntry,
   GalleryFolderFileSavedMeta,
   GalleryMetaEntryInput,
   PixelBlastDeckRecord,
@@ -152,6 +154,7 @@ export interface SqliteStore {
     replaceExisting?: boolean
   ) => GalleryFolderFileSavedMeta[];
   getGalleryFolderCacheStats: () => GalleryFolderCacheStats;
+  listGalleryFolderFiles: () => GalleryFolderFileListEntry[];
   clearGalleryFolderFiles: () => number;
   getGalleryFolderFileBinary: (
     id: string

@@ -45,7 +45,7 @@ import {
 } from '@/utils/gallery/galleryToolsLogic';
 import type { FaceScanResult } from '@/utils/scraper/scraperLogic';
 import type { VisualSearchMatch } from '@/utils/gallery/visualSearchLogic';
-import type { LocalGallerySessionSnapshot } from '@/utils/core/workspacePersistenceLogic';
+import type { LocalGalleryViewStateSnapshot } from '@/utils/core/workspacePersistenceLogic';
 
 export interface UseFolderGalleryFilteringParams {
   items: FolderGalleryItem[];
@@ -389,9 +389,11 @@ export function useFolderGalleryFiltering({
       setFavoritesOnly(false);
       setRatingFilter(0);
       setTagFilter('all');
+      setSmartFilters({ ...DEFAULT_SMART_FILTER_STATE, tagFilters: [] });
+      setShowSmartFilters(false);
       setExpandedFolderPaths(new Set(['']));
     }
-  }, []);
+  }, [setBrowseMode, setIncludeNestedInFolder]);
 
   const resetFilterCriteriaOnly = useCallback(() => {
     setSearchQuery('');
@@ -402,10 +404,10 @@ export function useFolderGalleryFiltering({
     setFavoritesOnly(false);
     setRatingFilter(0);
     setTagFilter('all');
-    setSmartFilters(DEFAULT_SMART_FILTER_STATE);
+    setSmartFilters({ ...DEFAULT_SMART_FILTER_STATE, tagFilters: [] });
   }, []);
 
-  const applyRestoredSnapshotView = useCallback((savedSession: LocalGallerySessionSnapshot) => {
+  const applyRestoredSnapshotView = useCallback((savedSession: LocalGalleryViewStateSnapshot) => {
     setBrowseMode(savedSession.browseMode);
     setCurrentFolderPath(savedSession.currentFolderPath);
     setIncludeNestedInFolder(savedSession.includeNestedInFolder);
@@ -430,7 +432,10 @@ export function useFolderGalleryFiltering({
     setFavoritesOnly(savedSession.favoritesOnly);
     setRatingFilter(savedSession.ratingFilter);
     setTagFilter(savedSession.tagFilter);
-  }, []);
+    setSmartFilters(savedSession.smartFilters);
+    setShowSmartFilters(savedSession.showSmartFilters);
+    setVisibleLimit(savedSession.visibleLimit || 60);
+  }, [setBrowseMode, setIncludeNestedInFolder]);
 
   return {
     browseMode,

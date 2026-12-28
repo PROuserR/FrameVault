@@ -111,3 +111,59 @@ test('storage state + backup routes export stats/snapshots and restore backups t
   assert.equal(stateBody.settings.relayUrl, 'https://relay.example.internal');
   assert.equal(stateBody.albums[0].name, 'Interview Portfolio');
 });
+
+test('gallery-files route returns cache stats by default and ordered file list with ?list=1', async () => {
+  const { GET: galleryGet, DELETE: galleryDelete } = await import('../gallery-files/route');
+  const store = getSqliteStore();
+  store.replaceGalleryFolderFiles(
+    [
+      {
+        id: 'route_fg_2',
+        folderName: 'Spring_Set',
+        relativePath: 'Spring_Set/b.jpg',
+        filename: 'b.jpg',
+        mimeType: 'image/jpeg',
+        fileBytes: new Uint8Array([1, 2, 3, 4]),
+      },
+      {
+        id: 'route_fg_1',
+        folderName: 'Spring_Set',
+        relativePath: 'Spring_Set/a.jpg',
+        filename: 'a.jpg',
+        mimeType: 'image/jpeg',
+        fileBytes: new Uint8Array([5, 6, 7]),
+      },
+    ],
+    true
+  );
+
+  const statsRes = await galleryGet(new Request('http://localhost:3000/api/storage/gallery-files'));
+  assert.equal(statsRes.status, 200);
+  const statsJson = await statsRes.json();
+  assert.deepEqual(statsJson, { fileCount: 2, totalBytes: 7 });
+
+  const listRes = await galleryGet(
+    new Request('http://localhost:3000/api/storage/gallery-files?list=1')
+  );
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.folderName, 'Spring_Set');
+  assert.equal(listJson.fileCount, 2);
+  assert.equal(listJson.files.length, 2);
+  assert.deepEqual(
+    listJson.files.map((f: { id: string; url: string }) => ({ id: f.id, url: f.url })),
+    [
+      { id: 'route_fg_1', url: '/api/storage/gallery-files/route_fg_1' },
+      { id: 'route_fg_2', url: '/api/storage/gallery-files/route_fg_2' },
+    ]
+  );
+
+  const delRes = await galleryDelete();
+  assert.equal(delRes.status, 200);
+  const afterDelList = await galleryGet(
+    new Request('http://localhost:3000/api/storage/gallery-files?list=1')
+  );
+  const afterDelJson = await afterDelList.json();
+  assert.equal(afterDelJson.fileCount, 0);
+  assert.equal(afterDelJson.files.length, 0);
+});

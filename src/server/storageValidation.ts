@@ -768,6 +768,11 @@ export interface GalleryFolderFileSavedMeta {
   url: string;
 }
 
+export interface GalleryFolderFileListEntry extends GalleryFolderFileSavedMeta {
+  folderName: string;
+  createdAt: number;
+}
+
 export function isValidGalleryFolderFileId(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
@@ -835,9 +840,14 @@ export function classifyGalleryFolderFileMime(
 
 export const MAX_STUDIO_ASSET_BYTES = 25 * 1024 * 1024; // 25 MB per studio binary asset
 export const MAX_STUDIO_ASSETS_PER_SCOPE = 120;
-export type StudioAssetScope = 'editor' | 'gif' | 'imagegen';
+export type StudioAssetScope = 'editor' | 'gif' | 'imagegen' | 'classifier';
 
-export const VALID_STUDIO_ASSET_SCOPES = new Set<string>(['editor', 'gif', 'imagegen']);
+export const VALID_STUDIO_ASSET_SCOPES = new Set<string>([
+  'editor',
+  'gif',
+  'imagegen',
+  'classifier',
+]);
 
 export interface StudioAssetInput {
   id: string;

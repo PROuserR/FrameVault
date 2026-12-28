@@ -17,12 +17,33 @@ export const dynamic = 'force-dynamic';
 
 /**
  * GET /api/storage/gallery-files
- * Returns lightweight SQLite media cache usage (file count and total bytes) for Local Gallery.
+ * Returns lightweight SQLite media cache usage (file count and total bytes) for Local Gallery,
+ * or full persisted file metadata + durable URLs when `?list=1` is supplied for session recovery.
  */
-export async function GET() {
+export async function GET(req?: Request) {
   try {
     const store = getSqliteStore();
     const stats = store.getGalleryFolderCacheStats();
+    let wantsList = false;
+    if (req?.url) {
+      try {
+        const parsed = new URL(req.url);
+        wantsList = parsed.searchParams.get('list') === '1';
+      } catch {
+        wantsList = false;
+      }
+    }
+    if (wantsList) {
+      const files = store.listGalleryFolderFiles();
+      const folderName = files.find((f) => f.folderName.trim())?.folderName || '';
+      return NextResponse.json(
+        { ...stats, folderName, files },
+        {
+          status: 200,
+          headers: { 'Cache-Control': 'no-store' },
+        }
+      );
+    }
     return NextResponse.json(stats, {
       status: 200,
       headers: { 'Cache-Control': 'no-store' },

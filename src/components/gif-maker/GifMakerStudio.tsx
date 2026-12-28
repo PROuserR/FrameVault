@@ -354,7 +354,7 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
   // Persist active GIF89a Motion queue & configuration to local SQLite
   useEffect(() => {
     if (!hasHydratedRef.current) return;
-    if (items.length === 0) {
+    if (items.length === 0 && !userTouchedRef.current) {
       return;
     }
     const snap = sanitizeGifMakerSessionSnapshot({

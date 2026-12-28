@@ -37,6 +37,15 @@ import {
 } from '@/utils/scraper/harvesterScripts';
 import { parseLinkListInput } from '@/utils/scraper/linkQueueLogic';
 import type { WorkspaceTabId } from '@/components/layout/Header';
+import {
+  SQLITE_KV_KEYS,
+  sanitizeCaptureDraftSnapshot,
+} from '@/utils/core/workspacePersistenceLogic';
+import {
+  fetchWorkspaceStateFromSqlite,
+  getCachedSqliteSetting,
+  saveWorkspaceSettingToSqlite,
+} from '@/utils/core/workspaceSqliteClient';
 
 export type ExtractorMode = 'url' | 'links' | 'nested' | 'instagram' | 'harvester' | 'paste';
 
@@ -141,6 +150,96 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
 
   const prevGeoBlockedRef = React.useRef(geoBlocked);
   const prevIgRequiredRef = React.useRef(instagramLoginRequired);
+  const prevCurrentUrlRef = React.useRef(currentUrl);
+  const hasHydratedDraftRef = React.useRef(false);
+  const skipNextDraftSaveRef = React.useRef(false);
+
+  // Sync external currentUrl updates (e.g., restored captureSession or finished scrape)
+  useEffect(() => {
+    if (currentUrl !== prevCurrentUrlRef.current) {
+      prevCurrentUrlRef.current = currentUrl;
+      if (currentUrl) {
+        setUrl(currentUrl);
+      }
+    }
+  }, [currentUrl]);
+
+  // Hydrate Capture Studio composer draft (mode, url, pasted HTML, link list, nested options, IG handle)
+  useEffect(() => {
+    let cancelled = false;
+    void fetchWorkspaceStateFromSqlite()
+      .then((state) => {
+        if (cancelled) return;
+        const draft = sanitizeCaptureDraftSnapshot(
+          state?.settings?.[SQLITE_KV_KEYS.captureDraft] ??
+            getCachedSqliteSetting(SQLITE_KV_KEYS.captureDraft)
+        );
+        if (draft) {
+          skipNextDraftSaveRef.current = true;
+          if (!requestedMode) {
+            setMode(draft.mode);
+          }
+          if (draft.url) {
+            setUrl(draft.url);
+          }
+          if (draft.customHtml) {
+            setCustomHtml(draft.customHtml);
+          }
+          if (draft.linkListInput) {
+            setLinkListInput(draft.linkListInput);
+          }
+          setFollowLinkedPages(draft.followLinkedPages);
+          setNestedFilterPattern(draft.nestedFilterPattern);
+          setNestedSameOriginOnly(draft.nestedSameOriginOnly);
+          setNestedMaxGalleries(draft.nestedMaxGalleries);
+          if (draft.igProfileInput) {
+            setIgProfileInput(draft.igProfileInput);
+          }
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          hasHydratedDraftRef.current = true;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [requestedMode, setMode]);
+
+  // Persist Capture Studio composer draft on edits (zero secrets saved)
+  useEffect(() => {
+    if (!hasHydratedDraftRef.current) return;
+    if (skipNextDraftSaveRef.current) {
+      skipNextDraftSaveRef.current = false;
+      return;
+    }
+    const draft = sanitizeCaptureDraftSnapshot({
+      mode,
+      url,
+      customHtml,
+      linkListInput,
+      followLinkedPages,
+      nestedFilterPattern,
+      nestedSameOriginOnly,
+      nestedMaxGalleries,
+      igProfileInput,
+      updatedAt: Date.now(),
+    });
+    if (draft) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.captureDraft, draft, 180, 600);
+    }
+  }, [
+    mode,
+    url,
+    customHtml,
+    linkListInput,
+    followLinkedPages,
+    nestedFilterPattern,
+    nestedSameOriginOnly,
+    nestedMaxGalleries,
+    igProfileInput,
+  ]);
 
   useEffect(() => {
     if (geoBlocked && !prevGeoBlockedRef.current) {

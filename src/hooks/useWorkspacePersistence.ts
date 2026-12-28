@@ -44,7 +44,7 @@ import {
 } from '@/utils/settings/localAccountClient';
 import type { WorkspaceTabId } from '@/components/layout/Header';
 import type { ExtractorMode } from '@/components/scraper/ScraperControls';
-import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
+import type { FaceScanResult, ScrapedImage } from '@/utils/scraper/scraperLogic';
 import type { NotificationInput } from '@/utils/core/notificationLogic';
 import {
   ACTIVE_EXPORT_PRESET_STORAGE_KEY,
@@ -110,6 +110,10 @@ import type { RatingMap, TriageMap } from '@/utils/gallery/galleryTriageLogic';
 export interface UseWorkspacePersistenceOptions {
   images: ScrapedImage[];
   setImages: Dispatch<SetStateAction<ScrapedImage[]>>;
+  selectedImageId: string | null;
+  setSelectedImage: Dispatch<SetStateAction<ScrapedImage | null>>;
+  faceScanMap: Record<string, FaceScanResult>;
+  setFaceScanMap: Dispatch<SetStateAction<Record<string, FaceScanResult>>>;
   pageTitle: string;
   setPageTitle: Dispatch<SetStateAction<string>>;
   sourceUrl: string;
@@ -128,6 +132,10 @@ export interface UseWorkspacePersistenceOptions {
 export function useWorkspacePersistence({
   images,
   setImages,
+  selectedImageId,
+  setSelectedImage,
+  faceScanMap,
+  setFaceScanMap,
   pageTitle,
   setPageTitle,
   sourceUrl,
@@ -206,6 +214,7 @@ export function useWorkspacePersistence({
   const skipNextTraySaveRef = useRef<boolean>(false);
   const skipNextCaptureSaveRef = useRef<boolean>(false);
   const skipNextIgMaxSaveRef = useRef<boolean>(false);
+  const skipNextAssistantOpenSaveRef = useRef<boolean>(false);
   const skipFirstAutoSyncRef = useRef<boolean>(true);
 
   const handleSelectTab = useCallback(
@@ -298,6 +307,14 @@ export function useWorkspacePersistence({
         return false;
       }
     })();
+    const hasExplicitAssistantParam = (() => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        return resolveWorkspaceTabFromUrlParam(params.get('tab')).openAssistant;
+      } catch {
+        return false;
+      }
+    })();
 
     let cancelled = false;
     const localWizard = readSetupWizardState();
@@ -365,6 +382,17 @@ export function useWorkspacePersistence({
             setActiveCaptureMode(restoredCapture.activeCaptureMode);
             setTriageMap(restoredCapture.triageMap);
             setRatingMap(restoredCapture.ratingMap);
+            setFaceScanMap(restoredCapture.faceScanMap);
+            if (restoredCapture.selectedImageId) {
+              const foundSelected =
+                restoredCapture.images.find((img) => img.id === restoredCapture.selectedImageId) ||
+                null;
+              setSelectedImage(foundSelected);
+            }
+          }
+          if (!hasExplicitAssistantParam && typeof s.assistantOpen === 'boolean') {
+            skipNextAssistantOpenSaveRef.current = true;
+            setIsAssistantOpen(s.assistantOpen);
           }
 
           if (storage) {
@@ -544,6 +572,7 @@ export function useWorkspacePersistence({
     setActiveCaptureMode,
     setActiveExportPreset,
     setEditorRequestedTool,
+    setFaceScanMap,
     setGalleryRequestedSource,
     setImages,
     setInstagramMaxPosts,
@@ -552,6 +581,7 @@ export function useWorkspacePersistence({
     setPageTitle,
     setRatingMap,
     setRelayUrl,
+    setSelectedImage,
     setSetupWizardState,
     setShowCapturePreviews,
     setSourceUrl,
@@ -581,16 +611,28 @@ export function useWorkspacePersistence({
         );
       }
     );
+    const unsubAssistantOpen = useWorkspaceStore.subscribe(
+      (s) => s.isAssistantOpen,
+      (isOpen) => {
+        if (!sqliteWorkspaceHydratedRef.current) return;
+        if (skipNextAssistantOpenSaveRef.current) {
+          skipNextAssistantOpenSaveRef.current = false;
+          return;
+        }
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.assistantOpen, isOpen, 120);
+      }
+    );
     const unsubMetrics = subscribeSqliteWriteMetrics((metrics) => {
       useWorkspaceStore.getState().setSqliteSyncMetrics(metrics);
     });
     return () => {
       unsubTray();
+      unsubAssistantOpen();
       unsubMetrics();
     };
   }, []);
 
-  // Persist Capture Studio results, triage flags, and star ratings into SQLite
+  // Persist Capture Studio results, triage flags, star ratings, face scan results, and active lightbox item into SQLite
   useEffect(() => {
     if (!sqliteWorkspaceHydratedRef.current) return;
     if (skipNextCaptureSaveRef.current) {
@@ -605,12 +647,24 @@ export function useWorkspacePersistence({
       activeCaptureMode: activeCaptureMode as PersistableCaptureMode,
       triageMap,
       ratingMap,
+      selectedImageId,
+      faceScanMap,
       updatedAt: Date.now(),
     });
     if (snapshot) {
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.captureSession, snapshot, 300);
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.captureSession, snapshot, 250, 850);
     }
-  }, [images, pageTitle, sourceUrl, unshrunkCount, activeCaptureMode, triageMap, ratingMap]);
+  }, [
+    images,
+    pageTitle,
+    sourceUrl,
+    unshrunkCount,
+    activeCaptureMode,
+    triageMap,
+    ratingMap,
+    selectedImageId,
+    faceScanMap,
+  ]);
 
   // Persist Instagram max posts preference in SQLite
   useEffect(() => {

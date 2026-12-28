@@ -42,13 +42,18 @@ import {
 } from '@/utils/gallery/galleryMetadataStore';
 import {
   SQLITE_KV_KEYS,
+  mergeLocalGallerySessionWithView,
+  reconstructLocalGalleryFromCachedFiles,
   sanitizeLocalGallerySessionSnapshot,
+  sanitizeLocalGalleryViewStateSnapshot,
   type LocalGallerySessionSnapshot,
+  type LocalGalleryViewStateSnapshot,
 } from '@/utils/core/workspacePersistenceLogic';
 import {
   GALLERY_CACHE_CLEARED_EVENT,
   clearGalleryFolderFilesFromSqlite,
   deleteWorkspaceSettingsFromSqlite,
+  fetchGalleryFolderFilesListFromSqlite,
   fetchWorkspaceStateFromSqlite,
   getCachedSqliteSetting,
   saveGalleryFolderFilesToSqlite,
@@ -59,6 +64,8 @@ import {
   collectDroppedEntryFiles,
   type DropFileWithPath,
 } from '@/utils/gallery/folderGalleryHelpers';
+import type { SmartGalleryFilterState } from '@/utils/gallery/galleryToolsLogic';
+import type { FaceScanResult } from '@/utils/scraper/scraperLogic';
 
 export interface GallerySessionViewSnapshotFields {
   browseMode: FolderBrowseMode;
@@ -79,6 +86,13 @@ export interface GallerySessionViewSnapshotFields {
   favoritesOnly: boolean;
   ratingFilter: number;
   tagFilter: string;
+  smartFilters: SmartGalleryFilterState;
+  showSmartFilters: boolean;
+  onlyHumanFaces: boolean;
+  activeAlbumId: string | null;
+  selectedIds: Set<string>;
+  lightboxItemId: string | null;
+  visibleLimit: number;
 }
 
 export interface UseFolderGallerySessionParams {
@@ -90,10 +104,14 @@ export interface UseFolderGallerySessionParams {
   setFolderName: React.Dispatch<React.SetStateAction<string>>;
   setSelectedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   setLightboxItemId: React.Dispatch<React.SetStateAction<string | null>>;
+  setActiveAlbumId: React.Dispatch<React.SetStateAction<string | null>>;
+  setOnlyHumanFaces: React.Dispatch<React.SetStateAction<boolean>>;
+  faceScanMap: Record<string, FaceScanResult>;
+  setFaceScanMap: React.Dispatch<React.SetStateAction<Record<string, FaceScanResult>>>;
   viewFields: GallerySessionViewSnapshotFields;
   expandedFolderPathsRef: React.MutableRefObject<Set<string>>;
   setExpandedFolderPaths: React.Dispatch<React.SetStateAction<Set<string>>>;
-  applyRestoredSnapshotView: (snapshot: LocalGallerySessionSnapshot) => void;
+  applyRestoredSnapshotView: (snapshot: LocalGalleryViewStateSnapshot) => void;
   resetIngestViewState: (resetAllFilters?: boolean) => void;
   abortFaceScanAndReset: () => void;
   onNotify?: (msg: string) => void;
@@ -108,6 +126,10 @@ export function useFolderGallerySession({
   setFolderName,
   setSelectedIds,
   setLightboxItemId,
+  setActiveAlbumId,
+  setOnlyHumanFaces,
+  faceScanMap,
+  setFaceScanMap,
   viewFields,
   expandedFolderPathsRef,
   setExpandedFolderPaths,
@@ -127,8 +149,11 @@ export function useFolderGallerySession({
   otherFilesRef.current = otherFiles;
   const folderNameRef = useRef<string>(folderName);
   folderNameRef.current = folderName;
+  const faceScanMapRef = useRef<Record<string, FaceScanResult>>(faceScanMap);
+  faceScanMapRef.current = faceScanMap;
   const hasHydratedSessionRef = useRef<boolean>(false);
-  const suppressAutoSaveRef = useRef<boolean>(false);
+  const skipNextViewSaveRef = useRef<boolean>(false);
+  const skipNextSessionSaveRef = useRef<boolean>(false);
 
   const revokeStoredObjectUrls = useCallback(() => {
     for (const url of objectUrlsRef.current) {
@@ -142,12 +167,48 @@ export function useFolderGallerySession({
     clearLocalFolderBlobs();
   }, []);
 
+  const buildCurrentViewSnapshot = useCallback(
+    (overrides?: { folderName?: string; expandedFolderPaths?: string[] }) =>
+      sanitizeLocalGalleryViewStateSnapshot({
+        folderName: overrides?.folderName ?? folderNameRef.current,
+        browseMode: viewFields.browseMode,
+        currentFolderPath: viewFields.currentFolderPath,
+        includeNestedInFolder: viewFields.includeNestedInFolder,
+        showFolderSidebar: viewFields.showFolderSidebar,
+        expandedFolderPaths:
+          overrides?.expandedFolderPaths ?? Array.from(viewFields.expandedFolderPaths),
+        layoutMode: viewFields.layoutMode,
+        gridZoom: viewFields.gridZoom,
+        gridFitMode: viewFields.gridFitMode,
+        sortField: viewFields.sortField,
+        sortDirection: viewFields.sortDirection,
+        searchQuery: viewFields.searchQuery,
+        subfolderFilter: viewFields.subfolderFilter,
+        formatFilter: viewFields.formatFilter,
+        mediaKindFilter: viewFields.mediaKindFilter,
+        orientationFilter: viewFields.orientationFilter,
+        favoritesOnly: viewFields.favoritesOnly,
+        ratingFilter: viewFields.ratingFilter,
+        tagFilter: viewFields.tagFilter,
+        smartFilters: viewFields.smartFilters,
+        showSmartFilters: viewFields.showSmartFilters,
+        onlyHumanFaces: viewFields.onlyHumanFaces,
+        activeAlbumId: viewFields.activeAlbumId,
+        selectedIds: Array.from(viewFields.selectedIds),
+        lightboxItemId: viewFields.lightboxItemId,
+        visibleLimit: viewFields.visibleLimit,
+        savedAt: Date.now(),
+      }),
+    [viewFields]
+  );
+
   const buildCurrentSessionSnapshot = useCallback(
     (overrides?: {
       folderName?: string;
       items?: FolderGalleryItem[];
       otherFiles?: LocalOtherFileRecord[];
       expandedFolderPaths?: string[];
+      faceScanMap?: Record<string, FaceScanResult>;
     }) =>
       sanitizeLocalGallerySessionSnapshot({
         folderName: overrides?.folderName ?? folderNameRef.current,
@@ -172,60 +233,18 @@ export function useFolderGallerySession({
         favoritesOnly: viewFields.favoritesOnly,
         ratingFilter: viewFields.ratingFilter,
         tagFilter: viewFields.tagFilter,
+        smartFilters: viewFields.smartFilters,
+        showSmartFilters: viewFields.showSmartFilters,
+        onlyHumanFaces: viewFields.onlyHumanFaces,
+        activeAlbumId: viewFields.activeAlbumId,
+        selectedIds: Array.from(viewFields.selectedIds),
+        lightboxItemId: viewFields.lightboxItemId,
+        visibleLimit: viewFields.visibleLimit,
+        faceScanMap: overrides?.faceScanMap ?? faceScanMapRef.current,
         savedAt: Date.now(),
       }),
     [viewFields]
   );
-
-  // Hydrate saved local folder session & metadata from SQLite on mount
-  useEffect(() => {
-    let cancelled = false;
-    const mountGenId = ingestGenerationRef.current;
-    void Promise.all([
-      fetchWorkspaceStateFromSqlite(),
-      hydrateGalleryMetadataFromSqlite('local'),
-    ]).then(([ws, metaMap]) => {
-      if (cancelled) return;
-      const savedSession = sanitizeLocalGallerySessionSnapshot(
-        ws?.settings?.[SQLITE_KV_KEYS.localGallerySession] ??
-          getCachedSqliteSetting(SQLITE_KV_KEYS.localGallerySession)
-      );
-
-      if (savedSession && ingestGenerationRef.current === mountGenId && itemsRef.current.length === 0) {
-        const restoredItems = hydrateItemsWithMetadata(savedSession.items, 'local', metaMap);
-        suppressAutoSaveRef.current = true;
-        setFolderName(savedSession.folderName);
-        setItems(restoredItems);
-        setOtherFiles(savedSession.otherFiles);
-        applyRestoredSnapshotView(savedSession);
-        queueMicrotask(() => {
-          suppressAutoSaveRef.current = false;
-        });
-      } else if (itemsRef.current.length > 0) {
-        setItems((prev) =>
-          prev.length > 0 ? hydrateItemsWithMetadata(prev, 'local', metaMap) : prev
-        );
-      }
-      hasHydratedSessionRef.current = true;
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [applyRestoredSnapshotView, setFolderName, setItems, setOtherFiles]);
-
-  // Auto-save local gallery folder session state
-  useEffect(() => {
-    if (!hasHydratedSessionRef.current || suppressAutoSaveRef.current) return;
-    if (!folderName && items.length === 0 && otherFiles.length === 0) return;
-    const snap = buildCurrentSessionSnapshot({
-      folderName,
-      items,
-      otherFiles,
-      expandedFolderPaths: Array.from(viewFields.expandedFolderPaths),
-    });
-    if (!snap || (snap.items.length === 0 && snap.otherFiles.length === 0)) return;
-    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, snap, 250, 1000);
-  }, [folderName, items, otherFiles, viewFields.expandedFolderPaths, buildCurrentSessionSnapshot]);
 
   useEffect(() => {
     return () => {
@@ -277,6 +296,196 @@ export function useFolderGallerySession({
     [setItems]
   );
 
+  // Hydrate persisted Local Folder session + view state (with gallery_folder_files reconstruction fallback)
+  useEffect(() => {
+    let cancelled = false;
+    const genId = ingestGenerationRef.current;
+
+    const hydrate = async () => {
+      try {
+        const [workspaceState] = await Promise.all([
+          fetchWorkspaceStateFromSqlite(),
+          hydrateGalleryMetadataFromSqlite('local'),
+        ]);
+        if (cancelled || ingestGenerationRef.current !== genId) return;
+
+        // Do not clobber if the user already loaded a folder while hydration was in flight
+        if (
+          itemsRef.current.length > 0 ||
+          otherFilesRef.current.length > 0 ||
+          folderNameRef.current.trim().length > 0
+        ) {
+          hasHydratedSessionRef.current = true;
+          return;
+        }
+
+        const cachedViewSetting =
+          workspaceState?.settings?.[SQLITE_KV_KEYS.localGalleryViewState] ??
+          getCachedSqliteSetting(SQLITE_KV_KEYS.localGalleryViewState);
+        const cachedSessionSetting =
+          workspaceState?.settings?.[SQLITE_KV_KEYS.localGallerySession] ??
+          getCachedSqliteSetting(SQLITE_KV_KEYS.localGallerySession);
+
+        const savedView = sanitizeLocalGalleryViewStateSnapshot(cachedViewSetting);
+        const savedSession = sanitizeLocalGallerySessionSnapshot(cachedSessionSetting);
+
+        let effectiveSession: LocalGallerySessionSnapshot | null = null;
+        let reconstructedFromFiles = false;
+
+        if (
+          savedSession &&
+          (savedSession.items.length > 0 ||
+            savedSession.otherFiles.length > 0 ||
+            savedSession.folderName.length > 0)
+        ) {
+          effectiveSession = mergeLocalGallerySessionWithView(savedSession, savedView);
+        } else {
+          const filesRes = await fetchGalleryFolderFilesListFromSqlite();
+          if (cancelled || ingestGenerationRef.current !== genId) return;
+          if (filesRes && filesRes.files.length > 0) {
+            effectiveSession = reconstructLocalGalleryFromCachedFiles(filesRes.files, savedView);
+            reconstructedFromFiles = true;
+          }
+        }
+
+        if (!effectiveSession) {
+          if (savedView) {
+            skipNextViewSaveRef.current = true;
+            applyRestoredSnapshotView(savedView);
+            setActiveAlbumId(savedView.activeAlbumId);
+            setOnlyHumanFaces(savedView.onlyHumanFaces);
+          }
+          hasHydratedSessionRef.current = true;
+          return;
+        }
+
+        const hydratedItems = hydrateItemsWithMetadata(effectiveSession.items, 'local');
+        const validIds = new Set(hydratedItems.map((it) => it.id));
+        const restoredSelected = new Set(
+          effectiveSession.selectedIds.filter((id) => validIds.has(id))
+        );
+        const restoredLightboxId =
+          effectiveSession.lightboxItemId && validIds.has(effectiveSession.lightboxItemId)
+            ? effectiveSession.lightboxItemId
+            : null;
+
+        skipNextViewSaveRef.current = true;
+        skipNextSessionSaveRef.current = !reconstructedFromFiles;
+        hasHydratedSessionRef.current = true;
+
+        setFolderName(effectiveSession.folderName);
+        setItems(hydratedItems);
+        setOtherFiles(effectiveSession.otherFiles);
+        setFaceScanMap(effectiveSession.faceScanMap);
+        setActiveAlbumId(effectiveSession.activeAlbumId);
+        setOnlyHumanFaces(effectiveSession.onlyHumanFaces);
+        setSelectedIds(restoredSelected);
+        setLightboxItemId(restoredLightboxId);
+        applyRestoredSnapshotView(effectiveSession);
+
+        if (reconstructedFromFiles) {
+          saveWorkspaceSettingToSqlite(
+            SQLITE_KV_KEYS.localGallerySession,
+            {
+              ...effectiveSession,
+              items: hydratedItems,
+              selectedIds: Array.from(restoredSelected),
+              lightboxItemId: restoredLightboxId,
+              savedAt: Date.now(),
+            },
+            200
+          );
+        }
+
+        const itemsNeedingDimensions = hydratedItems.filter(
+          (it) => it.mediaKind !== 'video' && (it.width <= 0 || it.height <= 0)
+        );
+        if (itemsNeedingDimensions.length > 0) {
+          void runThumbnailHydration(
+            itemsNeedingDimensions.map((item) => ({ item })),
+            genId
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          hasHydratedSessionRef.current = true;
+        }
+      }
+    };
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    applyRestoredSnapshotView,
+    runThumbnailHydration,
+    setActiveAlbumId,
+    setFaceScanMap,
+    setFolderName,
+    setItems,
+    setLightboxItemId,
+    setOnlyHumanFaces,
+    setOtherFiles,
+    setSelectedIds,
+  ]);
+
+  // Fast view-state persistence (keeps < 4KB so keepalive/unload always succeeds immediately)
+  useEffect(() => {
+    if (!hasHydratedSessionRef.current) return;
+    if (skipNextViewSaveRef.current) {
+      skipNextViewSaveRef.current = false;
+      return;
+    }
+    const hasContent =
+      folderName.trim().length > 0 || items.length > 0 || otherFiles.length > 0;
+    if (!hasContent) return;
+
+    const viewSnap = buildCurrentViewSnapshot();
+    if (viewSnap) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, viewSnap, 90, 350);
+    }
+  }, [
+    buildCurrentViewSnapshot,
+    folderName,
+    items.length,
+    otherFiles.length,
+    viewFields,
+  ]);
+
+  // Full gallery session persistence (items, companion files, face scan map, view fields)
+  useEffect(() => {
+    if (!hasHydratedSessionRef.current) return;
+    if (skipNextSessionSaveRef.current) {
+      skipNextSessionSaveRef.current = false;
+      return;
+    }
+    const hasContent =
+      folderName.trim().length > 0 || items.length > 0 || otherFiles.length > 0;
+    if (!hasContent) return;
+
+    const sessionSnap = buildCurrentSessionSnapshot();
+    if (!sessionSnap) return;
+    // Do not clobber existing durable items if user just dropped files whose blob: URLs are still uploading
+    if (items.length > 0 && sessionSnap.items.length === 0) {
+      return;
+    }
+    if (
+      sessionSnap.items.length > 0 ||
+      sessionSnap.otherFiles.length > 0 ||
+      sessionSnap.folderName.length > 0
+    ) {
+      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, sessionSnap, 240, 950);
+    }
+  }, [
+    buildCurrentSessionSnapshot,
+    faceScanMap,
+    folderName,
+    items,
+    otherFiles,
+    viewFields,
+  ]);
+
   const ingestFileList = useCallback(
     async (fileEntries: DropFileWithPath[], labelHint?: string) => {
       const mediaEntries: DropFileWithPath[] = [];
@@ -300,6 +509,7 @@ export function useFolderGallerySession({
       revokeStoredObjectUrls();
       setSelectedIds(new Set());
       setLightboxItemId(null);
+      setActiveAlbumId(null);
       resetIngestViewState(false);
 
       const firstPath = mediaEntries[0]?.relativePath || nonMediaEntries[0]?.relativePath || '';
@@ -493,12 +703,20 @@ export function useFolderGallerySession({
           const durable = allDurableUrlMap.get(of.id);
           return durable ? { ...of, downloadUrl: durable } : of;
         });
+        const expandedArr = Array.from(expandedFolderPathsRef.current);
         const finalSnap = buildCurrentSessionSnapshot({
           folderName: resolvedLabel,
           items: finalItems,
           otherFiles: finalOthers,
-          expandedFolderPaths: Array.from(expandedFolderPathsRef.current),
+          expandedFolderPaths: expandedArr,
         });
+        const finalViewSnap = buildCurrentViewSnapshot({
+          folderName: resolvedLabel,
+          expandedFolderPaths: expandedArr,
+        });
+        if (finalViewSnap) {
+          saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, finalViewSnap, 0);
+        }
         if (finalSnap && (finalSnap.items.length > 0 || finalSnap.otherFiles.length > 0)) {
           saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, finalSnap, 0);
         }
@@ -513,11 +731,13 @@ export function useFolderGallerySession({
     [
       abortFaceScanAndReset,
       buildCurrentSessionSnapshot,
+      buildCurrentViewSnapshot,
       expandedFolderPathsRef,
       onNotify,
       resetIngestViewState,
       revokeStoredObjectUrls,
       runThumbnailHydration,
+      setActiveAlbumId,
       setExpandedFolderPaths,
       setFolderName,
       setItems,
@@ -562,6 +782,7 @@ export function useFolderGallerySession({
     revokeStoredObjectUrls();
     setSelectedIds(new Set());
     setLightboxItemId(null);
+    setActiveAlbumId(null);
     resetIngestViewState(true);
 
     const nestedFolderMap: Record<string, string> = {
@@ -681,6 +902,13 @@ export function useFolderGallerySession({
         otherFiles: durableOthers,
         expandedFolderPaths: Array.from(defaultExpanded),
       });
+      const viewSnap = buildCurrentViewSnapshot({
+        folderName: 'Curated_Atelier',
+        expandedFolderPaths: Array.from(defaultExpanded),
+      });
+      if (viewSnap) {
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGalleryViewState, viewSnap, 0);
+      }
       if (snap) {
         saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.localGallerySession, snap, 0);
       }
@@ -697,10 +925,12 @@ export function useFolderGallerySession({
   }, [
     abortFaceScanAndReset,
     buildCurrentSessionSnapshot,
+    buildCurrentViewSnapshot,
     onNotify,
     resetIngestViewState,
     revokeStoredObjectUrls,
     runThumbnailHydration,
+    setActiveAlbumId,
     setExpandedFolderPaths,
     setFolderName,
     setItems,
@@ -761,12 +991,17 @@ export function useFolderGallerySession({
     setFolderName('');
     setSelectedIds(new Set());
     setLightboxItemId(null);
+    setActiveAlbumId(null);
     resetIngestViewState(true);
-    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.localGallerySession]);
+    deleteWorkspaceSettingsFromSqlite([
+      SQLITE_KV_KEYS.localGallerySession,
+      SQLITE_KV_KEYS.localGalleryViewState,
+    ]);
   }, [
     abortFaceScanAndReset,
     resetIngestViewState,
     revokeStoredObjectUrls,
+    setActiveAlbumId,
     setFolderName,
     setItems,
     setLightboxItemId,

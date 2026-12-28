@@ -611,11 +611,24 @@ test('SQLite stores gallery folder binary files, marks SVG non-inline, and suppo
     assert.ok(store.getGalleryFolderFileBinary('fg_1'));
     assert.equal(store.getGalleryFolderFileBinary('fg_3')?.mimeType, 'video/mp4');
 
+    // List persisted gallery files ordered by relativePath/filename with durable URLs
+    const listedFiles = store.listGalleryFolderFiles();
+    assert.equal(listedFiles.length, 3);
+    assert.deepEqual(
+      listedFiles.map((f) => ({ id: f.id, relativePath: f.relativePath, url: f.url })),
+      [
+        { id: 'fg_3', relativePath: 'Trip/clip.mp4', url: '/api/storage/gallery-files/fg_3' },
+        { id: 'fg_1', relativePath: 'Trip/photo.png', url: '/api/storage/gallery-files/fg_1' },
+        { id: 'fg_2', relativePath: 'Trip/vector.svg', url: '/api/storage/gallery-files/fg_2' },
+      ]
+    );
+
     // Clear removes all gallery folder files cleanly
     const removed = store.clearGalleryFolderFiles();
     assert.equal(removed, 3);
     assert.equal(store.getGalleryFolderFileBinary('fg_1'), null);
     assert.equal(store.getGalleryFolderFileBinary('fg_3'), null);
+    assert.equal(store.listGalleryFolderFiles().length, 0);
   } finally {
     store.close();
   }

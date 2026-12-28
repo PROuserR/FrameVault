@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
+import type { ScrapedImage, FaceScanResult } from '@/utils/scraper/scraperLogic';
 import type { RatingMap, TriageFlag, TriageMap } from '@/utils/gallery/galleryTriageLogic';
 import type {
   PixelBlastGameState,
@@ -11,16 +11,43 @@ import type {
   PixelBlastMode,
 } from '@/utils/pixel-blast/pixelBlastLogic';
 import type { RivalDifficulty } from '@/utils/pixel-blast/pixelBlastRivalLogic';
-import type {
-  FolderGalleryItem,
-  GalleryLayoutMode,
-  GalleryMediaKind,
-  GalleryMediaKindFilter,
-  GalleryOrientationFilter,
-  GallerySortDirection,
-  GallerySortField,
+import {
+  buildFolderFileSignature,
+  extractMediaFormat,
+  extractSubfolderPath,
+  getGalleryMediaKind,
+  getMediaMimeTypeByFilename,
+  isSupportedGalleryMediaFile,
+  type FolderGalleryItem,
+  type GalleryLayoutMode,
+  type GalleryMediaKind,
+  type GalleryMediaKindFilter,
+  type GalleryOrientationFilter,
+  type GallerySortDirection,
+  type GallerySortField,
 } from '@/utils/gallery/folderGalleryLogic';
-import type { FolderBrowseMode, LocalOtherFileRecord } from '@/utils/gallery/folderTreeLogic';
+import {
+  extractLocalFileExtension,
+  normalizeFolderNodePath,
+  type FolderBrowseMode,
+  type LocalOtherFileRecord,
+} from '@/utils/gallery/folderTreeLogic';
+import {
+  DEFAULT_SMART_FILTER_STATE,
+  type GalleryDatePreset,
+  type GallerySizePreset,
+  type SmartGalleryFilterState,
+} from '@/utils/gallery/galleryToolsLogic';
+import type {
+  FolderNamingMode,
+  HumanImageBiometricProfile,
+  IdentityCluster,
+} from '@/utils/face-sort/humanClassifierLogic';
+import type {
+  CaptionStyle,
+  CaptionedImageResult,
+  GemmaChatTurn,
+} from '@/utils/assistant/gemmaCaptionLogic';
 
 export const SQLITE_KV_KEYS = {
   themeConfig: 'themeConfig',
@@ -31,8 +58,11 @@ export const SQLITE_KV_KEYS = {
   lastActiveTab: 'lastActiveTab',
   workingTray: 'workingTray',
   captureSession: 'captureSession',
+  captureDraft: 'captureDraft',
   galleryActiveSource: 'galleryActiveSource',
   localGallerySession: 'localGallerySession',
+  localGalleryViewState: 'localGalleryViewState',
+  smbGallerySession: 'smbGallerySession',
   instagramMaxPosts: 'instagramMaxPosts',
   pixelBlastRecords: 'pixelBlastRecords',
   pixelBlastMusic: 'pixelBlastMusic',
@@ -47,6 +77,9 @@ export const SQLITE_KV_KEYS = {
   imageGenSession: 'imageGenSession',
   photoEditorSession: 'photoEditorSession',
   gifMakerSession: 'gifMakerSession',
+  faceSortSession: 'faceSortSession',
+  assistantSession: 'assistantSession',
+  assistantOpen: 'assistantOpen',
   customLlmSettings: 'customLlmSettings',
   playerPrefs: 'playerPrefs',
   playerPositions: 'playerPositions',
@@ -79,6 +112,7 @@ export type ValidWorkspaceTabId =
   | 'settings';
 
 export type PersistableCaptureMode = 'url' | 'nested' | 'links' | 'instagram' | 'harvester';
+export type PersistableDraftExtractorMode = PersistableCaptureMode | 'paste';
 
 export interface CaptureSessionSnapshot {
   images: ScrapedImage[];
@@ -88,6 +122,21 @@ export interface CaptureSessionSnapshot {
   activeCaptureMode: PersistableCaptureMode;
   triageMap: TriageMap;
   ratingMap: RatingMap;
+  selectedImageId?: string | null;
+  faceScanMap?: Record<string, FaceScanResult>;
+  updatedAt: number;
+}
+
+export interface CaptureDraftSnapshot {
+  mode: PersistableDraftExtractorMode;
+  url: string;
+  customHtml: string;
+  linkListInput: string;
+  followLinkedPages: boolean;
+  nestedFilterPattern: string;
+  nestedSameOriginOnly: boolean;
+  nestedMaxGalleries: number;
+  igProfileInput: string;
   updatedAt: number;
 }
 
@@ -138,10 +187,8 @@ export interface ImageGenDraftSnapshot {
   updatedAt: number;
 }
 
-export interface LocalGallerySessionSnapshot {
+export interface LocalGalleryViewStateSnapshot {
   folderName: string;
-  items: FolderGalleryItem[];
-  otherFiles: LocalOtherFileRecord[];
   browseMode: FolderBrowseMode;
   currentFolderPath: string;
   includeNestedInFolder: boolean;
@@ -160,6 +207,119 @@ export interface LocalGallerySessionSnapshot {
   favoritesOnly: boolean;
   ratingFilter: number;
   tagFilter: string;
+  smartFilters: SmartGalleryFilterState;
+  showSmartFilters: boolean;
+  onlyHumanFaces: boolean;
+  activeAlbumId: string | null;
+  selectedIds: string[];
+  lightboxItemId: string | null;
+  visibleLimit: number;
+  savedAt: number;
+}
+
+export interface LocalGallerySessionSnapshot extends LocalGalleryViewStateSnapshot {
+  items: FolderGalleryItem[];
+  otherFiles: LocalOtherFileRecord[];
+  faceScanMap: Record<string, FaceScanResult>;
+}
+
+export interface CachedGalleryFileRecordInput {
+  id: string;
+  folderName: string;
+  relativePath: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+  createdAt?: number;
+}
+
+export interface SmbGallerySessionSnapshot {
+  isConnected: boolean;
+  isVirtualDemo: boolean;
+  host: string;
+  port: number;
+  share: string;
+  subPath: string;
+  username: string;
+  domain: string;
+  recursive: boolean;
+  browseMode: FolderBrowseMode;
+  currentFolderPath: string;
+  includeNestedInFolder: boolean;
+  showFolderSidebar: boolean;
+  expandedFolderPaths: string[];
+  layoutMode: GalleryLayoutMode;
+  gridZoom: number;
+  gridFitMode: 'cover' | 'contain';
+  sortField: GallerySortField;
+  sortDirection: GallerySortDirection;
+  searchQuery: string;
+  subfolderFilter: string;
+  formatFilter: string;
+  mediaKindFilter: GalleryMediaKindFilter;
+  orientationFilter: GalleryOrientationFilter;
+  favoritesOnly: boolean;
+  ratingFilter: number;
+  tagFilter: string;
+  smartFilters: SmartGalleryFilterState;
+  showSmartFilters: boolean;
+  activeAlbumId: string | null;
+  selectedIds: string[];
+  lightboxItemId: string | null;
+  visibleLimit: number;
+  showConnectionWorkbench: boolean;
+  savedAt: number;
+}
+
+export interface FaceSortSavedItemSnapshot {
+  id: string;
+  sourceKind: 'browser' | 'disk' | 'remote';
+  filename: string;
+  relativePath: string;
+  previewUrl: string;
+  sizeBytes: number;
+}
+
+export interface FaceSortSessionSnapshot {
+  intakeMode: 'browser' | 'disk';
+  sourceLabel: string;
+  folderNamingMode: FolderNamingMode;
+  diskPathInput: string;
+  diskScannedRoot: string;
+  diskOutputDir: string;
+  diskRecursive: boolean;
+  items: FaceSortSavedItemSnapshot[];
+  profiles: HumanImageBiometricProfile[];
+  clusters: IdentityCluster[];
+  activeClusterId: string | null;
+  statusMsg: string | null;
+  savedAt: number;
+}
+
+export interface AssistantSavedCaptionInputSnapshot {
+  id: string;
+  filename: string;
+  relativePath: string;
+  previewUrl: string;
+  remoteUrl?: string;
+  referer?: string;
+  sizeBytes: number;
+}
+
+export interface AssistantSessionSnapshot {
+  subMode: 'chat' | 'caption';
+  chatInput: string;
+  chatMessages: GemmaChatTurn[];
+  captionSourceMode: 'select' | 'directory';
+  selectedCaptionItems: AssistantSavedCaptionInputSnapshot[];
+  captionResults: CaptionedImageResult[];
+  captionStyle: CaptionStyle;
+  customCaptionFocus: string;
+  dirPathInput: string;
+  scannedDirRoot: string;
+  dirRecursive: boolean;
+  writeSidecars: boolean;
   savedAt: number;
 }
 
@@ -322,6 +482,12 @@ export function sanitizeCaptureSessionSnapshot(raw: unknown): CaptureSessionSnap
     ? modeRaw
     : 'url';
 
+  const selectedRaw =
+    typeof obj.selectedImageId === 'string' ? obj.selectedImageId.trim().slice(0, 140) : '';
+  const selectedImageId = selectedRaw && validIds.has(selectedRaw) ? selectedRaw : null;
+
+  const faceScanMap = sanitizeFaceScanMap(obj.faceScanMap, validIds);
+
   return {
     images,
     pageTitle: typeof obj.pageTitle === 'string' ? obj.pageTitle.slice(0, 220) : '',
@@ -333,6 +499,46 @@ export function sanitizeCaptureSessionSnapshot(raw: unknown): CaptureSessionSnap
     activeCaptureMode,
     triageMap,
     ratingMap,
+    selectedImageId,
+    faceScanMap,
+    updatedAt:
+      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0
+        ? Math.round(obj.updatedAt)
+        : Date.now(),
+  };
+}
+
+const VALID_DRAFT_EXTRACTOR_MODES = new Set<PersistableDraftExtractorMode>([
+  'url',
+  'nested',
+  'links',
+  'instagram',
+  'harvester',
+  'paste',
+]);
+
+export function sanitizeCaptureDraftSnapshot(raw: unknown): CaptureDraftSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const modeRaw = String(obj.mode || 'url') as PersistableDraftExtractorMode;
+  const mode: PersistableDraftExtractorMode = VALID_DRAFT_EXTRACTOR_MODES.has(modeRaw)
+    ? modeRaw
+    : 'url';
+  const rawMax = Math.round(Number(obj.nestedMaxGalleries));
+  return {
+    mode,
+    url: typeof obj.url === 'string' ? obj.url.slice(0, 1200) : '',
+    customHtml: typeof obj.customHtml === 'string' ? obj.customHtml.slice(0, 60_000) : '',
+    linkListInput: typeof obj.linkListInput === 'string' ? obj.linkListInput.slice(0, 24_000) : '',
+    followLinkedPages: typeof obj.followLinkedPages === 'boolean' ? obj.followLinkedPages : true,
+    nestedFilterPattern:
+      typeof obj.nestedFilterPattern === 'string' ? obj.nestedFilterPattern.slice(0, 240) : '',
+    nestedSameOriginOnly:
+      typeof obj.nestedSameOriginOnly === 'boolean' ? obj.nestedSameOriginOnly : true,
+    nestedMaxGalleries:
+      Number.isFinite(rawMax) && rawMax >= 1 ? Math.min(200, rawMax) : 30,
+    igProfileInput:
+      typeof obj.igProfileInput === 'string' ? obj.igProfileInput.slice(0, 320) : '',
     updatedAt:
       typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0
         ? Math.round(obj.updatedAt)
@@ -598,6 +804,171 @@ export function sanitizeGalleryActiveSource(raw: unknown): 'local' | 'smb' | nul
   return null;
 }
 
+const VALID_DATE_PRESETS = new Set<GalleryDatePreset>([
+  'all',
+  'today',
+  '7d',
+  '30d',
+  'year',
+  'custom',
+]);
+const VALID_SIZE_PRESETS = new Set<GallerySizePreset>([
+  'all',
+  'tiny',
+  'small',
+  'medium',
+  'large',
+]);
+
+function sanitizeStringIdArray(
+  rawList: unknown,
+  limit = 250,
+  validSet?: Set<string>
+): string[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const v of rawList) {
+    if (typeof v !== 'string') continue;
+    const clean = v.trim().slice(0, 140);
+    if (!clean || seen.has(clean)) continue;
+    if (validSet && !validSet.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function sanitizeSmartGalleryFilterState(raw: unknown): SmartGalleryFilterState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_SMART_FILTER_STATE, tagFilters: [] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const datePresetRaw = String(obj.datePreset || 'all') as GalleryDatePreset;
+  const sizePresetRaw = String(obj.sizePreset || 'all') as GallerySizePreset;
+  const tagFilters: string[] = [];
+  const seenTags = new Set<string>();
+  if (Array.isArray(obj.tagFilters)) {
+    for (const rawTag of obj.tagFilters.slice(0, 20)) {
+      if (typeof rawTag !== 'string') continue;
+      const clean = rawTag.trim().slice(0, 40);
+      if (!clean || seenTags.has(clean.toLowerCase())) continue;
+      seenTags.add(clean.toLowerCase());
+      tagFilters.push(clean);
+    }
+  }
+  return {
+    datePreset: VALID_DATE_PRESETS.has(datePresetRaw) ? datePresetRaw : 'all',
+    dateFrom: typeof obj.dateFrom === 'string' ? obj.dateFrom.slice(0, 24) : '',
+    dateTo: typeof obj.dateTo === 'string' ? obj.dateTo.slice(0, 24) : '',
+    sizePreset: VALID_SIZE_PRESETS.has(sizePresetRaw) ? sizePresetRaw : 'all',
+    tagFilters,
+  };
+}
+
+export function sanitizeFaceScanMap(
+  raw: unknown,
+  validIds?: Set<string>
+): Record<string, FaceScanResult> {
+  const out: Record<string, FaceScanResult> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  let count = 0;
+  for (const [k, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 250) break;
+    const id = k.trim().slice(0, 140);
+    if (!id) continue;
+    if (validIds && !validIds.has(id)) continue;
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+    out[id] = {
+      hasHumanFace: Boolean(rec.hasHumanFace),
+      faceCount: Math.max(0, Math.round(Number(rec.faceCount) || 0)),
+      confidence: Math.max(0, Math.min(1, Number(rec.confidence) || 0)),
+      subjectSummary:
+        typeof rec.subjectSummary === 'string' ? rec.subjectSummary.slice(0, 180) : '',
+      ...(typeof rec.error === 'string' && rec.error.trim()
+        ? { error: rec.error.slice(0, 140) }
+        : {}),
+    };
+    count += 1;
+  }
+  return out;
+}
+
+function sanitizeExpandedFolderPathsList(raw: unknown): string[] {
+  const expandedFolderPaths: string[] = [''];
+  const seenPaths = new Set<string>(['']);
+  if (Array.isArray(raw)) {
+    for (const p of raw.slice(0, 200)) {
+      if (typeof p !== 'string') continue;
+      const clean = p.trim().slice(0, 260);
+      if (!seenPaths.has(clean)) {
+        seenPaths.add(clean);
+        expandedFolderPaths.push(clean);
+      }
+    }
+  }
+  return expandedFolderPaths;
+}
+
+export function sanitizeLocalGalleryViewStateSnapshot(
+  raw: unknown
+): LocalGalleryViewStateSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+
+  const rawLayout = String(obj.layoutMode || 'grid') as GalleryLayoutMode;
+  const rawSortField = String(obj.sortField || 'name') as GallerySortField;
+  const rawMediaFilter = String(obj.mediaKindFilter || 'all') as GalleryMediaKindFilter;
+  const rawOrientation = String(obj.orientationFilter || 'all') as GalleryOrientationFilter;
+  const rawVisibleLimit = Math.round(Number(obj.visibleLimit));
+
+  const lightboxRaw =
+    typeof obj.lightboxItemId === 'string' ? obj.lightboxItemId.trim().slice(0, 140) : '';
+  const activeAlbumRaw =
+    typeof obj.activeAlbumId === 'string' ? obj.activeAlbumId.trim().slice(0, 100) : '';
+
+  return {
+    folderName: typeof obj.folderName === 'string' ? obj.folderName.trim().slice(0, 160) : '',
+    browseMode: obj.browseMode === 'flat' ? 'flat' : 'folders',
+    currentFolderPath:
+      typeof obj.currentFolderPath === 'string' ? obj.currentFolderPath.trim().slice(0, 260) : '',
+    includeNestedInFolder: Boolean(obj.includeNestedInFolder),
+    showFolderSidebar:
+      typeof obj.showFolderSidebar === 'boolean' ? obj.showFolderSidebar : true,
+    expandedFolderPaths: sanitizeExpandedFolderPathsList(obj.expandedFolderPaths),
+    layoutMode: VALID_GALLERY_LAYOUTS.has(rawLayout) ? rawLayout : 'grid',
+    gridZoom: Math.max(1, Math.min(6, Math.round(Number(obj.gridZoom) || 3))),
+    gridFitMode: obj.gridFitMode === 'contain' ? 'contain' : 'cover',
+    sortField: VALID_GALLERY_SORTS.has(rawSortField) ? rawSortField : 'name',
+    sortDirection: obj.sortDirection === 'desc' ? 'desc' : 'asc',
+    searchQuery: typeof obj.searchQuery === 'string' ? obj.searchQuery.slice(0, 140) : '',
+    subfolderFilter:
+      typeof obj.subfolderFilter === 'string' ? obj.subfolderFilter.slice(0, 260) : 'all',
+    formatFilter: typeof obj.formatFilter === 'string' ? obj.formatFilter.slice(0, 24) : 'all',
+    mediaKindFilter: VALID_GALLERY_MEDIA_FILTERS.has(rawMediaFilter) ? rawMediaFilter : 'all',
+    orientationFilter: VALID_GALLERY_ORIENTATIONS.has(rawOrientation) ? rawOrientation : 'all',
+    favoritesOnly: Boolean(obj.favoritesOnly),
+    ratingFilter: Math.max(0, Math.min(5, Math.round(Number(obj.ratingFilter) || 0))),
+    tagFilter: typeof obj.tagFilter === 'string' ? obj.tagFilter.slice(0, 48) : 'all',
+    smartFilters: sanitizeSmartGalleryFilterState(obj.smartFilters),
+    showSmartFilters: Boolean(obj.showSmartFilters),
+    onlyHumanFaces: Boolean(obj.onlyHumanFaces),
+    activeAlbumId: activeAlbumRaw || null,
+    selectedIds: sanitizeStringIdArray(obj.selectedIds, 250),
+    lightboxItemId: lightboxRaw || null,
+    visibleLimit:
+      Number.isFinite(rawVisibleLimit) && rawVisibleLimit >= 60
+        ? Math.min(1000, rawVisibleLimit)
+        : 60,
+    savedAt:
+      typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) && obj.savedAt > 0
+        ? Math.round(obj.savedAt)
+        : Date.now(),
+  };
+}
+
 export function sanitizeLocalGallerySessionSnapshot(
   raw: unknown
 ): LocalGallerySessionSnapshot | null {
@@ -749,53 +1120,457 @@ export function sanitizeLocalGallerySessionSnapshot(
     return null;
   }
 
-  const expandedFolderPaths: string[] = [''];
-  const seenPaths = new Set<string>(['']);
-  if (Array.isArray(obj.expandedFolderPaths)) {
-    for (const p of obj.expandedFolderPaths.slice(0, 200)) {
-      if (typeof p !== 'string') continue;
-      const clean = p.trim().slice(0, 260);
-      if (!seenPaths.has(clean)) {
-        seenPaths.add(clean);
-        expandedFolderPaths.push(clean);
-      }
-    }
-  }
-
-  const rawLayout = String(obj.layoutMode || 'grid') as GalleryLayoutMode;
-  const rawSortField = String(obj.sortField || 'name') as GallerySortField;
-  const rawMediaFilter = String(obj.mediaKindFilter || 'all') as GalleryMediaKindFilter;
-  const rawOrientation = String(obj.orientationFilter || 'all') as GalleryOrientationFilter;
+  const view = sanitizeLocalGalleryViewStateSnapshot(obj);
+  const selectedIds = sanitizeStringIdArray(view?.selectedIds, 250, seenItemIds);
+  const lightboxItemId =
+    view?.lightboxItemId && seenItemIds.has(view.lightboxItemId) ? view.lightboxItemId : null;
 
   return {
     folderName: folderName || 'Local Folder',
     items,
     otherFiles,
-    browseMode: obj.browseMode === 'flat' ? 'flat' : 'folders',
-    currentFolderPath:
-      typeof obj.currentFolderPath === 'string' ? obj.currentFolderPath.trim().slice(0, 260) : '',
-    includeNestedInFolder: Boolean(obj.includeNestedInFolder),
-    showFolderSidebar:
-      typeof obj.showFolderSidebar === 'boolean' ? obj.showFolderSidebar : true,
-    expandedFolderPaths,
-    layoutMode: VALID_GALLERY_LAYOUTS.has(rawLayout) ? rawLayout : 'grid',
-    gridZoom: Math.max(1, Math.min(6, Math.round(Number(obj.gridZoom) || 3))),
-    gridFitMode: obj.gridFitMode === 'contain' ? 'contain' : 'cover',
-    sortField: VALID_GALLERY_SORTS.has(rawSortField) ? rawSortField : 'name',
-    sortDirection: obj.sortDirection === 'desc' ? 'desc' : 'asc',
-    searchQuery: typeof obj.searchQuery === 'string' ? obj.searchQuery.slice(0, 140) : '',
-    subfolderFilter:
-      typeof obj.subfolderFilter === 'string' ? obj.subfolderFilter.slice(0, 260) : 'all',
-    formatFilter: typeof obj.formatFilter === 'string' ? obj.formatFilter.slice(0, 24) : 'all',
-    mediaKindFilter: VALID_GALLERY_MEDIA_FILTERS.has(rawMediaFilter) ? rawMediaFilter : 'all',
-    orientationFilter: VALID_GALLERY_ORIENTATIONS.has(rawOrientation) ? rawOrientation : 'all',
-    favoritesOnly: Boolean(obj.favoritesOnly),
-    ratingFilter: Math.max(0, Math.min(5, Math.round(Number(obj.ratingFilter) || 0))),
-    tagFilter: typeof obj.tagFilter === 'string' ? obj.tagFilter.slice(0, 48) : 'all',
+    browseMode: view?.browseMode || 'folders',
+    currentFolderPath: view?.currentFolderPath || '',
+    includeNestedInFolder: view?.includeNestedInFolder || false,
+    showFolderSidebar: view?.showFolderSidebar ?? true,
+    expandedFolderPaths: view?.expandedFolderPaths || [''],
+    layoutMode: view?.layoutMode || 'grid',
+    gridZoom: view?.gridZoom || 3,
+    gridFitMode: view?.gridFitMode || 'cover',
+    sortField: view?.sortField || 'name',
+    sortDirection: view?.sortDirection || 'asc',
+    searchQuery: view?.searchQuery || '',
+    subfolderFilter: view?.subfolderFilter || 'all',
+    formatFilter: view?.formatFilter || 'all',
+    mediaKindFilter: view?.mediaKindFilter || 'all',
+    orientationFilter: view?.orientationFilter || 'all',
+    favoritesOnly: view?.favoritesOnly || false,
+    ratingFilter: view?.ratingFilter || 0,
+    tagFilter: view?.tagFilter || 'all',
+    smartFilters: view?.smartFilters || { ...DEFAULT_SMART_FILTER_STATE, tagFilters: [] },
+    showSmartFilters: view?.showSmartFilters || false,
+    onlyHumanFaces: view?.onlyHumanFaces || false,
+    activeAlbumId: view?.activeAlbumId || null,
+    selectedIds,
+    lightboxItemId,
+    visibleLimit: view?.visibleLimit || 60,
+    faceScanMap: sanitizeFaceScanMap(obj.faceScanMap, seenItemIds),
+    savedAt: view?.savedAt || Date.now(),
+  };
+}
+
+export function mergeLocalGallerySessionWithView(
+  session: LocalGallerySessionSnapshot,
+  view: LocalGalleryViewStateSnapshot | null
+): LocalGallerySessionSnapshot {
+  if (!view || view.savedAt < session.savedAt) {
+    return session;
+  }
+  const validIds = new Set(session.items.map((it) => it.id));
+  const selectedIds = view.selectedIds.filter((id) => validIds.has(id));
+  const lightboxItemId =
+    view.lightboxItemId && validIds.has(view.lightboxItemId) ? view.lightboxItemId : null;
+
+  return {
+    ...session,
+    folderName: view.folderName || session.folderName,
+    browseMode: view.browseMode,
+    currentFolderPath: view.currentFolderPath,
+    includeNestedInFolder: view.includeNestedInFolder,
+    showFolderSidebar: view.showFolderSidebar,
+    expandedFolderPaths:
+      view.expandedFolderPaths.length > 0 ? view.expandedFolderPaths : session.expandedFolderPaths,
+    layoutMode: view.layoutMode,
+    gridZoom: view.gridZoom,
+    gridFitMode: view.gridFitMode,
+    sortField: view.sortField,
+    sortDirection: view.sortDirection,
+    searchQuery: view.searchQuery,
+    subfolderFilter: view.subfolderFilter,
+    formatFilter: view.formatFilter,
+    mediaKindFilter: view.mediaKindFilter,
+    orientationFilter: view.orientationFilter,
+    favoritesOnly: view.favoritesOnly,
+    ratingFilter: view.ratingFilter,
+    tagFilter: view.tagFilter,
+    smartFilters: view.smartFilters,
+    showSmartFilters: view.showSmartFilters,
+    onlyHumanFaces: view.onlyHumanFaces,
+    activeAlbumId: view.activeAlbumId,
+    selectedIds,
+    lightboxItemId,
+    visibleLimit: view.visibleLimit,
+    savedAt: view.savedAt,
+  };
+}
+
+export function reconstructLocalGalleryFromCachedFiles(
+  files: CachedGalleryFileRecordInput[],
+  view: LocalGalleryViewStateSnapshot | null
+): LocalGallerySessionSnapshot | null {
+  if (!Array.isArray(files) || files.length === 0) return null;
+
+  const items: FolderGalleryItem[] = [];
+  const otherFiles: LocalOtherFileRecord[] = [];
+  const fallbackFolderName =
+    view?.folderName ||
+    files.find((f) => typeof f.folderName === 'string' && f.folderName.trim())?.folderName.trim() ||
+    'Local Folder';
+
+  for (const file of files) {
+    if (!file || typeof file.id !== 'string' || !file.id.trim()) continue;
+    if (!isPersistableImageUrl(file.url, 120_000)) continue;
+    const filename = (file.filename || 'file').trim() || 'file';
+    const relativePath = (file.relativePath || filename).trim() || filename;
+    const mimeType = (file.mimeType || getMediaMimeTypeByFilename(filename)).trim();
+    const createdAt =
+      typeof file.createdAt === 'number' && Number.isFinite(file.createdAt) && file.createdAt > 0
+        ? Math.round(file.createdAt)
+        : Date.now();
+    const sizeBytes = Math.max(0, Math.round(Number(file.sizeBytes) || 0));
+
+    if (isSupportedGalleryMediaFile({ name: filename, type: mimeType })) {
+      items.push({
+        id: file.id.trim(),
+        filename,
+        relativePath,
+        subfolder: extractSubfolderPath(relativePath),
+        previewUrl: file.url,
+        fileSignature: buildFolderFileSignature(relativePath, sizeBytes, createdAt),
+        width: 0,
+        height: 0,
+        sizeBytes,
+        lastModified: createdAt,
+        format: extractMediaFormat(filename, mimeType),
+        mediaKind: getGalleryMediaKind({ name: filename, type: mimeType }),
+        mimeType,
+        starred: false,
+        rotationDeg: 0,
+      });
+    } else {
+      otherFiles.push({
+        id: file.id.trim(),
+        filename,
+        relativePath,
+        subfolder: normalizeFolderNodePath(extractSubfolderPath(relativePath)),
+        sizeBytes,
+        lastModified: createdAt,
+        ext: extractLocalFileExtension(filename),
+        mimeType: mimeType || 'application/octet-stream',
+        downloadUrl: file.url,
+      });
+    }
+  }
+
+  if (items.length === 0 && otherFiles.length === 0) return null;
+
+  const base = sanitizeLocalGallerySessionSnapshot({
+    ...(view || {}),
+    folderName: fallbackFolderName,
+    items,
+    otherFiles,
+  });
+  if (!base) return null;
+  return mergeLocalGallerySessionWithView(base, view);
+}
+
+export function sanitizeSmbGallerySessionSnapshot(
+  raw: unknown
+): SmbGallerySessionSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const view = sanitizeLocalGalleryViewStateSnapshot(obj);
+  const rawPort = Math.round(Number(obj.port));
+
+  return {
+    isConnected: Boolean(obj.isConnected),
+    isVirtualDemo: Boolean(obj.isVirtualDemo),
+    host: typeof obj.host === 'string' ? obj.host.trim().slice(0, 200) : '',
+    port: Number.isFinite(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 445,
+    share: typeof obj.share === 'string' ? obj.share.trim().slice(0, 160) : '',
+    subPath: typeof obj.subPath === 'string' ? obj.subPath.trim().slice(0, 260) : '',
+    username: typeof obj.username === 'string' ? obj.username.trim().slice(0, 160) : '',
+    domain: typeof obj.domain === 'string' ? obj.domain.trim().slice(0, 160) : '',
+    recursive: typeof obj.recursive === 'boolean' ? obj.recursive : true,
+    browseMode: view?.browseMode || 'folders',
+    currentFolderPath: view?.currentFolderPath || '',
+    includeNestedInFolder: view?.includeNestedInFolder || false,
+    showFolderSidebar: view?.showFolderSidebar ?? true,
+    expandedFolderPaths: view?.expandedFolderPaths || [''],
+    layoutMode: view?.layoutMode || 'grid',
+    gridZoom: view?.gridZoom || 3,
+    gridFitMode: view?.gridFitMode || 'cover',
+    sortField: view?.sortField || 'name',
+    sortDirection: view?.sortDirection || 'asc',
+    searchQuery: view?.searchQuery || '',
+    subfolderFilter: view?.subfolderFilter || 'all',
+    formatFilter: view?.formatFilter || 'all',
+    mediaKindFilter: view?.mediaKindFilter || 'all',
+    orientationFilter: view?.orientationFilter || 'all',
+    favoritesOnly: view?.favoritesOnly || false,
+    ratingFilter: view?.ratingFilter || 0,
+    tagFilter: view?.tagFilter || 'all',
+    smartFilters: view?.smartFilters || { ...DEFAULT_SMART_FILTER_STATE, tagFilters: [] },
+    showSmartFilters: view?.showSmartFilters || false,
+    activeAlbumId: view?.activeAlbumId || null,
+    selectedIds: view?.selectedIds || [],
+    lightboxItemId: view?.lightboxItemId || null,
+    visibleLimit: view?.visibleLimit || 60,
+    showConnectionWorkbench:
+      typeof obj.showConnectionWorkbench === 'boolean' ? obj.showConnectionWorkbench : true,
+    savedAt: view?.savedAt || Date.now(),
+  };
+}
+
+export function sanitizeFaceSortSessionSnapshot(
+  raw: unknown
+): FaceSortSessionSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+
+  const items: FaceSortSavedItemSnapshot[] = [];
+  const validIds = new Set<string>();
+  if (Array.isArray(obj.items)) {
+    for (const rawItem of obj.items.slice(0, 250)) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const rec = rawItem as Record<string, unknown>;
+      const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 140) : '';
+      if (!id || validIds.has(id)) continue;
+      if (!isPersistableImageUrl(rec.previewUrl, 60_000)) continue;
+      validIds.add(id);
+      items.push({
+        id,
+        sourceKind:
+          rec.sourceKind === 'disk' || rec.sourceKind === 'remote' ? rec.sourceKind : 'browser',
+        filename:
+          typeof rec.filename === 'string' && rec.filename.trim()
+            ? rec.filename.trim().slice(0, 220)
+            : 'image.jpg',
+        relativePath:
+          typeof rec.relativePath === 'string' && rec.relativePath.trim()
+            ? rec.relativePath.trim().slice(0, 360)
+            : 'image.jpg',
+        previewUrl: String(rec.previewUrl).trim(),
+        sizeBytes:
+          typeof rec.sizeBytes === 'number' && Number.isFinite(rec.sizeBytes) && rec.sizeBytes > 0
+            ? Math.round(rec.sizeBytes)
+            : 0,
+      });
+    }
+  }
+
+  const profiles: HumanImageBiometricProfile[] = [];
+  if (Array.isArray(obj.profiles)) {
+    for (const rawProf of obj.profiles.slice(0, 250)) {
+      if (!rawProf || typeof rawProf !== 'object' || Array.isArray(rawProf)) continue;
+      const p = rawProf as HumanImageBiometricProfile;
+      if (typeof p.imageId !== 'string' || !validIds.has(p.imageId)) continue;
+      profiles.push(p);
+    }
+  }
+
+  const clusters: IdentityCluster[] = [];
+  const validClusterIds = new Set<string>();
+  if (Array.isArray(obj.clusters)) {
+    for (const rawCluster of obj.clusters.slice(0, 120)) {
+      if (!rawCluster || typeof rawCluster !== 'object' || Array.isArray(rawCluster)) continue;
+      const c = rawCluster as IdentityCluster;
+      if (typeof c.clusterId !== 'string' || !c.clusterId.trim()) continue;
+      const keptImageIds = Array.isArray(c.imageIds)
+        ? c.imageIds.filter((id) => typeof id === 'string' && validIds.has(id))
+        : [];
+      if (keptImageIds.length === 0) continue;
+      validClusterIds.add(c.clusterId);
+      clusters.push({
+        ...c,
+        imageIds: keptImageIds,
+      });
+    }
+  }
+
+  const diskPathInput =
+    typeof obj.diskPathInput === 'string' ? obj.diskPathInput.slice(0, 400) : '';
+  const sourceLabel = typeof obj.sourceLabel === 'string' ? obj.sourceLabel.slice(0, 200) : '';
+  const intakeMode: 'browser' | 'disk' = obj.intakeMode === 'disk' ? 'disk' : 'browser';
+
+  if (items.length === 0 && !diskPathInput.trim() && !sourceLabel.trim()) {
+    return null;
+  }
+
+  const rawActiveCluster =
+    typeof obj.activeClusterId === 'string' ? obj.activeClusterId.trim() : '';
+
+  return {
+    intakeMode,
+    sourceLabel,
+    folderNamingMode: obj.folderNamingMode === 'descriptive' ? 'descriptive' : 'indexed',
+    diskPathInput,
+    diskScannedRoot:
+      typeof obj.diskScannedRoot === 'string' ? obj.diskScannedRoot.slice(0, 400) : '',
+    diskOutputDir: typeof obj.diskOutputDir === 'string' ? obj.diskOutputDir.slice(0, 400) : '',
+    diskRecursive: typeof obj.diskRecursive === 'boolean' ? obj.diskRecursive : true,
+    items,
+    profiles,
+    clusters,
+    activeClusterId:
+      rawActiveCluster && validClusterIds.has(rawActiveCluster)
+        ? rawActiveCluster
+        : clusters[0]?.clusterId || null,
+    statusMsg: typeof obj.statusMsg === 'string' ? obj.statusMsg.slice(0, 320) : null,
     savedAt:
       typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) && obj.savedAt > 0
         ? Math.round(obj.savedAt)
         : Date.now(),
   };
 }
+
+const VALID_CAPTION_STYLES = new Set<CaptionStyle>([
+  'detailed',
+  'concise',
+  'structured',
+  'alt_text',
+]);
+
+export function sanitizeAssistantSessionSnapshot(
+  raw: unknown
+): AssistantSessionSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+
+  const chatMessages: GemmaChatTurn[] = [];
+  if (Array.isArray(obj.chatMessages)) {
+    for (const rawTurn of obj.chatMessages.slice(-40)) {
+      if (!rawTurn || typeof rawTurn !== 'object' || Array.isArray(rawTurn)) continue;
+      const t = rawTurn as Record<string, unknown>;
+      const role = t.role === 'assistant' ? 'assistant' : t.role === 'user' ? 'user' : null;
+      if (!role) continue;
+      const text = typeof t.text === 'string' ? t.text.slice(0, 12_000) : '';
+      const images = Array.isArray(t.images)
+        ? t.images
+            .filter((img): img is { id: string; filename: string; dataUrl: string } => {
+              if (!img || typeof img !== 'object' || Array.isArray(img)) return false;
+              const rec = img as Record<string, unknown>;
+              return (
+                typeof rec.id === 'string' &&
+                typeof rec.filename === 'string' &&
+                isPersistableImageUrl(rec.dataUrl, 24_000)
+              );
+            })
+            .slice(0, 4)
+        : undefined;
+      if (!text && (!images || images.length === 0)) continue;
+      chatMessages.push({
+        role,
+        text,
+        ...(images && images.length > 0 ? { images } : {}),
+      });
+    }
+  }
+
+  const selectedCaptionItems: AssistantSavedCaptionInputSnapshot[] = [];
+  const validCaptionIds = new Set<string>();
+  if (Array.isArray(obj.selectedCaptionItems)) {
+    for (const rawItem of obj.selectedCaptionItems.slice(0, 120)) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const rec = rawItem as Record<string, unknown>;
+      const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 140) : '';
+      if (!id || validCaptionIds.has(id)) continue;
+      if (!isPersistableImageUrl(rec.previewUrl, 60_000)) continue;
+      validCaptionIds.add(id);
+      selectedCaptionItems.push({
+        id,
+        filename:
+          typeof rec.filename === 'string' && rec.filename.trim()
+            ? rec.filename.trim().slice(0, 220)
+            : 'image.jpg',
+        relativePath:
+          typeof rec.relativePath === 'string' && rec.relativePath.trim()
+            ? rec.relativePath.trim().slice(0, 360)
+            : 'image.jpg',
+        previewUrl: String(rec.previewUrl).trim(),
+        ...(isPersistableImageUrl(rec.remoteUrl, 2000)
+          ? { remoteUrl: String(rec.remoteUrl).trim() }
+          : {}),
+        ...(typeof rec.referer === 'string' && rec.referer.trim()
+          ? { referer: rec.referer.trim().slice(0, 600) }
+          : {}),
+        sizeBytes:
+          typeof rec.sizeBytes === 'number' && Number.isFinite(rec.sizeBytes) && rec.sizeBytes > 0
+            ? Math.round(rec.sizeBytes)
+            : 0,
+      });
+    }
+  }
+
+  const captionResults: CaptionedImageResult[] = [];
+  if (Array.isArray(obj.captionResults)) {
+    for (const rawRes of obj.captionResults.slice(0, 120)) {
+      if (!rawRes || typeof rawRes !== 'object' || Array.isArray(rawRes)) continue;
+      const rec = rawRes as Record<string, unknown>;
+      const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 140) : '';
+      if (!id) continue;
+      const styleRaw = String(rec.style || 'detailed') as CaptionStyle;
+      captionResults.push({
+        id,
+        filename: typeof rec.filename === 'string' ? rec.filename.slice(0, 220) : 'image.jpg',
+        relativePath:
+          typeof rec.relativePath === 'string' ? rec.relativePath.slice(0, 360) : 'image.jpg',
+        style: VALID_CAPTION_STYLES.has(styleRaw) ? styleRaw : 'detailed',
+        caption: typeof rec.caption === 'string' ? rec.caption.slice(0, 4000) : '',
+        detailedDescription:
+          typeof rec.detailedDescription === 'string'
+            ? rec.detailedDescription.slice(0, 4000)
+            : '',
+        subjects: Array.isArray(rec.subjects)
+          ? rec.subjects.filter((s): s is string => typeof s === 'string').slice(0, 20)
+          : [],
+        tags: Array.isArray(rec.tags)
+          ? rec.tags.filter((s): s is string => typeof s === 'string').slice(0, 30)
+          : [],
+        setting: typeof rec.setting === 'string' ? rec.setting.slice(0, 400) : '',
+        durationMs: Math.max(0, Math.round(Number(rec.durationMs) || 0)),
+        ...(typeof rec.error === 'string' && rec.error.trim()
+          ? { error: rec.error.slice(0, 300) }
+          : {}),
+      });
+    }
+  }
+
+  const chatInput = typeof obj.chatInput === 'string' ? obj.chatInput.slice(0, 4000) : '';
+  const customCaptionFocus =
+    typeof obj.customCaptionFocus === 'string' ? obj.customCaptionFocus.slice(0, 1000) : '';
+  const dirPathInput = typeof obj.dirPathInput === 'string' ? obj.dirPathInput.slice(0, 400) : '';
+  const captionStyleRaw = String(obj.captionStyle || 'detailed') as CaptionStyle;
+
+  if (
+    chatMessages.length === 0 &&
+    !chatInput.trim() &&
+    selectedCaptionItems.length === 0 &&
+    captionResults.length === 0 &&
+    !dirPathInput.trim()
+  ) {
+    return null;
+  }
+
+  return {
+    subMode: obj.subMode === 'caption' ? 'caption' : 'chat',
+    chatInput,
+    chatMessages,
+    captionSourceMode: obj.captionSourceMode === 'directory' ? 'directory' : 'select',
+    selectedCaptionItems,
+    captionResults,
+    captionStyle: VALID_CAPTION_STYLES.has(captionStyleRaw) ? captionStyleRaw : 'detailed',
+    customCaptionFocus,
+    dirPathInput,
+    scannedDirRoot:
+      typeof obj.scannedDirRoot === 'string' ? obj.scannedDirRoot.slice(0, 400) : '',
+    dirRecursive: typeof obj.dirRecursive === 'boolean' ? obj.dirRecursive : true,
+    writeSidecars: Boolean(obj.writeSidecars),
+    savedAt:
+      typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) && obj.savedAt > 0
+        ? Math.round(obj.savedAt)
+        : Date.now(),
+  };
+}
+
 

@@ -196,6 +196,38 @@ function ensureUnloadFlushRegistered(): void {
   }
 }
 
+function patchQueryClientWorkspaceSettings(
+  updates?: Record<string, unknown>,
+  deleteKeys?: string[]
+): void {
+  const sharedClient = getSharedQueryClient();
+  if (!sharedClient) return;
+  sharedClient.setQueryData<SqliteWorkspaceState | null>(queryKeys.workspaceState, (prev) => {
+    const base: SqliteWorkspaceState = prev
+      ? {
+          settings: { ...prev.settings },
+          galleryMeta: { ...prev.galleryMeta },
+          albums: [...prev.albums],
+        }
+      : {
+          settings: { ...cachedSettingsMap },
+          galleryMeta: {},
+          albums: [],
+        };
+    if (updates) {
+      for (const [k, v] of Object.entries(updates)) {
+        base.settings[k] = v;
+      }
+    }
+    if (deleteKeys) {
+      for (const k of deleteKeys) {
+        delete base.settings[k];
+      }
+    }
+    return base;
+  });
+}
+
 export async function fetchWorkspaceStateFromSqlite(
   options?: { forceFresh?: boolean }
 ): Promise<SqliteWorkspaceState | null> {
@@ -210,14 +242,22 @@ export async function fetchWorkspaceStateFromSqlite(
       });
       if (!res.ok) return null;
       const data = await res.json();
-      const settings =
+      const fetchedSettings =
+        data?.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)
+          ? { ...(data.settings as Record<string, unknown>) }
+          : {};
+      // Preserve any locally queued but not-yet-flushed writes so GET cannot clobber recent edits
+      for (const [k, v] of pendingSettingsSnapshot.entries()) {
+        fetchedSettings[k] = v;
+      }
+      cachedSettingsMap = { ...fetchedSettings };
+      sqliteWriteCoalescer.seedCommittedSettings(
         data?.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)
           ? (data.settings as Record<string, unknown>)
-          : {};
-      cachedSettingsMap = { ...settings };
-      sqliteWriteCoalescer.seedCommittedSettings(settings);
+          : {}
+      );
       return {
-        settings,
+        settings: fetchedSettings,
         galleryMeta:
           data?.galleryMeta &&
           typeof data.galleryMeta === 'object' &&
@@ -263,6 +303,7 @@ export function saveWorkspaceSettingToSqlite(
   ensureUnloadFlushRegistered();
 
   cachedSettingsMap[key] = value;
+  patchQueryClientWorkspaceSettings({ [key]: value });
   const result = sqliteWriteCoalescer.enqueueSetting(key, value, delayMs, maxWaitMs);
   if (result.queued) {
     pendingSettingsSnapshot.set(key, value);
@@ -276,6 +317,7 @@ export function saveWorkspaceSettingsBatchToSqlite(
   if (typeof fetch !== 'function' || typeof window === 'undefined') return;
   ensureUnloadFlushRegistered();
 
+  patchQueryClientWorkspaceSettings(entries);
   for (const [k, v] of Object.entries(entries)) {
     cachedSettingsMap[k] = v;
     const result = sqliteWriteCoalescer.enqueueSetting(k, v, delayMs, 850);
@@ -294,11 +336,14 @@ export function deleteWorkspaceSettingsFromSqlite(keys: string[]): void {
     delete cachedSettingsMap[key];
   }
   sqliteWriteCoalescer.clearSettingKeys(keys);
+  patchQueryClientWorkspaceSettings(undefined, keys);
 
+  const jsonBody = JSON.stringify({ keys });
   void fetch('/api/storage/state', {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ keys }),
+    body: jsonBody,
+    ...(jsonBody.length <= 58_000 ? { keepalive: true } : {}),
   }).catch(() => {});
 }
 
@@ -859,9 +904,19 @@ export interface SqliteGalleryFolderFileMeta {
   url: string;
 }
 
+export interface SqliteGalleryFolderFileListEntry extends SqliteGalleryFolderFileMeta {
+  folderName: string;
+  createdAt: number;
+}
+
 export interface GalleryFolderCacheStats {
   fileCount: number;
   totalBytes: number;
+}
+
+export interface GalleryFolderFilesRecoveryResult extends GalleryFolderCacheStats {
+  folderName: string;
+  files: SqliteGalleryFolderFileListEntry[];
 }
 
 export const GALLERY_CACHE_CHANGED_EVENT = 'fv:gallery-cache-changed';
@@ -882,6 +937,23 @@ export async function fetchGalleryCacheStats(): Promise<GalleryFolderCacheStats 
     return {
       fileCount: Number(data?.fileCount || 0),
       totalBytes: Number(data?.totalBytes || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchGalleryFolderFilesListFromSqlite(): Promise<GalleryFolderFilesRecoveryResult | null> {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  try {
+    const res = await fetch('/api/storage/gallery-files?list=1', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      fileCount: Number(data?.fileCount || 0),
+      totalBytes: Number(data?.totalBytes || 0),
+      folderName: typeof data?.folderName === 'string' ? data.folderName : '',
+      files: Array.isArray(data?.files) ? (data.files as SqliteGalleryFolderFileListEntry[]) : [],
     };
   } catch {
     return null;
@@ -950,7 +1022,7 @@ export async function clearGalleryFolderFilesDetailed(): Promise<{
   }
 }
 
-export type ClientStudioAssetScope = 'editor' | 'gif' | 'imagegen';
+export type ClientStudioAssetScope = 'editor' | 'gif' | 'imagegen' | 'classifier';
 
 export interface SqliteStudioAssetMeta {
   id: string;
