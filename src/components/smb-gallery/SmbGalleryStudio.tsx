@@ -75,12 +75,14 @@ import {
   DEFAULT_SMB_MAX_IMAGES,
   SMB_SAVED_SETTINGS_STORAGE_KEY,
   buildSmbFileDownloadUrl,
+  buildSmbFolderAutoLoadKey,
   buildSmbThumbnailUrl,
   formatSmbUncPath,
   mapSmbEntriesToGalleryItems,
   parseSavedSmbPreferences,
   parseSmbConnectionInput,
   serializeSavedSmbPreferences,
+  shouldAutoLoadSmbFolder,
   upsertRecentSmbProfile,
   type LanInterfaceKind,
   type SavedSmbConnectionProfile,
@@ -180,6 +182,10 @@ import {
 
 import { SmbConnectionWorkbench, type LanInterfaceInfo, type LanRuntimeContextInfo } from '@/components/smb-gallery/SmbConnectionWorkbench';
 import { SmbGalleryToolbar, toSmbScrapedImages } from '@/components/smb-gallery/SmbGalleryToolbar';
+import { SmbGalleryViewport } from '@/components/smb-gallery/SmbGalleryViewport';
+import { SmbGalleryModals } from '@/components/smb-gallery/SmbGalleryModals';
+import { useSmbShareConnection } from '@/components/smb-gallery/hooks/useSmbShareConnection';
+import { useSmbDownloads } from '@/components/smb-gallery/hooks/useSmbDownloads';
 
 interface SmbGalleryStudioProps {
   embedded?: boolean;
@@ -937,507 +943,71 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     onNotify?.('Cleared saved SMB hostname and settings.');
   };
 
-  const handleSelectDevice = (device: SmbDiscoveredDevice) => {
-    setSmbError(null);
-    setHost(device.ip || device.hostname);
-    setPort(device.port || 445);
-    setConnectedDialect(device.dialect || 'SMB2 / SMB3');
-    setUncInput(
-      formatSmbUncPath(device.ip || device.hostname, device.suggestedShares[0] || '')
-    );
-
-    if (device.discoverySource === 'virtual-demo') {
-      const demo = getVirtualSmbDemoExhibition();
-      setIsVirtualDemo(true);
-      setProbedShares(demo.shares);
-      if (!share || !demo.itemsByShare[share]) {
-        setShare(demo.shares[0].share);
-      }
-      onNotify?.(`Selected ${device.hostname} (${device.dialect}).`);
-      return;
-    }
-
-    setIsVirtualDemo(false);
-    setProbedShares([]);
-    if (!share && device.suggestedShares.length > 0) {
-      setShare(device.suggestedShares[0]);
-    }
-    onNotify?.(`Selected ${device.hostname || device.ip} (${device.dialect}).`);
-  };
-
-  const handleScanLan = async (cidrOverride?: string) => {
-    const activeSubnet = (cidrOverride ?? subnetCidr).trim();
-    if (cidrOverride) setSubnetCidr(cidrOverride);
-    setIsDiscovering(true);
-    setSmbError(null);
-    setIsVirtualDemo(false);
-    try {
-      const res = await fetch('/api/smb/discover', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subnetCidr: activeSubnet || undefined,
-          port,
-          includePort139,
-          includeCommonWifiSubnets: !activeSubnet,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'LAN SMB discovery failed.');
-      }
-
-      const found: SmbDiscoveredDevice[] = Array.isArray(data.devices) ? data.devices : [];
-      setDiscoveredDevices(found);
-      if (Array.isArray(data.interfaces) && data.interfaces.length > 0) {
-        setInterfaces(data.interfaces);
-      }
-      if (data.runtimeContext) {
-        setRuntimeContext(data.runtimeContext);
-      }
-
-      const scannedLabel =
-        data.scannedSubnets?.length > 0
-          ? `${data.scannedSubnets.join(', ')} (${data.scannedHostCount} hosts in ${data.durationMs} ms)`
-          : `${data.scannedHostCount || 0} host(s) checked in ${data.durationMs} ms`;
-
-      if (found.length > 0) {
-        setScanSummaryText(`Found ${found.length} SMB device(s) on ${scannedLabel}`);
-        handleSelectDevice(found[0]);
-      } else {
-        setScanSummaryText(
-          `No SMB responders found on ${scannedLabel}. Try another Wi-Fi subnet preset, probe a .local hostname directly, or click Simulate Studio NAS.`
-        );
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'LAN SMB discovery failed.';
-      setSmbError(msg);
-      onNotify?.(msg);
-    } finally {
-      setIsDiscovering(false);
-    }
-  };
-
-  const handleProbeDirectHost = async () => {
-    const cleanTarget = directProbeHost.trim();
-    if (!cleanTarget) {
-      setSmbError('Enter a Wi-Fi IP (e.g. 192.168.1.42) or hostname (e.g. Studio-NAS.local) to probe.');
-      return;
-    }
-    setIsProbingDirectHost(true);
-    setSmbError(null);
-    setIsVirtualDemo(false);
-    try {
-      const res = await fetch('/api/smb/discover', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetHost: cleanTarget,
-          port,
-          includePort139,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Direct SMB host probe failed.');
-      }
-
-      const found: SmbDiscoveredDevice[] = Array.isArray(data.devices) ? data.devices : [];
-      if (found.length > 0) {
-        setDiscoveredDevices((prev) => {
-          const merged = [...found];
-          for (const item of prev) {
-            if (!merged.some((d) => d.id === item.id)) merged.push(item);
-          }
-          return merged;
-        });
-        setScanSummaryText(
-          `Verified ${found[0].hostname || found[0].ip} (${found[0].dialect}) on port ${found[0].port} in ${data.durationMs} ms`
-        );
-        handleSelectDevice(found[0]);
-      } else {
-        setScanSummaryText(
-          `No SMB2/SMB3 response from ${cleanTarget} on port ${port}${includePort139 ? ' or 139' : ''} (${data.durationMs} ms).`
-        );
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Direct SMB host probe failed.';
-      setSmbError(msg);
-      onNotify?.(msg);
-    } finally {
-      setIsProbingDirectHost(false);
-    }
-  };
-
-  const handleSimulateVirtualNas = () => {
-    const demo = getVirtualSmbDemoExhibition();
-    setSmbError(null);
-    setIsVirtualDemo(true);
-    setDiscoveredDevices([demo.device]);
-    setScanSummaryText(
-      `Simulated Studio LAN scan: discovered ${demo.device.hostname} (${demo.device.ip} · ${demo.device.dialect})`
-    );
-    setHost(demo.device.ip);
-    setPort(demo.device.port);
-    setConnectedDialect(demo.device.dialect);
-    setProbedShares(demo.shares);
-    setShare(demo.shares[0].share);
-    setSubPath('');
-    setUncInput(formatSmbUncPath(demo.device.ip, demo.shares[0].share));
-    onNotify?.('Discovered Studio-NAS.local (SMB 3.1.1) with 2 media shares.');
-  };
-
-  const handleProbeShares = async () => {
-    setSmbError(null);
-    if (!host.trim()) {
-      setSmbError('Enter an SMB host IP or hostname first.');
-      return;
-    }
-
-    if (isVirtualDemo || host.trim() === '192.168.1.42') {
-      const demo = getVirtualSmbDemoExhibition();
-      if (host.trim() === demo.device.ip || host.trim().toLowerCase() === demo.device.hostname.toLowerCase()) {
-        setIsVirtualDemo(true);
-        setProbedShares(demo.shares);
-        if (!share) setShare(demo.shares[0].share);
-        onNotify?.(`Verified ${demo.shares.length} accessible SMB shares on Studio-NAS.local.`);
-        return;
-      }
-    }
-
-    setIsProbingShares(true);
-    try {
-      const candidateList = Array.from(
-        new Set([share.trim(), ...DEFAULT_COMMON_SMB_SHARES].filter(Boolean))
-      );
-      const res = await fetch('/api/smb/shares', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          host: host.trim(),
-          port,
-          domain: domain.trim(),
-          username: username.trim() || 'guest',
-          password,
-          candidateShares: candidateList,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not probe SMB shares on that device.');
-      }
-
-      const shares: SmbShareProbeResult[] = Array.isArray(data.shares) ? data.shares : [];
-      const accessible = shares.filter((s) => s.accessible);
-      setProbedShares(shares);
-      if (accessible.length > 0 && !share.trim()) {
-        setShare(accessible[0].share);
-      }
-      onNotify?.(
-        accessible.length > 0
-          ? `Found ${accessible.length} accessible share(s) on ${host.trim()}.`
-          : `No common shares matched automatically—enter your exact share name manually.`
-      );
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'SMB share probe failed.';
-      setSmbError(msg);
-      onNotify?.(msg);
-    } finally {
-      setIsProbingShares(false);
-    }
-  };
-
-  const handleConnectShare = async (shareOverride?: string) => {
-    setSmbError(null);
-    const activeShare = (shareOverride ?? share).trim();
-    const activeHost = host.trim();
-
-    if (!activeHost) {
-      setSmbError('Enter a target SMB device IP or hostname.');
-      return;
-    }
-    if (!activeShare) {
-      setSmbError('Enter an SMB share name (e.g. Photos) or click Find Shares.');
-      return;
-    }
-
-    if (shareOverride) setShare(shareOverride);
-    setIsConnecting(true);
-
-    try {
-      // Serve virtual NAS exhibition cleanly if connected to the simulated NAS
-      const demo = getVirtualSmbDemoExhibition();
-      if (
-        isVirtualDemo &&
-        (activeHost === demo.device.ip ||
-          activeHost.toLowerCase() === demo.device.hostname.toLowerCase()) &&
-        demo.itemsByShare[activeShare]
-      ) {
-        let demoItems = demo.itemsByShare[activeShare];
-        if (subPath.trim()) {
-          const cleanFilter = subPath.trim().toLowerCase().replace(/\\/g, '/');
-          demoItems = demoItems.filter((it) =>
-            it.subfolder.toLowerCase().includes(cleanFilter)
-          );
-        }
-        const demoScope = buildSmbMetaScope(demo.device.hostname, activeShare);
-        metaScopeRef.current = demoScope;
-        const hydratedDemoItems = hydrateItemsWithMetadata(demoItems, demoScope);
-        const demoTree = buildFolderTree(hydratedDemoItems, activeShare);
-        setSessionId(`virtual-${activeShare}`);
-        setItems(hydratedDemoItems);
-        setOtherFiles([]);
-        setRemoteFolders([]);
-        setConnectedUnc(formatSmbUncPath(demo.device.hostname, activeShare, subPath));
-        setConnectedDialect(demo.device.dialect);
-        setTruncatedNotice(false);
-        setFoldersTruncatedNotice(false);
-        setBrowseMode('folders');
-        setCurrentFolderPath('');
-        setIncludeNestedInFolder(false);
-        setExpandedFolderPaths(getDefaultExpandedFolderPaths(demoTree, 2));
-        setSelectedIds(new Set());
-        setLightboxItemId(null);
-        resetGalleryFilters();
-        setVisibleLimit(60);
-        setShowConnectionWorkbench(false);
-        void hydrateGalleryMetadataFromSqlite(demoScope).then((map) => {
-          setItems((prev) => hydrateItemsWithMetadata(prev, demoScope, map));
-        });
-        onNotify?.(`Mounted ${activeShare} from ${demo.device.hostname} (${demoItems.length} works).`);
-        return;
-      }
-
-      const res = await fetch('/api/smb/browse', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          host: activeHost,
-          port,
-          share: activeShare,
-          subPath: subPath.trim(),
-          domain: domain.trim(),
-          username: username.trim() || 'guest',
-          password,
-          recursive,
-          maxImages: DEFAULT_SMB_MAX_IMAGES,
-          maxDirs: DEFAULT_SMB_MAX_DIRS,
-          includeOtherFiles: true,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Failed to browse SMB share.');
-      }
-
-      const sid = String(data.sessionId || '');
-      const records: SmbRemoteImageRecord[] = Array.isArray(data.items) ? data.items : [];
-      const fileRecords: SmbRemoteFileRecord[] = Array.isArray(data.otherFiles)
-        ? data.otherFiles
-        : [];
-      const folderRecords: SmbRemoteFolderRecord[] = Array.isArray(data.folders)
-        ? data.folders
-        : [];
-      const mapped = mapSmbEntriesToGalleryItems(records, {
-        sessionId: sid,
-        share: activeShare,
-      });
-
-      const seeds: FolderSeedMetadata[] = folderRecords.map((f) => ({
-        path: f.path,
-        directImageCount: f.directImageCount,
-        directOtherFileCount: f.directOtherFileCount,
-        directBytes: f.directBytes,
-        truncated: f.truncated,
-        skipped: f.skipped,
-        coverUrls: f.coverPaths?.map((p) => buildSmbThumbnailUrl(sid, p)),
-      }));
-
-      const nextAuthMode: 'guest' | 'credentials' = password.trim() ? 'credentials' : 'guest';
-      setAuthMode(nextAuthMode);
-      const smbScope = buildSmbMetaScope(activeHost, activeShare);
-      metaScopeRef.current = smbScope;
-      const hydratedMapped = hydrateItemsWithMetadata(mapped, smbScope);
-      const mountedTree = buildFolderTree(hydratedMapped, activeShare, seeds);
-      const totalFolderCount = countFolderTreeNodes(mountedTree);
-      const uncStr = formatSmbUncPath(activeHost, activeShare, subPath);
-      setSessionId(sid);
-      setItems(hydratedMapped);
-      setOtherFiles(fileRecords);
-      setRemoteFolders(folderRecords);
-      setConnectedUnc(uncStr);
-      setTruncatedNotice(Boolean(data.truncated));
-      setFoldersTruncatedNotice(Boolean(data.foldersTruncated));
-      setBrowseMode('folders');
-      setCurrentFolderPath('');
-      setIncludeNestedInFolder(false);
-      setExpandedFolderPaths(
-        getDefaultExpandedFolderPaths(
-          mountedTree,
-          totalFolderCount <= 30 && mapped.length <= 200 ? 2 : 1
-        )
-      );
-      setSelectedIds(new Set());
-      setLightboxItemId(null);
-      resetGalleryFilters();
-      setVisibleLimit(60);
-      setShowConnectionWorkbench(false);
-
-      const catalogSnap = sanitizeSmbGalleryCatalogSnapshot({
-        host: activeHost,
-        port,
-        share: activeShare,
-        subPath: subPath.trim(),
-        connectedUnc: uncStr,
-        connectedDialect,
-        truncatedNotice: Boolean(data.truncated),
-        foldersTruncatedNotice: Boolean(data.foldersTruncated),
-        items: hydratedMapped,
-        otherFiles: fileRecords,
-        remoteFolders: folderRecords,
-        savedAt: Date.now(),
-      });
-      if (catalogSnap) {
-        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.smbGalleryCatalog, catalogSnap, 0);
-      }
-
-      void hydrateGalleryMetadataFromSqlite(smbScope).then((map) => {
-        setItems((prev) => hydrateItemsWithMetadata(prev, smbScope, map));
-      });
-
-      // Save successfully connected real SMB host & settings to recents (never password)
-      setRecentProfiles((prev) =>
-        upsertRecentSmbProfile(prev, {
-          host: activeHost,
-          port,
-          share: activeShare,
-          subPath: subPath.trim(),
-          username: username.trim(),
-          domain: domain.trim(),
-          recursive,
-        })
-      );
-
-      if (mapped.length === 0 && fileRecords.length === 0 && totalFolderCount === 0) {
-        onNotify?.(`Connected to ${activeShare}, but no folders or files were found.`);
-      } else {
-        onNotify?.(
-          `Mounted ${formatSmbUncPath(activeHost, activeShare)} (${totalFolderCount} folders · ${mapped.length} images${fileRecords.length > 0 ? ` · ${fileRecords.length} files` : ''}).`
-        );
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'SMB mount failed.';
-      setSmbError(msg);
-      onNotify?.(msg);
-    } finally {
-      setIsConnecting(false);
-    }
-  };
-
-  const handleLoadFullFolder = useCallback(
-    async (targetFolderPath: string) => {
-      if (!sessionId || isVirtualDemo || isLoadingFolder) return;
-      setIsLoadingFolder(true);
-      setSmbError(null);
-      try {
-        const res = await fetch('/api/smb/browse', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sessionId,
-            share,
-            subPath: targetFolderPath,
-            recursive: false,
-            maxImages: 25000,
-            maxDirs: 100,
-            includeOtherFiles: true,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.error || 'Could not load remaining files in this folder.');
-        }
-
-        const records: SmbRemoteImageRecord[] = Array.isArray(data.items) ? data.items : [];
-        const fileRecords: SmbRemoteFileRecord[] = Array.isArray(data.otherFiles)
-          ? data.otherFiles
-          : [];
-        const mapped = mapSmbEntriesToGalleryItems(records, {
-          sessionId,
-          share,
-        });
-
-        setItems((prev) => {
-          const existingPaths = new Set(prev.map((it) => it.relativePath));
-          const merged = [...prev];
-          for (const nextItem of mapped) {
-            if (!existingPaths.has(nextItem.relativePath)) {
-              existingPaths.add(nextItem.relativePath);
-              merged.push(nextItem);
-            }
-          }
-          return merged;
-        });
-
-        if (fileRecords.length > 0) {
-          setOtherFiles((prev) => {
-            const existing = new Set(prev.map((f) => f.relativePath));
-            const merged = [...prev];
-            for (const f of fileRecords) {
-              if (!existing.has(f.relativePath)) {
-                existing.add(f.relativePath);
-                merged.push(f);
-              }
-            }
-            return merged;
-          });
-        }
-
-        const normalizedTarget = normalizeFolderNodePath(targetFolderPath);
-        setRemoteFolders((prev) =>
-          prev.map((f) =>
-            normalizeFolderNodePath(f.path) === normalizedTarget
-              ? { ...f, truncated: false, directImageCount: Math.max(f.directImageCount, mapped.length) }
-              : f
-          )
-        );
-        onNotify?.(`Loaded ${mapped.length} media item(s) from ${targetFolderPath || share}.`);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Failed to load folder.';
-        setSmbError(msg);
-        onNotify?.(msg);
-      } finally {
-        setIsLoadingFolder(false);
-      }
-    },
-    [sessionId, isVirtualDemo, isLoadingFolder, share, onNotify]
-  );
-
-  const handleDisconnectShare = async () => {
-    const sid = sessionId;
-    if (sid && !sid.startsWith('virtual-')) {
-      void fetch(`/api/smb/file?sessionId=${encodeURIComponent(sid)}`, {
-        method: 'DELETE',
-      }).catch(() => {});
-    }
-    setSessionId('');
-    setItems([]);
-    setOtherFiles([]);
-    setRemoteFolders([]);
-    setTruncatedNotice(false);
-    setFoldersTruncatedNotice(false);
-    setConnectedUnc('');
-    setBrowseMode('folders');
-    setCurrentFolderPath('');
-    setIncludeNestedInFolder(false);
-    setExpandedFolderPaths(new Set(['']));
-    setSelectedIds(new Set());
-    setLightboxItemId(null);
-    resetGalleryFilters();
-    setShowConnectionWorkbench(true);
-    deleteWorkspaceSettingsFromSqlite([SQLITE_KV_KEYS.smbGalleryCatalog]);
-    onNotify?.('Disconnected SMB network share session.');
-  };
+  const {
+    handleSelectDevice,
+    handleScanLan,
+    handleProbeDirectHost,
+    handleSimulateVirtualNas,
+    handleProbeShares,
+    handleConnectShare,
+    handleLoadFullFolder,
+    handleDisconnectShare,
+  } = useSmbShareConnection({
+    host,
+    port,
+    share,
+    subPath,
+    domain,
+    username,
+    password,
+    recursive,
+    subnetCidr,
+    includePort139,
+    directProbeHost,
+    isVirtualDemo,
+    connectedDialect,
+    sessionId,
+    isLoadingFolder,
+    metaScopeRef,
+    setSmbError,
+    setHost,
+    setPort,
+    setShare,
+    setSubPath,
+    setUncInput,
+    setConnectedDialect,
+    setIsVirtualDemo,
+    setProbedShares,
+    setSubnetCidr,
+    setIsDiscovering,
+    setDiscoveredDevices,
+    setInterfaces,
+    setRuntimeContext,
+    setScanSummaryText,
+    setIsProbingDirectHost,
+    setIsProbingShares,
+    setIsConnecting,
+    setIsLoadingFolder,
+    setSessionId,
+    setItems,
+    setOtherFiles,
+    setRemoteFolders,
+    setConnectedUnc,
+    setTruncatedNotice,
+    setFoldersTruncatedNotice,
+    setBrowseMode,
+    setCurrentFolderPath,
+    setIncludeNestedInFolder,
+    setExpandedFolderPaths,
+    setSelectedIds,
+    setLightboxItemId,
+    resetGalleryFilters,
+    setVisibleLimit,
+    setShowConnectionWorkbench,
+    setAuthMode,
+    setRecentProfiles,
+    onNotify,
+  });
 
   const handleToggleStar = useCallback((id: string) => {
     const target = itemsRef.current.find((item) => item.id === id);
@@ -1539,6 +1109,41 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         : items.reduce((acc, it) => acc + (it.sizeBytes || 0), 0),
     [folderTree.totalBytes, items]
   );
+
+  const autoLoadedFolderKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!sessionId) {
+      autoLoadedFolderKeysRef.current.clear();
+      return;
+    }
+    if (
+      !shouldAutoLoadSmbFolder({
+        sessionId,
+        isVirtualDemo,
+        browseMode,
+        folderPath: currentFolderPath,
+        folderTruncated: currentFolderNode.folderTruncated,
+        folderSkipped: currentFolderNode.folderSkipped,
+        isLoadingFolder,
+        attemptedKeys: autoLoadedFolderKeysRef.current,
+      })
+    ) {
+      return;
+    }
+    const key = buildSmbFolderAutoLoadKey(sessionId, currentFolderPath);
+    autoLoadedFolderKeysRef.current.add(key);
+    void handleLoadFullFolder(currentFolderPath);
+  }, [
+    sessionId,
+    isVirtualDemo,
+    browseMode,
+    currentFolderPath,
+    currentFolderNode.folderTruncated,
+    currentFolderNode.folderSkipped,
+    isLoadingFolder,
+    handleLoadFullFolder,
+  ]);
 
   const handleNavigateFolder = useCallback((targetPath: string) => {
     setBrowseMode('folders');
@@ -1810,95 +1415,31 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
     [photoActionTargets, items]
   );
 
-  const handleExportSelectionZip = async (renamePlan?: BulkRenamePlan) => {
-    if (actionTargets.length === 0 || isExportingZip) return;
-    setIsExportingZip(true);
-    setDownloadError(null);
-    const renameMap = renamePlan
-      ? new Map(renamePlan.entries.map((entry) => [entry.id, entry.nextFilename]))
-      : null;
-    try {
-      const JSZip = (await import('jszip')).default;
-      const zip = new JSZip();
-      const archiveTargets = renameMap
-        ? actionTargets.map((t) => ({
-            ...t,
-            filename: renameMap.get(t.id) || t.filename,
-          }))
-        : actionTargets;
-      const archivePaths = buildUniqueFolderArchivePaths(archiveTargets);
-      let added = 0;
-      let failedCount = 0;
-      let lastError = '';
-
-      for (let i = 0; i < actionTargets.length; i++) {
-        const target = actionTargets[i];
-        let blob: Blob | null = null;
-
-        if (!isVirtualDemo && sessionId) {
-          const shareRelPath = resolveSmbMediaSharePath({
-            previewUrl: target.previewUrl,
-            relativePath: target.relativePath,
-            share,
-          });
-          if (shareRelPath) {
-            const res = await fetch(buildSmbFileDownloadUrl(sessionId, shareRelPath));
-            if (res.ok) {
-              blob = await res.blob();
-            } else {
-              failedCount++;
-              const errText = await res.text().catch(() => '');
-              lastError = formatDownloadErrorMessage(
-                res.status,
-                errText,
-                `Could not download ${target.filename}.`
-              );
-            }
-          }
-        } else {
-          blob = await resolveFolderItemBlob(target.id, target.previewUrl);
-          if (!blob) failedCount++;
-        }
-
-        if (!blob || blob.size === 0) continue;
-        const entryPath = archivePaths[i] || archiveTargets[i].filename;
-        zip.file(entryPath, blob, {
-          compression: shouldStoreArchiveEntry(entryPath) ? 'STORE' : 'DEFLATE',
-        });
-        added++;
-      }
-
-      if (added === 0) {
-        const msg = lastError || 'No readable file bytes could be downloaded from the SMB share.';
-        setDownloadError(msg);
-        onNotify?.(msg);
-        return;
-      }
-
-      const zipBlob = await zip.generateAsync({ type: 'blob' });
-      const url = URL.createObjectURL(zipBlob);
-      const safeName = (share || 'smb_gallery').replace(/[^a-zA-Z0-9._-]+/g, '_');
-      const suffix = renameMap ? 'renamed' : 'smb_images';
-      const zipFilename = sanitizeDownloadFilename(`${safeName}_${added}_${suffix}.zip`, 'smb_export.zip');
-      publishReadyDownload({
-        url,
-        filename: zipFilename,
-        isBlobUrl: true,
-        detail:
-          failedCount > 0
-            ? `${added} file(s) ready · ${failedCount} skipped`
-            : `${added} file(s) ready`,
-      });
-      triggerBrowserFileDownload(url, zipFilename);
-      onNotify?.(`Ready to save ${zipFilename} (${added} file(s)).`);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'ZIP export failed.';
-      setDownloadError(msg);
-      onNotify?.(msg);
-    } finally {
-      setIsExportingZip(false);
-    }
-  };
+  const {
+    handleExportSelectionZip,
+    handleDownloadSingleItem,
+    handleCardDownload,
+    handleDownloadDemoOtherFile,
+    handleCancelFolderDownload,
+    handleDownloadFolder,
+  } = useSmbDownloads({
+    actionTargets,
+    items,
+    otherFiles,
+    isVirtualDemo,
+    sessionId,
+    share,
+    isExportingZip,
+    setIsExportingZip,
+    downloadingItemId,
+    setDownloadingItemId,
+    folderDownloadProgress,
+    setFolderDownloadProgress,
+    folderDownloadAbortRef,
+    setDownloadError,
+    publishReadyDownload,
+    onNotify,
+  });
 
   const handleApplyBulkRename = useCallback(
     (plan: BulkRenamePlan) => {
@@ -1924,312 +1465,6 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
       onNotify?.(`Renamed ${changes.size} file(s) in the gallery view.`);
     },
     [onNotify]
-  );
-
-  const handleDownloadSingleItem = useCallback(
-    async (target: FolderGalleryItem) => {
-      if (!target || downloadingItemId) return;
-      const safeName = sanitizeDownloadFilename(target.filename, 'media_file');
-      setDownloadError(null);
-
-      const MAX_FETCH_TO_BLOB_BYTES = 60 * 1024 * 1024; // 60 MB
-
-      if (!isVirtualDemo && sessionId) {
-        const shareRelPath = resolveSmbMediaSharePath({
-          previewUrl: target.previewUrl,
-          relativePath: target.relativePath,
-          share,
-        });
-        if (!shareRelPath) {
-          const msg = `Could not resolve a valid SMB path for ${safeName}.`;
-          setDownloadError(msg);
-          onNotify?.(msg);
-          return;
-        }
-        const dlUrl = buildSmbFileDownloadUrl(sessionId, shareRelPath);
-
-        // Stream very large files directly to avoid exhausting browser memory
-        if ((target.sizeBytes || 0) > MAX_FETCH_TO_BLOB_BYTES) {
-          publishReadyDownload({
-            url: dlUrl,
-            filename: safeName,
-            isBlobUrl: false,
-            itemId: target.id,
-            detail: 'Large file direct stream',
-          });
-          triggerBrowserFileDownload(dlUrl, safeName);
-          onNotify?.(`Started downloading ${safeName}. If blocked, click Save.`);
-          return;
-        }
-
-        setDownloadingItemId(target.id);
-        try {
-          const res = await fetch(dlUrl);
-          if (!res.ok) {
-            const errText = await res.text().catch(() => '');
-            const msg = formatDownloadErrorMessage(
-              res.status,
-              errText,
-              `Failed to download ${safeName}.`
-            );
-            setDownloadError(msg);
-            onNotify?.(msg);
-            return;
-          }
-          const blob = await res.blob();
-          if (!blob || blob.size === 0) {
-            const msg = `${safeName} returned an empty file.`;
-            setDownloadError(msg);
-            onNotify?.(msg);
-            return;
-          }
-          const blobUrl = URL.createObjectURL(blob);
-          publishReadyDownload({
-            url: blobUrl,
-            filename: safeName,
-            isBlobUrl: true,
-            itemId: target.id,
-            detail: formatBytesCompact(blob.size),
-          });
-          triggerBrowserFileDownload(blobUrl, safeName);
-          onNotify?.(`Ready to save ${safeName}.`);
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : `Failed to download ${safeName}.`;
-          setDownloadError(msg);
-          onNotify?.(msg);
-        } finally {
-          setDownloadingItemId(null);
-        }
-        return;
-      }
-
-      if (!target.previewUrl) {
-        const msg = 'No downloadable URL is available for this file.';
-        setDownloadError(msg);
-        onNotify?.(msg);
-        return;
-      }
-
-      setDownloadingItemId(target.id);
-      try {
-        const blob = await resolveFolderItemBlob(target.id, target.previewUrl);
-        if (blob && blob.size > 0) {
-          const blobUrl = URL.createObjectURL(blob);
-          publishReadyDownload({
-            url: blobUrl,
-            filename: safeName,
-            isBlobUrl: true,
-            itemId: target.id,
-            detail: formatBytesCompact(blob.size),
-          });
-          triggerBrowserFileDownload(blobUrl, safeName);
-          onNotify?.(`Ready to save ${safeName}.`);
-        } else {
-          publishReadyDownload({
-            url: target.previewUrl,
-            filename: safeName,
-            isBlobUrl: false,
-            itemId: target.id,
-          });
-          triggerBrowserFileDownload(target.previewUrl, safeName);
-          onNotify?.(`Downloading ${safeName}. If blocked, click Save.`);
-        }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : `Failed to download ${safeName}.`;
-        setDownloadError(msg);
-        onNotify?.(msg);
-      } finally {
-        setDownloadingItemId(null);
-      }
-    },
-    [downloadingItemId, isVirtualDemo, sessionId, share, publishReadyDownload, onNotify]
-  );
-
-  const downloadSingleItemRef = useRef(handleDownloadSingleItem);
-  downloadSingleItemRef.current = handleDownloadSingleItem;
-  const handleCardDownload = useCallback((it: FolderGalleryItem) => {
-    void downloadSingleItemRef.current(it);
-  }, []);
-
-  const handleDownloadDemoOtherFile = useCallback(
-    (file: SmbRemoteFileRecord) => {
-      const safeName = sanitizeDownloadFilename(file.filename, 'file.txt');
-      const note = `${file.filename}\nPath: ${file.relativePath}\nSize: ${file.sizeBytes} bytes\n`;
-      const blob = new Blob([note], { type: 'text/plain;charset=utf-8' });
-      const blobUrl = URL.createObjectURL(blob);
-      publishReadyDownload({
-        url: blobUrl,
-        filename: safeName,
-        isBlobUrl: true,
-        detail: 'Demo file metadata',
-      });
-      triggerBrowserFileDownload(blobUrl, safeName);
-      onNotify?.(`Ready to save ${safeName}.`);
-    },
-    [publishReadyDownload, onNotify]
-  );
-
-  const handleCancelFolderDownload = useCallback(() => {
-    folderDownloadAbortRef.current?.abort();
-  }, []);
-
-  const handleDownloadFolder = useCallback(
-    async (folderPath: string, folderName: string, isTruncated = false) => {
-      if (folderDownloadProgress) return;
-      setDownloadError(null);
-      const entries = collectSmbFolderDownloadEntries({
-        folderPath,
-        items,
-        otherFiles,
-      });
-
-      if (entries.length === 0) {
-        const msg = `No indexed files found inside "${folderName || share || 'this folder'}".`;
-        setDownloadError(msg);
-        onNotify?.(msg);
-        return;
-      }
-
-      const abortController = new AbortController();
-      folderDownloadAbortRef.current = abortController;
-      const displayLabel = folderName || share || 'Share Root';
-      setFolderDownloadProgress({
-        folderPath: normalizeFolderNodePath(folderPath),
-        folderName: displayLabel,
-        completed: 0,
-        total: entries.length,
-      });
-
-      try {
-        const JSZip = (await import('jszip')).default;
-        const zip = new JSZip();
-        let added = 0;
-        let failedCount = 0;
-        let lastError = '';
-
-        for (let i = 0; i < entries.length; i++) {
-          if (abortController.signal.aborted) {
-            onNotify?.(`Canceled downloading "${displayLabel}".`);
-            return;
-          }
-          const entry = entries[i];
-          let blob: Blob | null = null;
-
-          if (entry.kind === 'media' && entry.mediaItem) {
-            if (!isVirtualDemo && sessionId) {
-              const shareRelPath = resolveSmbMediaSharePath({
-                previewUrl: entry.mediaItem.previewUrl,
-                relativePath: entry.relativePath,
-                share,
-              });
-              if (shareRelPath) {
-                const res = await fetch(buildSmbFileDownloadUrl(sessionId, shareRelPath), {
-                  signal: abortController.signal,
-                });
-                if (res.ok) {
-                  blob = await res.blob();
-                } else {
-                  failedCount++;
-                  const errText = await res.text().catch(() => '');
-                  lastError = formatDownloadErrorMessage(
-                    res.status,
-                    errText,
-                    `Could not download ${entry.filename}.`
-                  );
-                }
-              } else {
-                failedCount++;
-                lastError = `Missing valid SMB path for ${entry.filename}.`;
-              }
-            } else {
-              blob = await resolveFolderItemBlob(entry.mediaItem.id, entry.mediaItem.previewUrl);
-              if (!blob) failedCount++;
-            }
-          } else if (entry.kind === 'other' && entry.otherFile) {
-            if (!isVirtualDemo && sessionId && entry.relativePath) {
-              const res = await fetch(buildSmbFileDownloadUrl(sessionId, entry.relativePath), {
-                signal: abortController.signal,
-              });
-              if (res.ok) {
-                blob = await res.blob();
-              } else {
-                failedCount++;
-                const errText = await res.text().catch(() => '');
-                lastError = formatDownloadErrorMessage(
-                  res.status,
-                  errText,
-                  `Could not download ${entry.filename}.`
-                );
-              }
-            } else {
-              const note = `${entry.otherFile.filename}\nPath: ${entry.otherFile.relativePath}\nSize: ${entry.otherFile.sizeBytes} bytes\n`;
-              blob = new Blob([note], { type: 'text/plain;charset=utf-8' });
-            }
-          }
-
-          if (blob && blob.size > 0) {
-            zip.file(entry.archivePath, blob, {
-              compression: shouldStoreArchiveEntry(entry.archivePath) ? 'STORE' : 'DEFLATE',
-            });
-            added++;
-          }
-
-          setFolderDownloadProgress({
-            folderPath: normalizeFolderNodePath(folderPath),
-            folderName: displayLabel,
-            completed: i + 1,
-            total: entries.length,
-          });
-        }
-
-        if (abortController.signal.aborted) {
-          onNotify?.(`Canceled downloading "${displayLabel}".`);
-          return;
-        }
-
-        if (added === 0) {
-          const msg = lastError || `No readable files could be downloaded from "${displayLabel}".`;
-          setDownloadError(msg);
-          onNotify?.(msg);
-          return;
-        }
-
-        const zipBlob = await zip.generateAsync({ type: 'blob' });
-        const zipName = buildSmbFolderZipFilename(folderPath, share || 'smb_share', added);
-        const url = URL.createObjectURL(zipBlob);
-        const partialSuffix =
-          isTruncated && !isVirtualDemo
-            ? ' · partially indexed folder'
-            : failedCount > 0
-              ? ` · ${failedCount} skipped`
-              : '';
-        publishReadyDownload({
-          url,
-          filename: zipName,
-          isBlobUrl: true,
-          detail: `${added} file(s) from "${displayLabel}" (${formatBytesCompact(zipBlob.size)})${partialSuffix}`,
-        });
-        triggerBrowserFileDownload(url, zipName);
-
-        const partialNote =
-          isTruncated && !isVirtualDemo
-            ? ' (folder was partially indexed—use "Load All in Folder" first for remaining files)'
-            : '';
-        onNotify?.(`Ready to save ${zipName} (${added} file(s)).${partialNote}`);
-      } catch (err: unknown) {
-        if ((err as { name?: string })?.name === 'AbortError') {
-          onNotify?.(`Canceled downloading "${displayLabel}".`);
-          return;
-        }
-        const msg = err instanceof Error ? err.message : 'Folder download failed.';
-        setDownloadError(msg);
-        onNotify?.(msg);
-      } finally {
-        folderDownloadAbortRef.current = null;
-        setFolderDownloadProgress(null);
-      }
-    },
-    [folderDownloadProgress, items, otherFiles, isVirtualDemo, sessionId, share, publishReadyDownload, onNotify]
   );
 
   const accessibleShares = useMemo(
@@ -2490,250 +1725,62 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
           />
 
           {/* Folder Tree Sidebar + Subfolder Cards & Marquee Gallery */}
-          <div
-            className={`grid grid-cols-1 gap-5 items-start ${
-              showFolderSidebar ? 'lg:grid-cols-[248px_minmax(0,1fr)]' : ''
-            }`}
-          >
-            {showFolderSidebar && (
-              <div className="min-w-0">
-                <FolderTreeSidebar
-                  root={folderTree}
-                  currentFolderPath={currentFolderPath}
-                  browseMode={browseMode}
-                  expandedPaths={expandedFolderPaths}
-                  onSelectFolder={handleNavigateFolder}
-                  onSelectAllFlat={() => handleChangeBrowseMode('flat')}
-                  onToggleExpand={handleToggleExpandFolder}
-                />
-              </div>
-            )}
-
-            <div className="min-w-0 space-y-5">
-              {isLoadingFolder && (
-                <div className="fv-surface border border-blue-500/25 rounded-xl px-4 py-3 space-y-2" role="status" aria-live="polite">
-                  <div className="flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    <span>Loading folder contents…</span>
-                  </div>
-                  <div className="h-1 w-full rounded-full bg-blue-500/15 fv-loading-bar" />
-                </div>
-              )}
-              {browseMode === 'folders' && currentFolderNode.folderTruncated && !isVirtualDemo && (
-                <div className="fv-surface border border-blue-500/30 bg-blue-50/40 dark:bg-blue-950/20 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-zinc-700 dark:text-zinc-300">
-                    This folder was partially indexed during the share-wide scan.
-                  </span>
-                  <button
-                    type="button"
-                    disabled={isLoadingFolder}
-                    onClick={() => handleLoadFullFolder(currentFolderPath)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {isLoadingFolder && <Loader2 className="w-3 h-3 animate-spin" />}
-                    <span>{isLoadingFolder ? 'Loading...' : 'Load All in Folder'}</span>
-                  </button>
-                </div>
-              )}
-
-              <GalleryReadyDownloadBanner
-                progress={folderDownloadProgress}
-                error={downloadError}
-                readyDownload={readyDownload}
-                testIdPrefix="smb"
-                onCancelProgress={handleCancelFolderDownload}
-                onDismissError={() => setDownloadError(null)}
-                onDismissReady={dismissReadyDownload}
-              />
-
-              {browseMode === 'folders' && visibleChildFolders.length > 0 && (
-                <FolderCardGrid
-                  folders={visibleChildFolders}
-                  onOpenFolder={handleNavigateFolder}
-                  onDownloadFolder={(folder: FolderTreeNode) =>
-                    void handleDownloadFolder(
-                      folder.path,
-                      folder.name,
-                      Boolean(folder.folderTruncated)
-                    )
-                  }
-                  downloadingFolderPath={folderDownloadProgress?.folderPath ?? null}
-                />
-              )}
-
-              {visibleItems.length === 0 ? (
-                visibleChildFolders.length === 0 && visibleOtherFiles.length === 0 ? (
-                  <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-10 text-center space-y-3">
-                    <p className="text-sm font-medium text-[#111113] dark:text-[#F4F4F6]">
-                      {activeFiltersApplied
-                        ? 'No remote photos match your current filter.'
-                        : currentFolderNode.folderSkipped
-                          ? 'Access to this folder was denied by the SMB server.'
-                          : 'This folder has no photos directly inside.'}
-                    </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      {activeFiltersApplied && (
-                        <button
-                          type="button"
-                          onClick={resetGalleryFilters}
-                          className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition-colors cursor-pointer"
-                        >
-                          Reset Filters
-                        </button>
-                      )}
-                      {browseMode === 'folders' && currentFolderPath && (
-                        <button
-                          type="button"
-                          onClick={() => handleNavigateFolder('')}
-                          className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60 transition-colors cursor-pointer"
-                        >
-                          Back to Share Root
-                        </button>
-                      )}
-                      {browseMode === 'folders' && (
-                        <button
-                          type="button"
-                          onClick={() => handleChangeBrowseMode('flat')}
-                          className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] hover:border-blue-500/60 transition-colors cursor-pointer"
-                        >
-                          View All Flat
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ) : null
-              ) : (
-                <div className="space-y-2.5">
-                  {browseMode === 'folders' && visibleChildFolders.length > 0 && (
-                    <h2 className="text-xs font-semibold text-zinc-600 dark:text-zinc-400 px-0.5">
-                      {includeNestedInFolder || hasAttributeOrSearchFilter
-                        ? 'Matching Photos'
-                        : 'Photos in this Folder'}{' '}
-                      <span className="font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
-                        ({visibleItems.length})
-                      </span>
-                    </h2>
-                  )}
-
-                  <div
-                    ref={galleryContainerRef}
-                    onMouseDown={handleContainerMouseDown}
-                    onClickCapture={handleContainerClickCapture}
-                    className="relative select-none"
-                  >
-              <MarqueeSelectionBox
-                box={dragBox}
-                selectedCount={selectedIds.size}
-                modifier={activeModifier}
-              />
-              {isDraggingMarquee && (
-                <div className="fixed bottom-4 right-4 z-40 px-3 py-1.5 rounded-full bg-[#111113] text-white text-[11px] font-mono shadow-lg pointer-events-none">
-                  Selecting ({selectedIds.size})
-                </div>
-              )}
-
-              {layoutMode === 'grid' && (
-                <div
-                  data-testid="smb-gallery-grid"
-                  className={`grid ${getGridColumnClasses(gridZoom)} gap-4`}
-                >
-                  {renderedItems.map((item, idx) => (
-                    <FolderGalleryCard
-                      key={item.id}
-                      item={item}
-                      cardIndex={idx}
-                      variant="grid"
-                      gridFitMode={gridFitMode}
-                      isSelected={selectedIds.has(item.id)}
-                      onOpenLightbox={setLightboxItemId}
-                      onToggleSelect={handleToggleSelect}
-                      onToggleStar={handleToggleStar}
-                      onRotateItem={handleRotateItem}
-                      onDownloadItem={handleCardDownload}
-                      isDownloading={downloadingItemId === item.id}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {layoutMode === 'masonry' && (
-                <div
-                  data-testid="smb-gallery-masonry"
-                  className={`${getMasonryColumnClasses(gridZoom)} gap-4`}
-                >
-                  {renderedItems.map((item, idx) => (
-                    <FolderGalleryCard
-                      key={item.id}
-                      item={item}
-                      cardIndex={idx}
-                      variant="masonry"
-                      gridFitMode={gridFitMode}
-                      isSelected={selectedIds.has(item.id)}
-                      onOpenLightbox={setLightboxItemId}
-                      onToggleSelect={handleToggleSelect}
-                      onToggleStar={handleToggleStar}
-                      onRotateItem={handleRotateItem}
-                      onDownloadItem={handleCardDownload}
-                      isDownloading={downloadingItemId === item.id}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {layoutMode === 'list' && (
-                <GalleryListTable
-                  testId="smb-gallery-list"
-                  items={renderedItems}
-                  selectedIds={selectedIds}
-                  sortField={sortField}
-                  sortDirection={sortDirection}
-                  downloadingItemId={downloadingItemId}
-                  onSortColumn={handleListColumnSort}
-                  onRowClick={handleExplorerItemClick}
-                  onToggleSelect={handleToggleSelect}
-                  onOpenLightbox={setLightboxItemId}
-                  onDownloadItem={handleCardDownload}
-                  onRotateItem={handleRotateItem}
-                  onToggleStar={handleToggleStar}
-                  onSendToImageEditor={
-                    onSendToImageEditor
-                      ? (it) => onSendToImageEditor(toSmbScrapedImages([it], share))
-                      : undefined
-                  }
-                />
-              )}
-
-              {hasMoreToRender && (
-                <div
-                  ref={loadMoreSentinelRef}
-                  className="pt-5 flex flex-col items-center justify-center gap-2 text-xs text-zinc-500 dark:text-zinc-400"
-                >
-                  <span className="font-mono tabular-nums">
-                    Showing {renderedItems.length} of {visibleItems.length} remote images
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit((prev) => prev + 60)}
-                    className="px-4 py-1.5 rounded-xl bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] transition-colors cursor-pointer"
-                  >
-                    Load Next {Math.min(60, visibleItems.length - renderedItems.length)}
-                  </button>
-                </div>
-              )}
-                  </div>
-                </div>
-              )}
-
-              {visibleOtherFiles.length > 0 && (
-                <OtherFilesSection
-                  files={visibleOtherFiles}
-                  sessionId={sessionId}
-                  isVirtualDemo={isVirtualDemo}
-                  onDownloadDemoFile={handleDownloadDemoOtherFile}
-                />
-              )}
-            </div>
-          </div>
+          <SmbGalleryViewport
+            showFolderSidebar={showFolderSidebar}
+            folderTree={folderTree}
+            currentFolderPath={currentFolderPath}
+            browseMode={browseMode}
+            expandedFolderPaths={expandedFolderPaths}
+            handleNavigateFolder={handleNavigateFolder}
+            handleChangeBrowseMode={handleChangeBrowseMode}
+            handleToggleExpandFolder={handleToggleExpandFolder}
+            isLoadingFolder={isLoadingFolder}
+            currentFolderNode={currentFolderNode}
+            isVirtualDemo={isVirtualDemo}
+            handleLoadFullFolder={handleLoadFullFolder}
+            folderDownloadProgress={folderDownloadProgress}
+            downloadError={downloadError}
+            readyDownload={readyDownload}
+            handleCancelFolderDownload={handleCancelFolderDownload}
+            setDownloadError={setDownloadError}
+            dismissReadyDownload={dismissReadyDownload}
+            visibleChildFolders={visibleChildFolders}
+            handleDownloadFolder={handleDownloadFolder}
+            visibleItems={visibleItems}
+            renderedItems={renderedItems}
+            visibleOtherFiles={visibleOtherFiles}
+            activeFiltersApplied={activeFiltersApplied}
+            resetGalleryFilters={resetGalleryFilters}
+            includeNestedInFolder={includeNestedInFolder}
+            hasAttributeOrSearchFilter={hasAttributeOrSearchFilter}
+            galleryContainerRef={galleryContainerRef}
+            handleContainerMouseDown={handleContainerMouseDown}
+            handleContainerClickCapture={handleContainerClickCapture}
+            dragBox={dragBox}
+            selectedIds={selectedIds}
+            activeModifier={activeModifier}
+            isDraggingMarquee={isDraggingMarquee}
+            layoutMode={layoutMode}
+            gridZoom={gridZoom}
+            gridFitMode={gridFitMode}
+            setLightboxItemId={setLightboxItemId}
+            handleToggleSelect={handleToggleSelect}
+            handleToggleStar={handleToggleStar}
+            handleRotateItem={handleRotateItem}
+            handleCardDownload={handleCardDownload}
+            downloadingItemId={downloadingItemId}
+            sortField={sortField}
+            sortDirection={sortDirection}
+            handleListColumnSort={handleListColumnSort}
+            handleExplorerItemClick={handleExplorerItemClick}
+            share={share}
+            onSendToImageEditor={onSendToImageEditor}
+            hasMoreToRender={hasMoreToRender}
+            loadMoreSentinelRef={loadMoreSentinelRef}
+            setVisibleLimit={setVisibleLimit}
+            sessionId={sessionId}
+            handleDownloadDemoOtherFile={handleDownloadDemoOtherFile}
+          />
         </>
       )}
 
@@ -2748,99 +1795,43 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         </div>
       )}
 
-      {activeLightboxItem && (
-        <FolderLightboxModal
-          item={activeLightboxItem}
-          items={visibleItems}
-          selectedIds={selectedIds}
-          onClose={() => setLightboxItemId(null)}
-          onSelectItem={(next) => setLightboxItemId(next.id)}
-          onToggleSelect={(id) => handleToggleSelect(id)}
-          onToggleStar={handleToggleStar}
-          onSetRating={handleSetRating}
-          onSetTags={handleSetTags}
-          availableTags={availableTags}
-          onRotateItem={handleRotateItem}
-          onDownloadItem={handleCardDownload}
-          isDownloadingItem={downloadingItemId === activeLightboxItem.id}
-          readyDownload={readyDownload}
-          onMediaMetadata={handleMediaMetadata}
-          onSendToImageEditor={
-            onSendToImageEditor
-              ? (it) => onSendToImageEditor(toSmbScrapedImages([it], share))
-              : undefined
-          }
-          onSendToGifMaker={
-            onSendToGifMaker
-              ? (it) => onSendToGifMaker(toSmbScrapedImages([it], share))
-              : undefined
-          }
-          onSendToHumanClassifier={
-            onSendToHumanClassifier
-              ? (it) => onSendToHumanClassifier(toSmbScrapedImages([it], share))
-              : undefined
-          }
-          onSendToGemmaCaptioner={
-            onSendToGemmaCaptioner
-              ? (it) => onSendToGemmaCaptioner(toSmbScrapedImages([it], share))
-              : undefined
-          }
-          onSendToImageGen={
-            onSendToImageGen
-              ? (it) => onSendToImageGen(toSmbScrapedImages([it], share)[0])
-              : undefined
-          }
-          onSendToPixelBlast={
-            onSendToPixelBlast
-              ? (it) => onSendToPixelBlast(toSmbScrapedImages([it], share)[0], 'SMB Gallery')
-              : undefined
-          }
-          onStageInTray={
-            onStageInTray ? (it) => onStageInTray(toSmbScrapedImages([it], share)) : undefined
-          }
-        />
-      )}
-
-      {toolsModalTab !== null && (
-        <GalleryToolsModal
-          isOpen={true}
-          initialTab={toolsModalTab}
-          allItems={items}
-          targetItems={actionTargets.length > 0 ? actionTargets : items}
-          selectedCount={selectedIds.size}
-          scope="smb"
-          onClose={() => setToolsModalTab(null)}
-          onSelectIds={(ids, summary) => {
-            setSelectedIds(ids);
-            onNotify?.(summary);
-          }}
-          onCompareIds={(ids) => {
-            setSelectedIds(ids);
-            setIsCompareOpen(true);
-          }}
-          onApplyRename={handleApplyBulkRename}
-          onExportRenamedZip={(plan) => void handleExportSelectionZip(plan)}
-          onNotify={onNotify}
-        />
-      )}
-
-      {isCompareOpen && (
-        <GalleryCompareModal
-          isOpen={true}
-          items={compareTargets}
-          onClose={() => setIsCompareOpen(false)}
-        />
-      )}
-
-      {isContactSheetOpen && (
-        <ContactSheetModal
-          isOpen={true}
-          items={compareTargets}
-          defaultTitle={share || 'SMB Contact Sheet'}
-          onClose={() => setIsContactSheetOpen(false)}
-          onNotify={onNotify}
-        />
-      )}
+      <SmbGalleryModals
+        activeLightboxItem={activeLightboxItem}
+        visibleItems={visibleItems}
+        items={items}
+        actionTargets={actionTargets}
+        compareTargets={compareTargets}
+        selectedIds={selectedIds}
+        setSelectedIds={setSelectedIds}
+        setLightboxItemId={setLightboxItemId}
+        handleToggleSelect={handleToggleSelect}
+        handleToggleStar={handleToggleStar}
+        handleSetRating={handleSetRating}
+        handleSetTags={handleSetTags}
+        availableTags={availableTags}
+        handleRotateItem={handleRotateItem}
+        handleCardDownload={handleCardDownload}
+        downloadingItemId={downloadingItemId}
+        readyDownload={readyDownload}
+        handleMediaMetadata={handleMediaMetadata}
+        share={share}
+        toolsModalTab={toolsModalTab}
+        setToolsModalTab={setToolsModalTab}
+        isCompareOpen={isCompareOpen}
+        setIsCompareOpen={setIsCompareOpen}
+        isContactSheetOpen={isContactSheetOpen}
+        setIsContactSheetOpen={setIsContactSheetOpen}
+        handleApplyBulkRename={handleApplyBulkRename}
+        handleExportSelectionZip={handleExportSelectionZip}
+        onSendToImageEditor={onSendToImageEditor}
+        onSendToGifMaker={onSendToGifMaker}
+        onSendToHumanClassifier={onSendToHumanClassifier}
+        onSendToGemmaCaptioner={onSendToGemmaCaptioner}
+        onSendToImageGen={onSendToImageGen}
+        onSendToPixelBlast={onSendToPixelBlast}
+        onStageInTray={onStageInTray}
+        onNotify={onNotify}
+      />
     </section>
   );
 };

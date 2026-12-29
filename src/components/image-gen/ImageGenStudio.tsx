@@ -171,6 +171,15 @@ import { EngineConnectorPanel } from '@/components/image-gen/EngineConnectorPane
 import { Img2ImgControlsSection } from '@/components/image-gen/Img2ImgControlsSection';
 import { PromptStylesAndDirectorSection } from '@/components/image-gen/PromptStylesAndDirectorSection';
 import { SamplingParametersSection } from '@/components/image-gen/SamplingParametersSection';
+import { ImageGenRightStage } from '@/components/image-gen/ImageGenRightStage';
+import { ImageGenPrimaryCta } from '@/components/image-gen/ImageGenPrimaryCta';
+import { useImageGenWorkflow } from '@/components/image-gen/hooks/useImageGenWorkflow';
+import { useImageGenEngine } from '@/components/image-gen/hooks/useImageGenEngine';
+import { useImageGenBatchAndFiles } from '@/components/image-gen/hooks/useImageGenBatchAndFiles';
+import { useImageGenSessionPersistence } from '@/components/image-gen/hooks/useImageGenSessionPersistence';
+import { useImageGenPromptDirector } from '@/components/image-gen/hooks/useImageGenPromptDirector';
+import { useImageGenPendingDraft } from '@/components/image-gen/hooks/useImageGenPendingDraft';
+import { buildSingleGenerateRequestPayload } from '@/utils/image-gen/buildSingleGenRequest';
 import type { FamousAspectPreset } from '@/utils/image-gen/famousAspectPresets';
 import {
   type AiGalleryWorkflowPlan,
@@ -315,7 +324,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [availableSchedulers, setAvailableSchedulers] = useState<string[]>(
     initialSchedulersForInit
   );
-  const [isProbing, setIsProbing] = useState<boolean>(false);
+
   const [onlineConfigured, setOnlineConfigured] = useState<boolean | null>(null);
   const [connectionState, setConnectionState] = useState<{
     status: 'idle' | 'ok' | 'error';
@@ -327,30 +336,6 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [studioWorkMode, setStudioWorkMode] = useState<'single' | 'workflow'>('single');
   const [mode, setMode] = useState<ImageGenGenerationMode>('txt2img');
 
-  // Automated Multi-Stage Gallery Workflow & Prompt Script state
-  const [wfInputMode, setWfInputMode] = useState<AiWorkflowInputMode>('script');
-  const [wfScriptText, setWfScriptText] = useState<string>('');
-  const [wfScriptPrefix, setWfScriptPrefix] = useState<string>('');
-  const [wfScriptSuffix, setWfScriptSuffix] = useState<string>('');
-  const [wfScriptNeg, setWfScriptNeg] = useState<string>(
-    'lowres, deformed, blurry, watermark, text'
-  );
-  const [wfScriptRatio, setWfScriptRatio] = useState<AiWorkflowAspectRatio>('3:4');
-  const [wfSavedScripts, setWfSavedScripts] = useState<SavedPromptScript[]>([]);
-  const [wfBriefPrompt, setWfBriefPrompt] = useState<string>('');
-  const [wfConsistencyMode, setWfConsistencyMode] =
-    useState<AiWorkflowConsistencyMode>('prompt-only');
-  const [wfReferenceDataUrl, setWfReferenceDataUrl] = useState<string>('');
-  const [wfAnchorOutputDataUrl, setWfAnchorOutputDataUrl] = useState<string>('');
-  const [wfPlan, setWfPlan] = useState<AiGalleryWorkflowPlan | null>(null);
-  const [wfItems, setWfItems] = useState<AiWorkflowStepItem[]>([]);
-  const [wfIsPlanning, setWfIsPlanning] = useState<boolean>(false);
-  const [wfPlanningStatus, setWfPlanningStatus] = useState<string>('');
-  const [wfIsRunning, setWfIsRunning] = useState<boolean>(false);
-  const [wfProgressText, setWfProgressText] = useState<string>('');
-  const [wfError, setWfError] = useState<string | null>(null);
-  const [wfIsExportingZip, setWfIsExportingZip] = useState<boolean>(false);
-  const workflowAbortRef = useRef<AbortController | null>(null);
 
   const [prompt, setPrompt] = useState<string>('');
   const [negativePrompt, setNegativePrompt] = useState<string>(
@@ -461,7 +446,78 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const persistedAssetCacheRef = useRef<Map<string, string>>(new Map());
   const persistedAssetPendingRef = useRef<Set<string>>(new Set());
   const [sessionPersistVersion, setSessionPersistVersion] = useState(0);
-
+  const {
+    wfInputMode,
+    setWfInputMode,
+    wfScriptText,
+    setWfScriptText,
+    wfScriptPrefix,
+    setWfScriptPrefix,
+    wfScriptSuffix,
+    setWfScriptSuffix,
+    wfScriptNeg,
+    setWfScriptNeg,
+    wfScriptRatio,
+    setWfScriptRatio,
+    wfSavedScripts,
+    setWfSavedScripts,
+    wfBriefPrompt,
+    setWfBriefPrompt,
+    wfConsistencyMode,
+    setWfConsistencyMode,
+    wfReferenceDataUrl,
+    setWfReferenceDataUrl,
+    wfAnchorOutputDataUrl,
+    setWfAnchorOutputDataUrl,
+    wfPlan,
+    setWfPlan,
+    wfItems,
+    setWfItems,
+    wfIsPlanning,
+    setWfIsPlanning,
+    wfPlanningStatus,
+    setWfPlanningStatus,
+    wfIsRunning,
+    wfProgressText,
+    wfError,
+    setWfError,
+    wfIsExportingZip,
+    workflowSummary,
+    compileWorkflowBrief,
+    handleApplyWorkflowTemplate,
+    handleLoadScriptQueue,
+    handleRunPromptScript,
+    handleApplyScriptTemplate,
+    handleSavePromptScript,
+    handleLoadSavedPromptScript,
+    handleDeleteSavedPromptScript,
+    handleUpdateWorkflowStage,
+    handleAddWorkflowStage,
+    handleRemoveWorkflowStage,
+    handlePasteWorkflowRefFromClipboard,
+    executeWorkflowQueue,
+    handleRunSingleWorkflowItem,
+    handleStopWorkflow,
+    handleResetWorkflowQueue,
+    handleRetryFailedWorkflow,
+    handleExportWorkflowZip,
+  } = useImageGenWorkflow({
+    settings,
+    llmSettings,
+    comfyCapabilities,
+    extraReferences,
+    steps,
+    cfgScale,
+    sampler,
+    scheduler,
+    denoisingStrength,
+    seed,
+    isGenerating,
+    isRunningBatch,
+    setHistory,
+    setSelectedArtifactId,
+    onNotify,
+  });
   const resolvePersistableUrl = useCallback(
     (rawUrl: string | undefined, filename: string, idHint?: string): string => {
       if (!rawUrl || typeof rawUrl !== 'string') return '';
@@ -492,247 +548,31 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     []
   );
 
-  useEffect(() => {
-    setUiMode(readImageGenUiMode(window.localStorage));
-    setPromptHistory(readPromptHistory(window.localStorage));
-
-    let cancelled = false;
-    void fetchWorkspaceStateFromSqlite()
-      .then((ws) => {
-        if (cancelled) return;
-        if (ws?.settings) {
-          const s = ws.settings;
-          if (s.imageGenUiMode === 'simple' || s.imageGenUiMode === 'pro') {
-            setUiMode(s.imageGenUiMode);
-          }
-          if (Array.isArray(s.imageGenPromptHistory) && s.imageGenPromptHistory.length > 0) {
-            setPromptHistory(
-              (s.imageGenPromptHistory as PromptHistoryEntry[]).slice(0, 20)
-            );
-          }
-          if (Array.isArray(s.imageGenPromptScripts)) {
-            setWfSavedScripts(sanitizeSavedPromptScripts(s.imageGenPromptScripts));
-          }
-
-          const hasIncomingBatch = Boolean(seededBatchImages && seededBatchImages.length > 0);
-          const session = s.imageGenSession
-            ? sanitizeImageGenSessionSnapshot(s.imageGenSession)
-            : null;
-
-          if (session && !pendingPromptDraft) {
-            setPrompt(session.prompt);
-            setNegativePrompt(session.negativePrompt);
-            setSelectedStyleIds(session.selectedStyleIds);
-            setStyleIntensity(session.styleIntensity);
-            setActiveQuickEditId(session.activeQuickEditId);
-            setActiveFamousPresetId(session.activeFamousPresetId);
-            setWidth(session.width);
-            setHeight(session.height);
-            setSteps(session.steps);
-            setCfgScale(session.cfgScale);
-            setSampler(session.sampler);
-            setScheduler(session.scheduler);
-            setSeed(session.seed);
-            setDenoisingStrength(session.denoisingStrength);
-            setBatchCount(session.batchCount);
-
-            if (!seededInitImage && !hasIncomingBatch) {
-              setStudioWorkMode(session.studioWorkMode);
-              setMode(session.mode);
-              setImg2imgSubMode(session.img2imgSubMode);
-              setImg2imgInputMode(session.img2imgInputMode);
-              if (session.initImageDataUrl) {
-                setInitImageDataUrl(session.initImageDataUrl);
-                void measureDataUrlDimensions(session.initImageDataUrl).then((dims) => {
-                  if (!cancelled && dims.width && dims.height) {
-                    setSourceNaturalSize({ width: dims.width, height: dims.height });
-                    const ratioLabel = mapDimensionsToGeminiAspectRatio(dims.width, dims.height);
-                    setMatchedInputLabel(`${dims.width}×${dims.height} (${ratioLabel})`);
-                  }
-                });
-              }
-              setWfBriefPrompt(session.wfBriefPrompt);
-              setWfConsistencyMode(session.wfConsistencyMode);
-              if (session.wfReferenceDataUrl) {
-                setWfReferenceDataUrl(session.wfReferenceDataUrl);
-              }
-            }
-
-            if (session.extraReferences.length > 0) {
-              setExtraReferences(
-                session.extraReferences.map((r) => ({
-                  id: r.id,
-                  label: r.label,
-                  dataUrl: r.dataUrl,
-                  filename: r.label,
-                }))
-              );
-            }
-            if (!hasIncomingBatch && session.batchQueue.length > 0) {
-              setBatchQueue(
-                session.batchQueue.map((b) => ({
-                  id: b.id,
-                  filename: b.filename,
-                  sourceDataUrl: b.sourceDataUrl,
-                  sourceWidth: b.width,
-                  sourceHeight: b.height,
-                  status: 'pending' as const,
-                }))
-              );
-            }
-            if (session.history.length > 0) {
-              setHistory(
-                session.history.map((h) => ({
-                  id: h.id,
-                  dataUrl: h.dataUrl,
-                  width: h.width,
-                  height: h.height,
-                  seed: h.seed,
-                  prompt: h.prompt,
-                  negativePrompt: h.negativePrompt,
-                  model: h.model || settings.model,
-                  backend: (h.backend as ImageGenBackendType) || settings.backend,
-                  steps: h.steps,
-                  cfgScale: h.cfgScale,
-                  sampler: h.sampler,
-                  mode: session.mode,
-                  durationMs: 0,
-                  createdAt: h.createdAt,
-                  ...(h.sourceInitDataUrl ? { sourceInitDataUrl: h.sourceInitDataUrl } : {}),
-                }))
-              );
-              setSelectedArtifactId(session.selectedArtifactId);
-            }
-          } else if (s.imageGenDraft && !pendingPromptDraft && !prompt.trim()) {
-            const draft = sanitizeImageGenDraftSnapshot(s.imageGenDraft);
-            if (draft) {
-              setMode(draft.mode);
-              setImg2imgSubMode(draft.img2imgSubMode);
-              setPrompt(draft.prompt);
-              setNegativePrompt(draft.negativePrompt);
-              setWidth(draft.width);
-              setHeight(draft.height);
-              setSteps(draft.steps);
-              setCfgScale(draft.cfgScale);
-              setSampler(draft.sampler);
-              setScheduler(draft.scheduler);
-              setDenoisingStrength(draft.denoisingStrength);
-              setBatchCount(draft.batchCount);
-            }
-          }
-        }
-        hasHydratedDraftRef.current = true;
-      })
-      .catch(() => {
-        if (!cancelled) {
-          hasHydratedDraftRef.current = true;
-        }
+  const measureDataUrlDimensions = useCallback(
+    (dataUrl: string): Promise<{ width?: number; height?: number }> => {
+      if (!dataUrl || typeof window === 'undefined') {
+        return Promise.resolve({});
+      }
+      return new Promise((resolve) => {
+        const img = new window.Image();
+        img.onload = () => {
+          resolve({
+            width: img.naturalWidth > 0 ? img.naturalWidth : undefined,
+            height: img.naturalHeight > 0 ? img.naturalHeight : undefined,
+          });
+        };
+        img.onerror = () => resolve({});
+        img.src = dataUrl;
       });
+    },
+    []
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!hasHydratedDraftRef.current) return;
-    const draftSnapshot = sanitizeImageGenDraftSnapshot({
-      mode,
-      img2imgSubMode,
-      prompt,
-      negativePrompt,
-      width,
-      height,
-      steps,
-      cfgScale,
-      sampler,
-      scheduler,
-      denoisingStrength,
-      batchCount,
-      updatedAt: Date.now(),
-    });
-    if (draftSnapshot) {
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenDraft, draftSnapshot, 350, 900);
-    }
-
-    const sessionSnapshot = sanitizeImageGenSessionSnapshot({
-      studioWorkMode,
-      mode,
-      img2imgSubMode,
-      img2imgInputMode,
-      prompt,
-      negativePrompt,
-      selectedStyleIds,
-      styleIntensity,
-      activeQuickEditId,
-      activeFamousPresetId,
-      width,
-      height,
-      steps,
-      cfgScale,
-      sampler,
-      scheduler,
-      seed,
-      denoisingStrength,
-      batchCount,
-      initImageDataUrl: resolvePersistableUrl(initImageDataUrl, 'init-reference.png'),
-      extraReferences: extraReferences
-        .slice(0, 6)
-        .map((r) => ({
-          id: r.id,
-          dataUrl: resolvePersistableUrl(r.dataUrl, r.filename || `${r.label}.png`, r.id),
-          label: r.label,
-          role: r.label,
-        }))
-        .filter((r) => Boolean(r.dataUrl)),
-      batchQueue: batchQueue
-        .slice(0, 40)
-        .map((b) => ({
-          id: b.id,
-          filename: b.filename,
-          sourceDataUrl: resolvePersistableUrl(b.sourceDataUrl, b.filename, b.id),
-          width: b.sourceWidth,
-          height: b.sourceHeight,
-        }))
-        .filter((b) => Boolean(b.sourceDataUrl)),
-      wfBriefPrompt,
-      wfConsistencyMode,
-      wfReferenceDataUrl: resolvePersistableUrl(wfReferenceDataUrl, 'workflow-reference.png'),
-      history: history
-        .slice(0, 10)
-        .map((h) => ({
-          id: h.id,
-          dataUrl: resolvePersistableUrl(h.dataUrl, `${h.id}.png`, h.id),
-          prompt: h.rawPrompt || h.prompt,
-          negativePrompt: h.negativePrompt,
-          backend: h.backend,
-          model: h.model,
-          width: h.width,
-          height: h.height,
-          seed: h.seed,
-          steps: h.steps,
-          cfgScale: h.cfgScale,
-          sampler: h.sampler,
-          createdAt: h.createdAt,
-          filename: `${h.id}.png`,
-          ...(h.sourceInitDataUrl
-            ? {
-                sourceInitDataUrl: resolvePersistableUrl(
-                  h.sourceInitDataUrl,
-                  `${h.id}-source.png`
-                ),
-              }
-            : {}),
-        }))
-        .filter((h) => Boolean(h.dataUrl)),
-      selectedArtifactId,
-      updatedAt: Date.now(),
-    });
-
-    if (sessionSnapshot) {
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenSession, sessionSnapshot, 350, 900);
-    }
-  }, [
+  useImageGenSessionPersistence({
+    settings,
+    pendingPromptDraft,
+    seededInitImage,
+    seededBatchImages,
     studioWorkMode,
     mode,
     img2imgSubMode,
@@ -761,8 +601,42 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     history,
     selectedArtifactId,
     sessionPersistVersion,
+    hasHydratedDraftRef,
     resolvePersistableUrl,
-  ]);
+    measureDataUrlDimensions,
+    setUiMode,
+    setPromptHistory,
+    setWfSavedScripts,
+    setPrompt,
+    setNegativePrompt,
+    setSelectedStyleIds,
+    setStyleIntensity,
+    setActiveQuickEditId,
+    setActiveFamousPresetId,
+    setWidth,
+    setHeight,
+    setSteps,
+    setCfgScale,
+    setSampler,
+    setScheduler,
+    setSeed,
+    setDenoisingStrength,
+    setBatchCount,
+    setStudioWorkMode,
+    setMode,
+    setImg2imgSubMode,
+    setImg2imgInputMode,
+    setInitImageDataUrl,
+    setSourceNaturalSize,
+    setMatchedInputLabel,
+    setWfBriefPrompt,
+    setWfConsistencyMode,
+    setWfReferenceDataUrl,
+    setExtraReferences,
+    setBatchQueue,
+    setHistory,
+    setSelectedArtifactId,
+  });
 
   useEffect(() => {
     queuedJobsRef.current = queuedJobs;
@@ -811,25 +685,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     onClearSeededBatchRef.current = onClearSeededBatch;
   }, [onClearSeededBatch]);
 
-  const measureDataUrlDimensions = useCallback(
-    (dataUrl: string): Promise<{ width?: number; height?: number }> => {
-      if (!dataUrl || typeof window === 'undefined') {
-        return Promise.resolve({});
-      }
-      return new Promise((resolve) => {
-        const img = new window.Image();
-        img.onload = () => {
-          resolve({
-            width: img.naturalWidth > 0 ? img.naturalWidth : undefined,
-            height: img.naturalHeight > 0 ? img.naturalHeight : undefined,
-          });
-        };
-        img.onerror = () => resolve({});
-        img.src = dataUrl;
-      });
-    },
-    []
-  );
+
 
   const autoMatchImageDimensions = useCallback((dataUrl: string) => {
     if (!dataUrl || typeof window === 'undefined') return;
@@ -868,220 +724,63 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     };
   }, []);
 
-  const onClearPendingDraftRef = useRef(onClearPendingPromptDraft);
-  useEffect(() => {
-    onClearPendingDraftRef.current = onClearPendingPromptDraft;
-  }, [onClearPendingPromptDraft]);
-
-  useEffect(() => {
-    if (!pendingPromptDraft) return;
-    const draft = pendingPromptDraft;
-    onClearPendingDraftRef.current?.();
-
-    // Multi-stage AI workflow automation requested by the AI Assistant
-    if (draft.workflowBrief && draft.workflowBrief.trim()) {
-      const briefText = draft.workflowBrief.trim();
-      setStudioWorkMode('workflow');
-      setWfInputMode('brief');
-      setWfBriefPrompt(briefText);
-      setWfError(null);
-      setWfIsPlanning(true);
-      setWfPlanningStatus('Compiling automated workflow stages...');
-      void (async () => {
-        try {
-          const nextPlan = await planGalleryWorkflowWithLlm(llmSettings, briefText, {
-            consistencyMode: draft.initImageDataUrl ? 'reference-edit' : wfConsistencyMode,
-            hasReferenceImage: Boolean(draft.initImageDataUrl || wfReferenceDataUrl),
-            onStatus: setWfPlanningStatus,
-          });
-          if (draft.initImageDataUrl) {
-            setWfReferenceDataUrl(draft.initImageDataUrl);
-          }
-          const expandedItems = expandWorkflowPlanToItems(nextPlan);
-          setWfConsistencyMode(nextPlan.consistencyMode);
-          setWfPlan(nextPlan);
-          setWfAnchorOutputDataUrl('');
-          setWfItems(expandedItems);
-          onNotify?.(
-            `Compiled ${nextPlan.totalTargetImages}-image workflow across ${nextPlan.stages.length} stages`
-          );
-          const localNotReady =
-            !isOnlineImageGenBackend(settings.backend) && connectionState.status !== 'ok';
-          const autoStartSkippedOffline = Boolean(draft.workflowAutoStart && localNotReady);
-          draft.onWorkflowComplete?.({
-            ok: true,
-            stageCount: nextPlan.stages.length,
-            totalImages: nextPlan.totalTargetImages,
-            autoStartSkippedOffline,
-          });
-          if (draft.workflowAutoStart && expandedItems.length > 0 && !localNotReady) {
-            setTimeout(() => {
-              void executeWorkflowQueue(expandedItems, nextPlan);
-            }, 60);
-          } else if (autoStartSkippedOffline) {
-            setWfError(
-              'Workflow compiled and staged. Connect your local backend (or switch to Online Gemini in Engine & Model) to start rendering.'
-            );
-          }
-        } catch (err: any) {
-          const errText = err?.message || 'Failed to compile workflow brief.';
-          setWfError(errText);
-          draft.onWorkflowComplete?.({ ok: false, error: errText });
-        } finally {
-          setWfIsPlanning(false);
-          setWfPlanningStatus('');
-        }
-      })();
-      return;
-    }
-
-    promptUndoSnapshotRef.current = {
-      prompt,
-      negativePrompt,
-      styleIds: [...selectedStyleIds],
-      intensity: styleIntensity,
-      width,
-      height,
-    };
-    setStudioWorkMode('single');
-    setPrompt(draft.prompt);
-    const nextNeg = draft.negativePrompt !== undefined ? draft.negativePrompt : negativePrompt;
-    if (draft.negativePrompt !== undefined) {
-      setNegativePrompt(draft.negativePrompt);
-    }
-    const nextStyleIds = draft.styleIds ? [...draft.styleIds] : selectedStyleIds;
-    if (draft.styleIds) {
-      setSelectedStyleIds(draft.styleIds);
-    }
-    const nextIntensity = draft.intensity || styleIntensity;
-    if (draft.intensity) {
-      setStyleIntensity(draft.intensity);
-    }
-    let nextW = width;
-    let nextH = height;
-    if (draft.aspectRatio) {
-      const dims = getDimensionsForAspectRatio(draft.aspectRatio);
-      nextW = dims.width;
-      nextH = dims.height;
-      setWidth(dims.width);
-      setHeight(dims.height);
-    }
-    const nextMode: ImageGenGenerationMode = draft.initImageDataUrl
-      ? 'img2img'
-      : draft.mode || mode;
-    if (draft.initImageDataUrl) {
-      setInitImageDataUrl(draft.initImageDataUrl);
-      setMode('img2img');
-    } else if (draft.mode) {
-      setMode(draft.mode);
-    }
-    setPromptDirectorError(null);
-    setPromptDirectorNotice({
-      sourceLabel: draft.sourceLabel,
-      rationale:
-        draft.rationale ||
-        'Loaded crafted prompt and visual styles from Chat & Guide.',
-    });
-    onNotify?.(`Applied prompt from ${draft.sourceLabel}`);
-
-    if (draft.autoRun) {
-      if (isGenerating) {
-        draft.onAutomationComplete?.({
-          ok: false,
-          error: 'AI Image Gen is already busy running another generation.',
-        });
-        return;
-      }
-      const effectivePrompt = composeStyledPrompt(draft.prompt, nextStyleIds, nextIntensity);
-      const effectiveNegative = composeStyledNegativePrompt(nextNeg, nextStyleIds);
-      const isOnlineBackend = isOnlineImageGenBackend(settings.backend);
-      const reqParams: ImageGenRequestParams = {
-        mode: nextMode,
-        img2imgSubMode: 'standard',
-        prompt: effectivePrompt,
-        negativePrompt: effectiveNegative,
-        width: nextW,
-        height: nextH,
-        steps,
-        cfgScale,
-        sampler,
-        scheduler,
-        seed: -1,
-        batchCount: 1,
-        denoisingStrength,
-        initImageDataUrl: nextMode === 'img2img' ? draft.initImageDataUrl || initImageDataUrl : undefined,
-        aspectRatio: isOnlineBackend ? mapDimensionsToGeminiAspectRatio(nextW, nextH) : undefined,
-        imageSize: isOnlineBackend
-          ? selectGeminiTierForDimensions(nextW, nextH, settings.geminiImageSize || '1K')
-          : undefined,
-      };
-
-      setGenError(null);
-      setIsGenerating(true);
-      setGenStatus('Running automated task from AI Assistant...');
-      setGenProgress(0.08);
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      void (async () => {
-        try {
-          const results = await generateImagesWithLocalBackend(settings, reqParams, {
-            signal: controller.signal,
-            onStatus: setGenStatus,
-            onProgress: setGenProgress,
-            comfyCapabilities,
-          });
-          const decoratedResults: GeneratedImageArtifact[] = results.map((artifact) => ({
-            ...artifact,
-            rawPrompt: draft.prompt,
-            appliedStyleIds: nextStyleIds.length > 0 ? [...nextStyleIds] : undefined,
-            appliedStyleIntensity: nextStyleIds.length > 0 ? nextIntensity : undefined,
-          }));
-          recordPromptHistory(
-            draft.prompt,
-            effectiveNegative,
-            nextStyleIds,
-            nextIntensity,
-            decoratedResults[0]?.seed ?? reqParams.seed,
-            reqParams.mode
-          );
-          setHistory((prev) => [...decoratedResults, ...prev]);
-          setSelectedArtifactId(decoratedResults[0].id);
-          setStageViewMode('output');
-          setGenStatus('');
-          setGenProgress(1);
-          onNotify?.(
-            `Assistant generated ${decoratedResults.length} image${decoratedResults.length === 1 ? '' : 's'}`
-          );
-          draft.onAutomationComplete?.({
-            ok: true,
-            artifacts: decoratedResults.map((a) => ({
-              id: a.id,
-              dataUrl: a.dataUrl,
-              width: a.width,
-              height: a.height,
-              seed: a.seed,
-              prompt: a.rawPrompt || a.prompt,
-              model: a.model,
-              durationMs: a.durationMs,
-            })),
-          });
-        } catch (err: any) {
-          const msg =
-            err?.name === 'AbortError'
-              ? 'Generation cancelled.'
-              : err?.message || 'Image generation failed.';
-          setGenError(msg);
-          draft.onAutomationComplete?.({ ok: false, error: msg });
-        } finally {
-          abortRef.current = null;
-          setIsGenerating(false);
-        }
-      })();
-    }
-    // Only trigger when a new draft ID arrives
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingPromptDraft?.id]);
+  useImageGenPendingDraft({
+    pendingPromptDraft,
+    onClearPendingPromptDraft,
+    llmSettings,
+    settings,
+    comfyCapabilities,
+    connectionStatus: connectionState.status,
+    wfConsistencyMode,
+    wfReferenceDataUrl,
+    prompt,
+    negativePrompt,
+    selectedStyleIds,
+    styleIntensity,
+    width,
+    height,
+    mode,
+    steps,
+    cfgScale,
+    sampler,
+    scheduler,
+    denoisingStrength,
+    initImageDataUrl,
+    isGenerating,
+    promptUndoSnapshotRef,
+    abortRef,
+    setStudioWorkMode,
+    setWfInputMode,
+    setWfBriefPrompt,
+    setWfError,
+    setWfIsPlanning,
+    setWfPlanningStatus,
+    setWfReferenceDataUrl,
+    setWfConsistencyMode,
+    setWfPlan,
+    setWfAnchorOutputDataUrl,
+    setWfItems,
+    executeWorkflowQueue,
+    setPrompt,
+    setNegativePrompt,
+    setSelectedStyleIds,
+    setStyleIntensity,
+    setWidth,
+    setHeight,
+    setInitImageDataUrl,
+    setMode,
+    setPromptDirectorError,
+    setPromptDirectorNotice,
+    setGenError,
+    setIsGenerating,
+    setGenStatus,
+    setGenProgress,
+    setHistory,
+    setSelectedArtifactId,
+    setStageViewMode,
+    recordPromptHistory: (...args) => recordPromptHistory(...args),
+    onNotify,
+  });
 
   useEffect(() => {
     if (!seededInitImage) return;
@@ -1165,534 +864,44 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     };
   }, [seededBatchImages, measureDataUrlDimensions, onNotify]);
 
-  const updateSettings = useCallback((next: ImageGenEndpointSettings) => {
-    const saved = saveImageGenSettings(next);
-    setSettings(saved);
-  }, []);
-
-  const applyRecommendedSettings = useCallback(
-    (
-      targetSettings: ImageGenEndpointSettings,
-      samplersOverride?: string[],
-      capsOverride?: Partial<ComfyServerCapabilities> | null,
-      schedulersOverride?: string[]
-    ) => {
-      const resolvedCaps = capsOverride === undefined ? comfyCapabilities : capsOverride;
-      const resolvedSchedulers =
-        schedulersOverride ??
-        (resolvedCaps?.schedulers?.length ? resolvedCaps.schedulers : availableSchedulers);
-      const profile = resolveRecommendedModelSettings({
-        backend: targetSettings.backend,
-        model: targetSettings.model,
-        comfyPipeline: targetSettings.comfyPipeline,
-        availableSamplers: samplersOverride ?? availableSamplers,
-        availableSchedulers: resolvedSchedulers,
-        comfyCapabilities: resolvedCaps,
-      });
-      setSteps(profile.steps);
-      setCfgScale(profile.cfgScale);
-      setSampler(profile.sampler);
-      setScheduler(profile.scheduler);
-      setDenoisingStrength(profile.denoisingStrength);
-      setWidth((prevW) =>
-        mode === 'txt2img' &&
-        ((prevW === 512 && profile.recommendedWidth === 1024) ||
-          (prevW === 1024 && profile.recommendedWidth === 512))
-          ? profile.recommendedWidth
-          : prevW
-      );
-      setHeight((prevH) =>
-        mode === 'txt2img' &&
-        ((prevH === 512 && profile.recommendedHeight === 1024) ||
-          (prevH === 1024 && profile.recommendedHeight === 512))
-          ? profile.recommendedHeight
-          : prevH
-      );
-      setIsAutoTuned(true);
-      return profile;
-    },
-    [availableSamplers, availableSchedulers, comfyCapabilities, mode]
-  );
-
-  const applyModelSelectionWithAutoTuning = useCallback(
-    (nextModel: string, baseSettings: ImageGenEndpointSettings = settings) => {
-      const provisionalProfile = resolveRecommendedModelSettings({
-        backend: baseSettings.backend,
-        model: nextModel,
-        comfyPipeline: baseSettings.comfyPipeline,
-        availableSamplers,
-        availableSchedulers,
-        comfyCapabilities,
-      });
-      let nextSettings: ImageGenEndpointSettings = {
-        ...baseSettings,
-        model: nextModel,
-      };
-      if (
-        baseSettings.backend === 'comfyui' &&
-        baseSettings.comfyPipeline !== 'custom-json' &&
-        provisionalProfile.isExplicitMatch &&
-        provisionalProfile.comfyPipeline
-      ) {
-        const pipe = provisionalProfile.comfyPipeline;
-        nextSettings = {
-          ...nextSettings,
-          comfyPipeline: baseSettings.comfyPipeline === 'auto' ? 'auto' : pipe,
-          ...(comfyCapabilities && (pipe === 'qwen-image' || pipe === 'flux-unet')
-            ? {
-                comfyClipModel: pickBestClipForPipeline(
-                  pipe,
-                  comfyCapabilities.clipModels,
-                  baseSettings.comfyClipModel
-                ),
-                comfyVaeModel: pickBestVaeForPipeline(
-                  pipe,
-                  comfyCapabilities.vaeModels,
-                  baseSettings.comfyVaeModel
-                ),
-              }
-            : {}),
-        };
-      }
-      updateSettings(nextSettings);
-      return applyRecommendedSettings(nextSettings);
-    },
-    [
-      applyRecommendedSettings,
-      availableSamplers,
-      availableSchedulers,
-      comfyCapabilities,
-      settings,
-      updateSettings,
-    ]
-  );
-
-  const handleSelectBackend = (backend: ImageGenBackendType) => {
-    const preset = IMAGE_GEN_BACKEND_PRESETS.find((p) => p.backend === backend);
-    const defaultUrl = getDefaultBaseUrlForBackend(backend);
-    const prevWasDefault = IMAGE_GEN_BACKEND_PRESETS.some(
-      (p) => normalizeImageGenBaseUrl(p.baseUrl, p.backend) === settings.baseUrl
-    );
-
-    const nextSettings: ImageGenEndpointSettings = {
-      ...settings,
-      backend,
-      baseUrl:
-        backend === 'gemini'
-          ? ''
-          : prevWasDefault || !settings.baseUrl
-            ? defaultUrl
-            : settings.baseUrl,
-      customEndpointPath:
-        preset?.customEndpointPath || settings.customEndpointPath || '/generate',
-      model:
-        backend === 'gemini'
-          ? ONLINE_GEMINI_IMAGE_MODELS.some((m) => m.id === settings.model)
-            ? settings.model
-            : DEFAULT_ONLINE_GEMINI_IMAGE_MODEL
-          : preset?.suggestedModel ?? settings.model,
-      geminiImageSize: settings.geminiImageSize || '1K',
-    };
-
-    updateSettings(nextSettings);
-    setConnectionState({ status: 'idle', message: '' });
-    setDiscoveredModels([]);
-    const samplersForBackend = DEFAULT_SAMPLERS_BY_BACKEND[backend];
-    const schedulersForBackend = DEFAULT_SCHEDULERS_BY_BACKEND[backend];
-    setAvailableSamplers(samplersForBackend);
-    setAvailableSchedulers(schedulersForBackend);
-    applyRecommendedSettings(
-      nextSettings,
-      samplersForBackend,
-      backend === 'comfyui' ? comfyCapabilities : null,
-      schedulersForBackend
-    );
-    if (backend === 'gemini') {
-      setOnlineConfigured(null);
-      void discoverImageGenModels(nextSettings).then((res) => {
-        setOnlineConfigured(res.ok);
-      });
-    }
-  };
-
-  const handleConnectAndLoadModels = async () => {
-    if (isProbing) return;
-    setIsProbing(true);
-    setConnectionState({ status: 'idle', message: '' });
-
-    const normalizedUrl = normalizeImageGenBaseUrl(settings.baseUrl, settings.backend);
-    const normalizedSettings: ImageGenEndpointSettings = {
-      ...settings,
-      baseUrl: normalizedUrl,
-      customEndpointPath:
-        settings.backend === 'custom-rest'
-          ? sanitizeCustomEndpointPath(settings.customEndpointPath)
-          : settings.customEndpointPath,
-    };
-    updateSettings(normalizedSettings);
-
-    const res = await discoverImageGenModels(normalizedSettings);
-    setIsProbing(false);
-
-    if (!res.ok) {
-      setConnectionState({
-        status: 'error',
-        message: res.error || 'Could not reach the image generation endpoint.',
-        transport: res.resolvedTransport,
-      });
-      return;
-    }
-
-    setDiscoveredModels(res.models);
-    if (res.comfyCapabilities) {
-      setComfyCapabilities(res.comfyCapabilities);
-    }
-    const nextSamplers = res.samplers.length > 0 ? res.samplers : availableSamplers;
-    if (res.samplers.length > 0) {
-      setAvailableSamplers(res.samplers);
-    }
-    const nextSchedulers =
-      res.schedulers && res.schedulers.length > 0 ? res.schedulers : availableSchedulers;
-    if (res.schedulers && res.schedulers.length > 0) {
-      setAvailableSchedulers(res.schedulers);
-    }
-
-    const firstModelId = res.models[0]?.id;
-    const nextModel =
-      firstModelId &&
-      (!normalizedSettings.model.trim() ||
-        !res.models.some((m) => m.id === normalizedSettings.model))
-        ? firstModelId
-        : normalizedSettings.model;
-
-    let finalSettings = normalizedSettings;
-    if (settings.backend === 'comfyui' && res.comfyCapabilities) {
-      const caps = res.comfyCapabilities;
-      const effectivePipe =
-        normalizedSettings.comfyPipeline === 'qwen-image' ||
-        normalizedSettings.comfyPipeline === 'flux-unet' ||
-        normalizedSettings.comfyPipeline === 'checkpoint'
-          ? normalizedSettings.comfyPipeline
-          : detectComfyPipelineFromModel(nextModel, caps);
-      const bestClip =
-        effectivePipe === 'qwen-image' || effectivePipe === 'flux-unet'
-          ? pickBestClipForPipeline(effectivePipe, caps.clipModels, normalizedSettings.comfyClipModel)
-          : normalizedSettings.comfyClipModel;
-      const bestVae =
-        effectivePipe === 'qwen-image' || effectivePipe === 'flux-unet'
-          ? pickBestVaeForPipeline(effectivePipe, caps.vaeModels, normalizedSettings.comfyVaeModel)
-          : normalizedSettings.comfyVaeModel;
-      finalSettings = {
-        ...normalizedSettings,
-        model: nextModel,
-        comfyClipModel: bestClip,
-        comfyVaeModel: bestVae,
-      };
-      updateSettings(finalSettings);
-    } else if (nextModel !== normalizedSettings.model) {
-      finalSettings = { ...normalizedSettings, model: nextModel };
-      updateSettings(finalSettings);
-    }
-
-    applyRecommendedSettings(
-      finalSettings,
-      nextSamplers,
-      res.comfyCapabilities ?? comfyCapabilities,
-      nextSchedulers
-    );
-
-    const viaLabel =
-      res.resolvedTransport === 'browser-direct' ? 'Browser Direct (Offline)' : 'Server Proxy';
-    const capBits: string[] = [];
-    if (res.models.length > 0) {
-      capBits.push(`${res.models.length} model${res.models.length === 1 ? '' : 's'}`);
-    }
-    if (res.comfyCapabilities?.qwenEditNode) {
-      capBits.push('Qwen Edit Ready');
-    }
-    const msg =
-      capBits.length > 0
-        ? `Connected via ${viaLabel} · ${capBits.join(' · ')}`
-        : `Connected via ${viaLabel} · Ready`;
-
-    setConnectionState({
-      status: 'ok',
-      message: msg,
-      transport: res.resolvedTransport,
-    });
-    onNotify?.(msg);
-  };
-
-  const handleResetEndpointDefaults = () => {
-    setDiscoveredModels([]);
-    setComfyCapabilities(null);
-    setConnectionState({ status: 'idle', message: '' });
-    const defaultSamplers = DEFAULT_SAMPLERS_BY_BACKEND[DEFAULT_IMAGE_GEN_SETTINGS.backend];
-    const defaultSchedulers = DEFAULT_SCHEDULERS_BY_BACKEND[DEFAULT_IMAGE_GEN_SETTINGS.backend];
-    setAvailableSamplers(defaultSamplers);
-    setAvailableSchedulers(defaultSchedulers);
-    updateSettings({ ...DEFAULT_IMAGE_GEN_SETTINGS });
-    applyRecommendedSettings(
-      { ...DEFAULT_IMAGE_GEN_SETTINGS },
-      defaultSamplers,
-      null,
-      defaultSchedulers
-    );
-  };
-
-  const handleSelectAspectPreset = (presetWidth: number, presetHeight: number) => {
-    if (mode === 'img2img') {
-      setImg2imgResolutionMode('custom');
-    }
-    setActiveFamousPresetId(null);
-    setWidth(presetWidth);
-    setHeight(presetHeight);
-  };
-
-  const handleSelectFamousAspectPreset = (preset: FamousAspectPreset) => {
-    if (mode === 'img2img') {
-      setImg2imgResolutionMode('custom');
-    }
-    setActiveFamousPresetId(preset.id);
-    setWidth(preset.genWidth);
-    setHeight(preset.genHeight);
-  };
-
-  const handleSwapDimensions = () => {
-    setActiveFamousPresetId(null);
-    setWidth(height);
-    setHeight(width);
-  };
-
-  const readInitImageFile = useCallback(
-    (file: File) => {
-      if (!file.type.startsWith('image/')) {
-        setGenError('Please upload an image file (PNG, JPG, WebP) for AI Edit.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setInitImageDataUrl(reader.result);
-          setMode('img2img');
-          setImg2imgInputMode('single');
-          setGenError(null);
-          autoMatchImageDimensions(reader.result);
-        }
-      };
-      reader.readAsDataURL(file);
-    },
-    [autoMatchImageDimensions]
-  );
-
-  const readBatchImageFiles = useCallback(
-    async (fileList: FileList | File[]) => {
-      const files = Array.from(fileList).filter(
-        (file) =>
-          file.type.startsWith('image/') ||
-          /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name)
-      );
-      if (files.length === 0) {
-        setGenError('Select one or more image files (PNG, JPG, WebP) to add to the Batch Queue.');
-        return;
-      }
-
-      const loaded = await Promise.all(
-        files.slice(0, MAX_BATCH_QUEUE_ITEMS).map(
-          (file) =>
-            new Promise<{
-              filename: string;
-              sourceDataUrl: string;
-              sourceWidth?: number;
-              sourceHeight?: number;
-            } | null>((resolve) => {
-              const reader = new FileReader();
-              reader.onload = async () => {
-                if (typeof reader.result !== 'string') {
-                  resolve(null);
-                  return;
-                }
-                const dims = await measureDataUrlDimensions(reader.result);
-                resolve({
-                  filename: file.name,
-                  sourceDataUrl: reader.result,
-                  sourceWidth: dims.width,
-                  sourceHeight: dims.height,
-                });
-              };
-              reader.onerror = () => resolve(null);
-              reader.readAsDataURL(file);
-            })
-        )
-      );
-
-      const valid = loaded.filter((item): item is NonNullable<typeof item> => item !== null);
-      if (valid.length === 0) {
-        setGenError('Could not read any selected image files for batch processing.');
-        return;
-      }
-
-      setMode('img2img');
-      setImg2imgInputMode('batch');
-      setGenError(null);
-      setBatchQueue((prev) => appendBatchQueueItems(prev, valid, MAX_BATCH_QUEUE_ITEMS));
-      onNotify?.(`Added ${valid.length} image${valid.length === 1 ? '' : 's'} to Batch Queue.`);
-    },
-    [measureDataUrlDimensions, onNotify]
-  );
-
-  const readExtraReferenceFiles = useCallback(
-    async (fileList: FileList | File[]) => {
-      const files = Array.from(fileList).filter(
-        (file) =>
-          file.type.startsWith('image/') ||
-          /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name)
-      );
-      if (files.length === 0) {
-        setGenError('Select image files (PNG, JPG, WebP) for Additional References.');
-        return;
-      }
-
-      const remainingSlots = Math.max(0, MAX_EXTRA_REFERENCE_IMAGES - extraReferences.length);
-      if (remainingSlots === 0) {
-        setGenError(
-          `Maximum ${MAX_EXTRA_REFERENCE_IMAGES} additional references allowed (Images 2–5). Remove one to add another.`
-        );
-        return;
-      }
-
-      const loaded = await Promise.all(
-        files.slice(0, remainingSlots).map(
-          (file) =>
-            new Promise<{ filename: string; dataUrl: string } | null>((resolve) => {
-              const reader = new FileReader();
-              reader.onload = () => {
-                if (typeof reader.result === 'string') {
-                  resolve({ filename: file.name, dataUrl: reader.result });
-                } else {
-                  resolve(null);
-                }
-              };
-              reader.onerror = () => resolve(null);
-              reader.readAsDataURL(file);
-            })
-        )
-      );
-
-      const valid = loaded.filter((item): item is NonNullable<typeof item> => item !== null);
-      if (valid.length === 0) return;
-
-      setGenError(null);
-      setExtraReferences((prev) => {
-        const next = [...prev];
-        const existingKeys = new Set(
-          prev.map((r) => `${r.dataUrl.length}::${r.dataUrl.slice(0, 96)}`)
-        );
-        for (const item of valid) {
-          if (next.length >= MAX_EXTRA_REFERENCE_IMAGES) break;
-          const sig = `${item.dataUrl.length}::${item.dataUrl.slice(0, 96)}`;
-          if (existingKeys.has(sig)) continue;
-          existingKeys.add(sig);
-          next.push({
-            id: `xref-${Date.now()}-${next.length}-${Math.random().toString(36).slice(2, 6)}`,
-            label: buildDefaultExtraReferenceRole(next.length),
-            dataUrl: item.dataUrl,
-            filename: item.filename,
-          });
-        }
-        return next;
-      });
-
-      onNotify?.(
-        `Added ${valid.length} swap reference image${valid.length === 1 ? '' : 's'} (Image ${
-          extraReferences.length + 2
-        }${valid.length > 1 ? `–${Math.min(5, extraReferences.length + 1 + valid.length)}` : ''}).`
-      );
-    },
-    [extraReferences.length, onNotify]
-  );
-
-  // Global Ctrl+V / Cmd+V paste image shortcut directly into Image-to-Image (Single or Batch)
-  useEffect(() => {
-    const handleGlobalPaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      const imageFiles: File[] = [];
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith('image/')) {
-          const file = item.getAsFile();
-          if (file) imageFiles.push(file);
-        }
-      }
-      if (imageFiles.length === 0) return;
-
-      e.preventDefault();
-      if (mode === 'img2img' && img2imgInputMode === 'batch') {
-        void readBatchImageFiles(imageFiles);
-      } else if (imageFiles.length > 1) {
-        void readBatchImageFiles(imageFiles);
-      } else {
-        readInitImageFile(imageFiles[0]);
-        onNotify?.('Pasted image from clipboard into AI Edit');
-      }
-    };
-    window.addEventListener('paste', handleGlobalPaste);
-    return () => window.removeEventListener('paste', handleGlobalPaste);
-  }, [readInitImageFile, readBatchImageFiles, mode, img2imgInputMode, onNotify]);
-
-  const handlePasteFromClipboardButton = async () => {
-    if (!navigator.clipboard?.read) {
-      onNotify?.('Press Ctrl+V (or Cmd+V) to paste an image directly.');
-      return;
-    }
-    try {
-      const items = await navigator.clipboard.read();
-      const pastedFiles: File[] = [];
-      for (const item of items) {
-        const imgType = item.types.find((t) => t.startsWith('image/'));
-        if (imgType) {
-          const blob = await item.getType(imgType);
-          pastedFiles.push(
-            new File([blob], `pasted-${Date.now()}-${pastedFiles.length + 1}.png`, {
-              type: imgType,
-            })
-          );
-        }
-      }
-      if (pastedFiles.length > 0) {
-        if (mode === 'img2img' && img2imgInputMode === 'batch') {
-          await readBatchImageFiles(pastedFiles);
-        } else {
-          readInitImageFile(pastedFiles[0]);
-          onNotify?.('Pasted image from clipboard into AI Edit');
-        }
-        return;
-      }
-      setGenError('No image found in clipboard. Copy an image first or press Ctrl+V.');
-    } catch {
-      onNotify?.('Press Ctrl+V (or Cmd+V) anywhere here to paste an image.');
-    }
-  };
-
-  const handleWorkflowFileUpload = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      const check = inspectComfyWorkflow(text);
-      updateSettings({
-        ...settings,
-        comfyPipeline: 'custom-json',
-        comfyWorkflowTemplate: text,
-      });
-      setShowComfyWorkflowEditor(true);
-      if (check.valid) {
-        onNotify?.(`Loaded "${file.name}" (${check.nodeCount} nodes auto-bound to UI)`);
-      } else {
-        setGenError(check.error || 'Could not parse workflow JSON.');
-      }
-    };
-    reader.readAsText(file);
-  };
+  const {
+    isProbing,
+    updateSettings,
+    applyRecommendedSettings,
+    applyModelSelectionWithAutoTuning,
+    handleSelectBackend,
+    handleConnectAndLoadModels,
+    handleResetEndpointDefaults,
+    handleSelectAspectPreset,
+    handleSelectFamousAspectPreset,
+    handleSwapDimensions,
+  } = useImageGenEngine({
+    settings,
+    setSettings,
+    comfyCapabilities,
+    setComfyCapabilities,
+    mode,
+    width,
+    height,
+    setWidth,
+    setHeight,
+    setSteps,
+    setCfgScale,
+    setSampler,
+    setScheduler,
+    setDenoisingStrength,
+    setIsAutoTuned,
+    setActiveFamousPresetId,
+    setImg2imgResolutionMode,
+    availableSamplers,
+    setAvailableSamplers,
+    availableSchedulers,
+    setAvailableSchedulers,
+    setDiscoveredModels,
+    setOnlineConfigured,
+    setConnectionState,
+    onNotify,
+  });
 
   const selectedStylePresets = getSelectedStylePresets(selectedStyleIds);
   const compiledPrompt = composeStyledPrompt(prompt, selectedStyleIds, styleIntensity);
@@ -1744,141 +953,42 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
 
   const activeChatLlmLabel = getActiveEngineDisplayName(llmSettings);
 
-  const applyDirectorSuggestion = (suggestion: {
-    prompt: string;
-    negativePrompt?: string;
-    styleIds?: string[];
-    intensity?: ImageGenStyleIntensity;
-    aspectRatio?: '1:1' | '4:3' | '3:4' | '16:9' | '9:16';
-    rationale?: string;
-    sourceLabel: string;
-  }) => {
-    promptUndoSnapshotRef.current = {
-      prompt,
-      negativePrompt,
-      styleIds: [...selectedStyleIds],
-      intensity: styleIntensity,
-      width,
-      height,
-    };
-    setPrompt(suggestion.prompt);
-    if (suggestion.negativePrompt) {
-      setNegativePrompt(suggestion.negativePrompt);
-    }
-    if (suggestion.styleIds && suggestion.styleIds.length > 0) {
-      setSelectedStyleIds(suggestion.styleIds);
-    }
-    if (suggestion.intensity) {
-      setStyleIntensity(suggestion.intensity);
-    }
-    if (suggestion.aspectRatio && mode === 'txt2img') {
-      const dims = getDimensionsForAspectRatio(suggestion.aspectRatio);
-      setWidth(dims.width);
-      setHeight(dims.height);
-    }
-    setPromptDirectorNotice({
-      sourceLabel: suggestion.sourceLabel,
-      rationale: suggestion.rationale || 'Upgraded prompt, lighting cues, and matched styles.',
-    });
-  };
-
-  const handleRunPromptArchitect = async (action: 'expand' | 'variations') => {
-    if (isEnhancingPrompt || isGenerating) return;
-    const primaryPreviewUrl =
-      mode === 'img2img'
-        ? initImageDataUrl || (img2imgInputMode === 'batch' ? batchQueue[0]?.sourceDataUrl || '' : '')
-        : '';
-    const effectiveAction =
-      action === 'expand' &&
-      mode === 'img2img' &&
-      (Boolean(primaryPreviewUrl) || extraReferences.length > 0)
-        ? 'img2img-brief'
-        : action;
-
-    setPromptDirectorError(null);
-    setIsEnhancingPrompt(true);
-    setPromptEnhanceStatus(`Connecting to ${activeChatLlmLabel}...`);
-
-    const controller = new AbortController();
-    promptAbortRef.current = controller;
-
-    try {
-      const resolvedPrimaryUrl = primaryPreviewUrl
-        ? primaryPreviewUrl.startsWith('data:')
-          ? primaryPreviewUrl
-          : await ensureImageDataUrlInBrowser(primaryPreviewUrl, 4096)
-        : undefined;
-      const resolvedExtraRefs =
-        mode === 'img2img' && extraReferences.length > 0
-          ? await Promise.all(
-              extraReferences.map(async (ref) => ({
-                ...ref,
-                dataUrl: ref.dataUrl.startsWith('data:')
-                  ? ref.dataUrl
-                  : await ensureImageDataUrlInBrowser(ref.dataUrl, 4096),
-              }))
-            )
-          : undefined;
-      const activeBackendMeta = IMAGE_GEN_BACKEND_PRESETS.find((b) => b.id === settings.backend);
-      const res = await runPromptArchitectWithLlm(llmSettings, {
-        action: effectiveAction,
-        seedPrompt: prompt,
-        negativePrompt,
-        selectedStyleIds,
-        intensity: styleIntensity,
-        mode,
-        targetBackendLabel: activeBackendMeta?.label || settings.backend,
-        initImageDataUrl: resolvedPrimaryUrl,
-        extraReferences: resolvedExtraRefs,
-        signal: controller.signal,
-        onStatus: setPromptEnhanceStatus,
-      });
-
-      if (effectiveAction === 'variations' && res.result.variations && res.result.variations.length > 0) {
-        setPromptVariations(res.result.variations);
-        onNotify?.(
-          `Generated ${res.result.variations.length} prompt concepts via ${res.sourceLabel}`
-        );
-      } else {
-        setPromptVariations([]);
-        applyDirectorSuggestion({
-          prompt: res.result.prompt,
-          negativePrompt: res.result.negativePrompt,
-          styleIds: res.result.styleIds,
-          intensity: res.result.intensity,
-          aspectRatio: res.result.aspectRatio,
-          rationale: res.result.rationale,
-          sourceLabel: res.sourceLabel,
-        });
-        onNotify?.(`Prompt supercharged by ${res.sourceLabel}`);
-      }
-    } catch (err: any) {
-      if (err?.name !== 'AbortError') {
-        setPromptDirectorError(
-          err?.message ||
-            'Could not reach your Chat LLM. Check AI Engines in the top bar or try again.'
-        );
-      }
-    } finally {
-      promptAbortRef.current = null;
-      setIsEnhancingPrompt(false);
-      setPromptEnhanceStatus('');
-    }
-  };
-
-  const handleUndoPromptEnhancement = () => {
-    const snap = promptUndoSnapshotRef.current;
-    if (!snap) return;
-    setPrompt(snap.prompt);
-    setNegativePrompt(snap.negativePrompt);
-    setSelectedStyleIds(snap.styleIds);
-    setStyleIntensity(snap.intensity);
-    setWidth(snap.width);
-    setHeight(snap.height);
-    promptUndoSnapshotRef.current = null;
-    setPromptDirectorNotice(null);
-    onNotify?.('Restored previous prompt.');
-  };
+  const {
+    applyDirectorSuggestion,
+    handleRunPromptArchitect,
+    handleUndoPromptEnhancement,
+  } = useImageGenPromptDirector({
+    llmSettings,
+    settings,
+    activeChatLlmLabel,
+    mode,
+    img2imgInputMode,
+    initImageDataUrl,
+    batchQueue,
+    extraReferences,
+    prompt,
+    negativePrompt,
+    selectedStyleIds,
+    styleIntensity,
+    width,
+    height,
+    isEnhancingPrompt,
+    isGenerating,
+    promptAbortRef,
+    promptUndoSnapshotRef,
+    setPrompt,
+    setNegativePrompt,
+    setSelectedStyleIds,
+    setStyleIntensity,
+    setWidth,
+    setHeight,
+    setIsEnhancingPrompt,
+    setPromptEnhanceStatus,
+    setPromptDirectorError,
+    setPromptDirectorNotice,
+    setPromptVariations,
+    onNotify,
+  });
 
   const buildSingleGenerateRequest = (): {
     reqParams: ImageGenRequestParams;
@@ -1887,144 +997,54 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     styleIntensityValue?: ImageGenStyleIntensity;
     isSingleCanvasEdit: boolean;
   } | null => {
-    if (!prompt.trim()) {
-      setGenError('Enter a prompt describing the image you want to generate.');
-      return null;
-    }
-    if (mode === 'img2img' && !initImageDataUrl) {
-      setGenError('Upload, drop, or Ctrl+V paste a reference image for AI Edit.');
-      return null;
-    }
-    const isPromptOnlyMode = uiMode === 'simple';
-    if (
-      !isPromptOnlyMode &&
-      mode === 'img2img' &&
-      img2imgInputMode === 'single' &&
-      img2imgSubMode === 'inpaint'
-    ) {
-      if (!inpaintMaskDataUrl) {
-        setGenError('Paint with Brush or draw a Box / Rect on the image canvas to create an Inpaint mask.');
-        setStageViewMode('editor');
-        return null;
-      }
-    }
-    if (
-      !isPromptOnlyMode &&
-      mode === 'img2img' &&
-      img2imgInputMode === 'single' &&
-      img2imgSubMode === 'outpaint'
-    ) {
-      if (!outpaintGeo?.hasExpansion || !outpaintCompositeDataUrl || !outpaintMaskDataUrl) {
-        setGenError('Expand at least one edge (Top, Bottom, Left, or Right) or click an Outpaint preset first.');
-        setStageViewMode('editor');
-        return null;
-      }
-    }
-
-    const effectivePrompt = isPromptOnlyMode
-      ? prompt.trim()
-      : compiledPrompt || prompt.trim();
-    const effectiveNegative = isPromptOnlyMode
-      ? ''
-      : compiledNegativePrompt || negativePrompt.trim();
-
-    const isSingleInpaint =
-      !isPromptOnlyMode &&
-      mode === 'img2img' &&
-      img2imgInputMode === 'single' &&
-      img2imgSubMode === 'inpaint';
-    const isSingleOutpaint =
-      !isPromptOnlyMode &&
-      mode === 'img2img' &&
-      img2imgInputMode === 'single' &&
-      img2imgSubMode === 'outpaint';
-
-    const resolvedDims = resolveImageGenTargetDimensions({
+    const built = buildSingleGenerateRequestPayload({
+      prompt,
+      negativePrompt,
+      compiledPrompt,
+      compiledNegativePrompt,
+      selectedStyleIds,
+      styleIntensity,
       mode,
-      img2imgInputMode: isPromptOnlyMode ? 'single' : img2imgInputMode,
-      img2imgSubMode: isPromptOnlyMode ? 'standard' : img2imgSubMode,
-      resolutionMode: isPromptOnlyMode ? 'original' : img2imgResolutionMode,
+      uiMode,
+      img2imgInputMode,
+      img2imgSubMode,
+      img2imgResolutionMode,
+      initImageDataUrl,
+      inpaintMaskDataUrl,
+      outpaintCompositeDataUrl,
+      outpaintMaskDataUrl,
+      outpaintGeo,
+      inpaintSettings,
+      outpaintFeather: outpaintSettings.feather,
       sourceNaturalSize,
-      outpaintTargetSize:
-        isSingleOutpaint && outpaintGeo
-          ? { width: outpaintGeo.targetWidth, height: outpaintGeo.targetHeight }
-          : null,
-      customWidth: width,
-      customHeight: height,
+      width,
+      height,
       enforceCustomExactPixels,
-    });
-    const effectiveInitUrl = isSingleOutpaint
-      ? outpaintCompositeDataUrl
-      : mode === 'img2img'
-        ? initImageDataUrl
-        : undefined;
-    const effectiveMaskUrl = isSingleOutpaint
-      ? outpaintMaskDataUrl
-      : isSingleInpaint
-        ? inpaintMaskDataUrl
-        : undefined;
-
-    const reqParams: ImageGenRequestParams = {
-      mode,
-      img2imgSubMode:
-        !isPromptOnlyMode && mode === 'img2img' && img2imgInputMode === 'single'
-          ? img2imgSubMode
-          : 'standard',
-      prompt: effectivePrompt,
-      negativePrompt: effectiveNegative,
-      width: resolvedDims.width,
-      height: resolvedDims.height,
-      preserveExactResolution: resolvedDims.preserveExactResolution,
-      targetPixelWidth: resolvedDims.targetPixelWidth,
-      targetPixelHeight: resolvedDims.targetPixelHeight,
       steps,
       cfgScale,
       sampler,
-      scheduler: isPromptOnlyMode ? activeModelProfile.scheduler : scheduler,
-      seed: isPromptOnlyMode ? -1 : seed,
-      batchCount: isPromptOnlyMode ? 1 : batchCount,
+      scheduler,
+      defaultScheduler: activeModelProfile.scheduler,
+      seed,
+      batchCount,
       denoisingStrength,
-      initImageDataUrl: effectiveInitUrl,
-      ...(effectiveMaskUrl ? { maskDataUrl: effectiveMaskUrl } : {}),
-      ...(isSingleInpaint
-        ? {
-            inpaintMaskBlur: inpaintSettings.maskBlur,
-            inpaintingFill: inpaintSettings.inpaintingFill,
-            inpaintFullRes: inpaintSettings.inpaintFullRes,
-            inpaintFullResPadding: inpaintSettings.inpaintFullResPadding,
-            inpaintInvertMask: inpaintSettings.invertMask,
-          }
-        : {}),
-      ...(isSingleOutpaint && outpaintGeo
-        ? {
-            inpaintMaskBlur: outpaintSettings.feather,
-            inpaintingFill: 0 as const,
-            outpaintPadding: outpaintGeo.padding,
-          }
-        : {}),
-      extraReferences:
-        mode === 'img2img' && extraReferences.length > 0 ? extraReferences : undefined,
-      aspectRatio: isOnlineBackend
-        ? mapDimensionsToGeminiAspectRatio(
-            resolvedDims.targetPixelWidth,
-            resolvedDims.targetPixelHeight
-          )
-        : undefined,
-      imageSize: isOnlineBackend
-        ? selectGeminiTierForDimensions(
-            resolvedDims.targetPixelWidth,
-            resolvedDims.targetPixelHeight,
-            settings.geminiImageSize || '1K'
-          )
-        : undefined,
-    };
-
+      extraReferences,
+      isOnlineBackend,
+      geminiImageSize: settings.geminiImageSize,
+    });
+    if (built.ok === false) {
+      setGenError(built.error);
+      if (built.focusEditor) {
+        setStageViewMode('editor');
+      }
+      return null;
+    }
     return {
-      reqParams,
-      rawPrompt: prompt.trim(),
-      styleIds: [...selectedStyleIds],
-      styleIntensityValue: selectedStyleIds.length > 0 ? styleIntensity : undefined,
-      isSingleCanvasEdit: isSingleInpaint || isSingleOutpaint,
+      reqParams: built.reqParams,
+      rawPrompt: built.rawPrompt,
+      styleIds: built.styleIds,
+      styleIntensityValue: built.styleIntensityValue,
+      isSingleCanvasEdit: built.isSingleCanvasEdit,
     };
   };
 
@@ -2191,663 +1211,63 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     abortRef.current?.abort();
   };
 
-  const batchSummary = summarizeBatchQueue(batchQueue);
-
-  const handleStartBatchProcess = async () => {
-    if (isGenerating || isRunningBatch) return;
-    if (!prompt.trim()) {
-      setGenError('Enter an edit prompt (e.g. click "Remove Watermark") before running the batch.');
-      return;
-    }
-    if (batchQueue.length === 0) {
-      setGenError('Add two or more images or choose a folder to run Batch Image Processing.');
-      return;
-    }
-
-    const hasPendingOrError = batchQueue.some(
-      (item) => item.status === 'pending' || item.status === 'error'
-    );
-    const itemsToProcess = hasPendingOrError
-      ? batchQueue
-      : resetAllBatchItemsToPending(batchQueue);
-
-    if (!hasPendingOrError) {
-      setBatchQueue(itemsToProcess);
-    }
-
-    setGenError(null);
-    setIsRunningBatch(true);
-    setBatchProgressText('Starting batch processing...');
-
-    const controller = new AbortController();
-    batchAbortRef.current = controller;
-
-    const effectivePrompt = compiledPrompt || prompt.trim();
-    const effectiveNegative = compiledNegativePrompt || negativePrompt.trim();
-
-    try {
-      const result = await runBatchImageProcessing({
-        items: itemsToProcess,
-        signal: controller.signal,
-        onStatus: setBatchProgressText,
-        onUpdateItems: (updater) => setBatchQueue((prev) => updater(prev)),
-        onItemSuccess: (artifact) => {
-          setHistory((prev) => [artifact, ...prev]);
-          setSelectedArtifactId(artifact.id);
-        },
-        processItem: async (item, itemIndex, signal) => {
-          const resolvedSourceDataUrl = item.sourceDataUrl.startsWith('data:')
-            ? item.sourceDataUrl
-            : await ensureImageDataUrlInBrowser(item.sourceDataUrl, 4096);
-          const resolvedExtraRefs =
-            extraReferences.length > 0
-              ? await Promise.all(
-                  extraReferences.map(async (ref) => ({
-                    ...ref,
-                    dataUrl: ref.dataUrl.startsWith('data:')
-                      ? ref.dataUrl
-                      : await ensureImageDataUrlInBrowser(ref.dataUrl, 4096),
-                  }))
-                )
-              : undefined;
-          const reqParams = buildBatchItemRequestParams({
-            item: { ...item, sourceDataUrl: resolvedSourceDataUrl },
-            prompt: effectivePrompt,
-            negativePrompt: effectiveNegative,
-            fallbackWidth: width,
-            fallbackHeight: height,
-            batchResolutionMode,
-            steps,
-            cfgScale,
-            sampler,
-            scheduler,
-            baseSeed: seed,
-            itemIndex,
-            denoisingStrength,
-            isOnlineBackend,
-            geminiImageSize: settings.geminiImageSize,
-            extraReferences: resolvedExtraRefs,
-          });
-
-          const outputs = await generateImagesWithLocalBackend(settings, reqParams, {
-            signal,
-            comfyCapabilities,
-          });
-          if (!outputs[0]) {
-            throw new Error(`No image returned for ${item.filename}`);
-          }
-          return {
-            ...outputs[0],
-            rawPrompt: prompt.trim(),
-            appliedStyleIds: selectedStyleIds.length > 0 ? [...selectedStyleIds] : undefined,
-            appliedStyleIntensity: selectedStyleIds.length > 0 ? styleIntensity : undefined,
-          };
-        },
-      });
-
-      if (result.cancelled) {
-        setGenError(
-          `Batch paused after ${result.processedCount} processed image${result.processedCount === 1 ? '' : 's'}.`
-        );
-      } else if (result.failedCount > 0) {
-        onNotify?.(
-          `Batch finished: ${result.processedCount} processed, ${result.failedCount} failed (click Retry Failed)`
-        );
-      } else {
-        onNotify?.(
-          `Batch complete: ${result.processedCount} image${result.processedCount === 1 ? '' : 's'} processed`
-        );
-      }
-    } catch (err: any) {
-      setGenError(err?.message || 'Batch image processing failed.');
-    } finally {
-      batchAbortRef.current = null;
-      setIsRunningBatch(false);
-      setBatchProgressText('');
-    }
-  };
-
-  const handleCancelBatch = () => {
-    batchAbortRef.current?.abort();
-  };
-
-  const handleRetryFailedBatch = () => {
-    setBatchQueue((prev) => retryFailedBatchItems(prev));
-    setGenError(null);
-  };
-
-  const handleClearCompletedBatch = () => {
-    setBatchQueue((prev) => clearCompletedBatchItems(prev));
-  };
-
-  const handleExportBatchZip = async () => {
-    const doneItems = batchQueue.filter((item) => item.status === 'done' && item.outputArtifact);
-    if (doneItems.length === 0 || isExportingBatchZip) return;
-    setIsExportingBatchZip(true);
-    try {
-      const zip = new JSZip();
-      for (let i = 0; i < doneItems.length; i++) {
-        const entry = doneItems[i];
-        const artifact = entry.outputArtifact!;
-        const resp = await fetch(artifact.dataUrl);
-        const blob = await resp.blob();
-        const filename = buildBatchOutputFilename(
-          entry.filename,
-          i,
-          activeQuickEditPreset?.label || 'batch'
-        );
-        zip.file(filename, blob);
-      }
-      const archiveBlob = await zip.generateAsync({ type: 'blob' });
-      triggerBlobDownload(archiveBlob, `batch-processed-${doneItems.length}.zip`);
-      onNotify?.(`Exported ${doneItems.length} batch-processed PNGs as ZIP`);
-    } catch {
-      setGenError('Failed to package batch outputs into ZIP.');
-    } finally {
-      setIsExportingBatchZip(false);
-    }
-  };
-
-  const workflowSummary = summarizeWorkflowItems(wfItems);
-
-  const compileWorkflowBrief = async (
-    briefText: string,
-    modeOverride?: AiWorkflowConsistencyMode
-  ) => {
-    const cleanText = briefText.trim();
-    if (!cleanText || wfIsPlanning || wfIsRunning) return;
-    setWfIsPlanning(true);
-    setWfError(null);
-    setWfPlanningStatus('Compiling workflow stages...');
-    try {
-      const effectiveConsistency = modeOverride ?? wfConsistencyMode;
-      const nextPlan = await planGalleryWorkflowWithLlm(llmSettings, cleanText, {
-        consistencyMode: effectiveConsistency,
-        hasReferenceImage: Boolean(wfReferenceDataUrl),
-        onStatus: setWfPlanningStatus,
-      });
-      setWfConsistencyMode(nextPlan.consistencyMode);
-      setWfPlan(nextPlan);
-      setWfAnchorOutputDataUrl('');
-      setWfItems(expandWorkflowPlanToItems(nextPlan));
-      onNotify?.(
-        `Compiled ${nextPlan.totalTargetImages}-image workflow across ${nextPlan.stages.length} stages`
-      );
-    } catch (err: any) {
-      setWfError(err?.message || 'Failed to compile workflow brief.');
-    } finally {
-      setWfIsPlanning(false);
-      setWfPlanningStatus('');
-    }
-  };
-
-  const handleApplyWorkflowTemplate = (tpl: AiWorkflowTemplate) => {
-    setWfBriefPrompt(tpl.prompt);
-    setWfConsistencyMode(tpl.consistencyMode);
-    void compileWorkflowBrief(tpl.prompt, tpl.consistencyMode);
-  };
-
-  const buildCompiledScriptWorkflow = () => {
-    const parsed = parsePromptScript(wfScriptText, {
-      prefix: wfScriptPrefix,
-      suffix: wfScriptSuffix,
-      negativePrompt: wfScriptNeg,
-      aspectRatio: wfScriptRatio,
-      operation: wfConsistencyMode === 'reference-edit' ? 'edit' : 'generate',
-    });
-    if (parsed.steps.length === 0) {
-      setWfError('Add at least one prompt to your list before running.');
-      return null;
-    }
-    return {
-      parsed,
-      ...compilePromptScriptToWorkflow(
-        parsed,
-        wfConsistencyMode,
-        wfPlan?.plannerSource.startsWith('Prompt Script') ? wfItems : undefined
-      ),
-    };
-  };
-
-  const handleLoadScriptQueue = () => {
-    if (wfIsRunning) return;
-    setWfError(null);
-    const compiled = buildCompiledScriptWorkflow();
-    if (!compiled) return;
-    setWfPlan(compiled.plan);
-    setWfItems(compiled.items);
-    onNotify?.(
-      `Loaded ${compiled.items.length} script slot${compiled.items.length === 1 ? '' : 's'} into workflow queue.`
-    );
-  };
-
-  const handleRunPromptScript = () => {
-    if (wfIsRunning) return;
-    setWfError(null);
-    const compiled = buildCompiledScriptWorkflow();
-    if (!compiled) return;
-    setWfPlan(compiled.plan);
-    setWfItems(compiled.items);
-    void executeWorkflowQueue(compiled.items, compiled.plan);
-  };
-
-  const handleApplyScriptTemplate = (tpl: PromptScriptTemplate) => {
-    setWfScriptText(tpl.script);
-    setWfScriptPrefix(tpl.prefix);
-    setWfScriptSuffix(tpl.suffix);
-    setWfScriptRatio(tpl.aspectRatio);
-    setWfConsistencyMode(tpl.consistencyMode);
-    setWfError(null);
-    const parsed = parsePromptScript(tpl.script, {
-      prefix: tpl.prefix,
-      suffix: tpl.suffix,
-      negativePrompt: wfScriptNeg,
-      aspectRatio: tpl.aspectRatio,
-      operation: tpl.consistencyMode === 'reference-edit' ? 'edit' : 'generate',
-    });
-    const compiled = compilePromptScriptToWorkflow(parsed, tpl.consistencyMode);
-    setWfPlan(compiled.plan);
-    setWfItems(compiled.items);
-    setWfAnchorOutputDataUrl('');
-    onNotify?.(`Loaded "${tpl.label}" script (${compiled.items.length} images).`);
-  };
-
-  const handleSavePromptScript = (name: string) => {
-    const cleanName = name.trim().slice(0, 64);
-    if (!cleanName || !wfScriptText.trim()) return;
-    const entry: SavedPromptScript = {
-      id: `ps_${Date.now().toString(36)}`,
-      name: cleanName,
-      script: wfScriptText,
-      prefix: wfScriptPrefix,
-      suffix: wfScriptSuffix,
-      negativePrompt: wfScriptNeg,
-      aspectRatio: wfScriptRatio,
-      consistencyMode: wfConsistencyMode,
-      updatedAt: Date.now(),
-    };
-    const next = [entry, ...wfSavedScripts.filter((s) => s.name !== cleanName)].slice(
-      0,
-      MAX_SAVED_PROMPT_SCRIPTS
-    );
-    setWfSavedScripts(next);
-    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenPromptScripts, next, 0);
-    onNotify?.(`Saved prompt script "${cleanName}".`);
-  };
-
-  const handleLoadSavedPromptScript = (saved: SavedPromptScript) => {
-    setWfScriptText(saved.script);
-    setWfScriptPrefix(saved.prefix);
-    setWfScriptSuffix(saved.suffix);
-    setWfScriptNeg(saved.negativePrompt);
-    setWfScriptRatio(saved.aspectRatio);
-    setWfConsistencyMode(saved.consistencyMode);
-    setWfError(null);
-    const parsed = parsePromptScript(saved.script, {
-      prefix: saved.prefix,
-      suffix: saved.suffix,
-      negativePrompt: saved.negativePrompt,
-      aspectRatio: saved.aspectRatio,
-      operation: saved.consistencyMode === 'reference-edit' ? 'edit' : 'generate',
-    });
-    const compiled = compilePromptScriptToWorkflow(parsed, saved.consistencyMode);
-    setWfPlan(compiled.plan);
-    setWfItems(compiled.items);
-    onNotify?.(`Loaded saved script "${saved.name}" (${compiled.items.length} images).`);
-  };
-
-  const handleDeleteSavedPromptScript = (id: string) => {
-    const next = wfSavedScripts.filter((s) => s.id !== id);
-    setWfSavedScripts(next);
-    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenPromptScripts, next, 0);
-  };
-
-  const handleUpdateWorkflowStage = (stageId: string, patch: Partial<AiWorkflowStage>) => {
-    setWfPlan((prev) => {
-      if (!prev) return prev;
-      const nextStages = prev.stages.map((st) => (st.id === stageId ? { ...st, ...patch } : st));
-      const nextTotal = nextStages.reduce((sum, st) => sum + st.count, 0);
-      const nextPlan: AiGalleryWorkflowPlan = {
-        ...prev,
-        stages: nextStages,
-        totalTargetImages: nextTotal,
-      };
-      setWfItems((prevItems) => expandWorkflowPlanToItems(nextPlan, prevItems));
-      return nextPlan;
-    });
-  };
-
-  const handleAddWorkflowStage = () => {
-    setWfPlan((prev) => {
-      if (!prev) return prev;
-      const idx = prev.stages.length + 1;
-      const newStage: AiWorkflowStage = {
-        id: `wf-stage-custom-${Date.now().toString(36)}`,
-        title: `Custom Stage ${idx}`,
-        folderSlug: `${String(idx).padStart(2, '0')}-custom-stage-${idx}`,
-        count: 5,
-        operation: wfConsistencyMode === 'reference-edit' ? 'edit' : 'generate',
-        promptTemplate: `${prev.subjectAnchor}, additional curated angle and moody studio lighting`,
-        negativePrompt: 'lowres, deformed, blurry, watermark, text',
-        aspectRatio: prev.stages[0]?.aspectRatio || '3:4',
-        variationHints: [
-          'clean three-quarter camera angle',
-          'dramatic soft rim illumination',
-          'editorial candid pose',
-          'close detail portrait study',
-          'balanced daylight backdrop',
-        ],
-      };
-      const nextStages = [...prev.stages, newStage];
-      const nextPlan: AiGalleryWorkflowPlan = {
-        ...prev,
-        stages: nextStages,
-        totalTargetImages: nextStages.reduce((sum, st) => sum + st.count, 0),
-      };
-      setWfItems((prevItems) => expandWorkflowPlanToItems(nextPlan, prevItems));
-      return nextPlan;
-    });
-  };
-
-  const handleRemoveWorkflowStage = (stageId: string) => {
-    setWfPlan((prev) => {
-      if (!prev || prev.stages.length <= 1) return prev;
-      const nextStages = prev.stages.filter((st) => st.id !== stageId);
-      const nextPlan: AiGalleryWorkflowPlan = {
-        ...prev,
-        stages: nextStages,
-        totalTargetImages: nextStages.reduce((sum, st) => sum + st.count, 0),
-      };
-      setWfItems((prevItems) => expandWorkflowPlanToItems(nextPlan, prevItems));
-      return nextPlan;
-    });
-  };
-
-  const handlePasteWorkflowRefFromClipboard = async () => {
-    try {
-      if (navigator.clipboard && 'read' in navigator.clipboard) {
-        const items = await navigator.clipboard.read();
-        for (const clipItem of items) {
-          const imgType = clipItem.types.find((t) => t.startsWith('image/'));
-          if (imgType) {
-            const blob = await clipItem.getType(imgType);
-            const reader = new FileReader();
-            reader.onload = () => {
-              if (typeof reader.result === 'string') {
-                setWfReferenceDataUrl(reader.result);
-                onNotify?.('Pasted reference photo into AI Workflow');
-              }
-            };
-            reader.readAsDataURL(blob);
-            return;
-          }
-        }
-      }
-      setWfError('No image found in clipboard. Copy an image or drag a file.');
-    } catch {
-      setWfError('Clipboard image read blocked by browser permissions. Use Upload instead.');
-    }
-  };
-
-  const executeWorkflowQueue = async (
-    targetList?: AiWorkflowStepItem[],
-    planOverride?: AiGalleryWorkflowPlan
-  ) => {
-    const activePlan = planOverride ?? wfPlan;
-    if (wfIsRunning || isGenerating || isRunningBatch || !activePlan) return;
-    const effectiveMode = planOverride ? planOverride.consistencyMode : wfConsistencyMode;
-    if (effectiveMode === 'reference-edit' && !wfReferenceDataUrl) {
-      setWfError('Upload or paste a Reference Photo for AI Edit workflow mode.');
-      return;
-    }
-
-    const baseList = targetList
-      ? targetList
-      : wfItems.some((it) => it.status === 'pending' || it.status === 'error')
-        ? wfItems
-        : wfItems.map((it) => ({
-            ...it,
-            status: 'pending' as const,
-            error: undefined,
-            outputArtifact: undefined,
-          }));
-
-    if (!targetList && baseList !== wfItems) {
-      setWfItems(baseList);
-      setWfAnchorOutputDataUrl('');
-    }
-
-    const queue = baseList.filter((it) => it.status === 'pending' || it.status === 'error');
-    if (queue.length === 0) return;
-
-    setWfError(null);
-    setWfIsRunning(true);
-    setWfProgressText(`Starting automated workflow (${queue.length} shots)...`);
-
-    const controller = new AbortController();
-    workflowAbortRef.current = controller;
-
-    let liveAnchorUrl =
-      wfAnchorOutputDataUrl ||
-      baseList.find((it) => it.index === 0 && it.status === 'done' && it.outputArtifact)
-        ?.outputArtifact?.dataUrl ||
-      '';
-
-    let okCount = 0;
-    let errCount = 0;
-
-    try {
-      const resolvedWfRefDataUrl = wfReferenceDataUrl
-        ? wfReferenceDataUrl.startsWith('data:')
-          ? wfReferenceDataUrl
-          : await ensureImageDataUrlInBrowser(wfReferenceDataUrl, 4096)
-        : undefined;
-      if (liveAnchorUrl && !liveAnchorUrl.startsWith('data:')) {
-        liveAnchorUrl = await ensureImageDataUrlInBrowser(liveAnchorUrl, 4096);
-      }
-      const resolvedExtraRefs =
-        extraReferences.length > 0
-          ? await Promise.all(
-              extraReferences.map(async (ref) => ({
-                ...ref,
-                dataUrl: ref.dataUrl.startsWith('data:')
-                  ? ref.dataUrl
-                  : await ensureImageDataUrlInBrowser(ref.dataUrl, 4096),
-              }))
-            )
-          : undefined;
-
-      for (let qIdx = 0; qIdx < queue.length; qIdx++) {
-        if (controller.signal.aborted) break;
-        const slot = queue[qIdx];
-        setWfProgressText(
-          `Rendering #${slot.globalNumber} of ${activePlan.totalTargetImages}: ${slot.stageTitle}`
-        );
-
-        setWfItems((prev) =>
-          prev.map((entry) =>
-            entry.id === slot.id
-              ? { ...entry, status: 'processing', error: undefined, startedAt: Date.now() }
-              : entry
-          )
-        );
-
-        try {
-          const reqParams = buildWorkflowStepRequestParams({
-            item: slot,
-            consistencyMode: effectiveMode,
-            referenceImageDataUrl: resolvedWfRefDataUrl,
-            anchorOutputDataUrl: liveAnchorUrl || undefined,
-            extraReferences: resolvedExtraRefs,
-            settings,
-            steps,
-            cfgScale,
-            sampler,
-            scheduler,
-            denoisingStrength,
-            baseSeed: seed,
-          });
-
-          const results = await generateImagesWithLocalBackend(settings, reqParams, {
-            signal: controller.signal,
-            comfyCapabilities,
-            onStatus: (statusMsg) => {
-              setWfProgressText(
-                `#${slot.globalNumber}/${activePlan.totalTargetImages}: ${statusMsg}`
-              );
-            },
-          });
-          if (!results[0]) {
-            throw new Error(`No output returned for #${slot.globalNumber}`);
-          }
-
-          const artifact: GeneratedImageArtifact = {
-            ...results[0],
-            rawPrompt: slot.prompt,
-          };
-
-          if (slot.index === 0 && !liveAnchorUrl) {
-            liveAnchorUrl = artifact.dataUrl;
-            setWfAnchorOutputDataUrl(artifact.dataUrl);
-          }
-
-          okCount += 1;
-          setWfItems((prev) =>
-            prev.map((entry) =>
-              entry.id === slot.id
-                ? {
-                    ...entry,
-                    status: 'done',
-                    error: undefined,
-                    outputArtifact: artifact,
-                    finishedAt: Date.now(),
-                  }
-                : entry
-            )
-          );
-          setHistory((prev) => [artifact, ...prev]);
-          setSelectedArtifactId(artifact.id);
-        } catch (err: any) {
-          if (err?.name === 'AbortError' || controller.signal.aborted) {
-            setWfItems((prev) =>
-              prev.map((entry) =>
-                entry.id === slot.id
-                  ? { ...entry, status: 'pending', error: undefined, startedAt: undefined }
-                  : entry
-              )
-            );
-            break;
-          }
-          errCount += 1;
-          const errMessage = err?.message || 'Generation failed';
-          setWfItems((prev) =>
-            prev.map((entry) =>
-              entry.id === slot.id
-                ? {
-                    ...entry,
-                    status: 'error',
-                    error: errMessage,
-                    finishedAt: Date.now(),
-                  }
-                : entry
-            )
-          );
-          if (
-            /could not reach|connection refused|failed to fetch|networkerror|lost connection/i.test(
-              errMessage
-            )
-          ) {
-            setWfError(`${errMessage} Paused remaining workflow shots so you can reconnect first.`);
-            break;
-          }
-        }
-      }
-
-      if (controller.signal.aborted) {
-        onNotify?.(`Workflow paused (${okCount} generated this run)`);
-      } else if (errCount > 0) {
-        onNotify?.(`Workflow complete: ${okCount} done, ${errCount} failed`);
-      } else {
-        onNotify?.(`Workflow gallery complete: ${okCount} images generated`);
-      }
-    } finally {
-      workflowAbortRef.current = null;
-      setWfIsRunning(false);
-      setWfProgressText('');
-    }
-  };
-
-  const handleRunSingleWorkflowItem = (slot: AiWorkflowStepItem) => {
-    void executeWorkflowQueue([{ ...slot, status: 'pending', error: undefined }]);
-  };
-
-  const handleStopWorkflow = () => {
-    workflowAbortRef.current?.abort();
-  };
-
-  const handleResetWorkflowQueue = () => {
-    setWfAnchorOutputDataUrl('');
-    setWfError(null);
-    setWfItems((prev) =>
-      prev.map((it) => ({
-        ...it,
-        status: 'pending',
-        error: undefined,
-        outputArtifact: undefined,
-        startedAt: undefined,
-        finishedAt: undefined,
-      }))
-    );
-  };
-
-  const handleRetryFailedWorkflow = () => {
-    setWfError(null);
-    setWfItems((prev) =>
-      prev.map((it) => (it.status === 'error' ? { ...it, status: 'pending', error: undefined } : it))
-    );
-  };
-
-  const handleExportWorkflowZip = async () => {
-    const doneItems = wfItems.filter((it) => it.status === 'done' && it.outputArtifact);
-    if (doneItems.length === 0 || wfIsExportingZip || !wfPlan) return;
-    setWfIsExportingZip(true);
-    try {
-      const zip = new JSZip();
-      for (const entry of doneItems) {
-        const resp = await fetch(entry.outputArtifact!.dataUrl);
-        const blob = await resp.blob();
-        zip.file(entry.zipPath, blob);
-      }
-      zip.file(
-        'workflow-manifest.json',
-        JSON.stringify(
-          {
-            galleryTitle: wfPlan.galleryTitle,
-            briefPrompt: wfPlan.briefPrompt,
-            subjectAnchor: wfPlan.subjectAnchor,
-            consistencyMode: wfConsistencyMode,
-            exportedCount: doneItems.length,
-            stages: wfPlan.stages.map((st) => ({
-              title: st.title,
-              count: st.count,
-              operation: st.operation,
-              aspectRatio: st.aspectRatio,
-              promptTemplate: st.promptTemplate,
-            })),
-          },
-          null,
-          2
-        )
-      );
-      const archiveBlob = await zip.generateAsync({ type: 'blob' });
-      triggerBlobDownload(archiveBlob, `workflow-gallery-${doneItems.length}.zip`);
-      onNotify?.(`Exported ${doneItems.length} workflow images into stage folders (.ZIP)`);
-    } catch {
-      setWfError('Failed to export workflow gallery ZIP.');
-    } finally {
-      setWfIsExportingZip(false);
-    }
-  };
+  const {
+    batchSummary,
+    readInitImageFile,
+    readBatchImageFiles,
+    readExtraReferenceFiles,
+    handlePasteFromClipboardButton,
+    handleWorkflowFileUpload,
+    handleStartBatchProcess,
+    handleCancelBatch,
+    handleRetryFailedBatch,
+    handleClearCompletedBatch,
+    handleExportBatchZip,
+  } = useImageGenBatchAndFiles({
+    settings,
+    comfyCapabilities,
+    isOnlineBackend,
+    mode,
+    setMode,
+    img2imgInputMode,
+    setImg2imgInputMode,
+    setInitImageDataUrl,
+    extraReferences,
+    setExtraReferences,
+    batchQueue,
+    setBatchQueue,
+    batchResolutionMode,
+    batchAbortRef,
+    isGenerating,
+    isRunningBatch,
+    setIsRunningBatch,
+    setBatchProgressText,
+    isExportingBatchZip,
+    setIsExportingBatchZip,
+    prompt,
+    compiledPrompt,
+    negativePrompt,
+    compiledNegativePrompt,
+    selectedStyleIds,
+    styleIntensity,
+    activeQuickEditPreset,
+    width,
+    height,
+    steps,
+    cfgScale,
+    sampler,
+    scheduler,
+    seed,
+    denoisingStrength,
+    setGenError,
+    setHistory,
+    setSelectedArtifactId,
+    setShowComfyWorkflowEditor,
+    measureDataUrlDimensions,
+    autoMatchImageDimensions,
+    updateSettings,
+    onNotify,
+  });
 
   const handleDownloadSingle = async (
     artifact: GeneratedImageArtifact,
@@ -3368,262 +1788,86 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             availableSchedulers={availableSchedulers}
           />
 
-          {/* Error Banner */}
-          {genError && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 p-3 rounded-xl bg-red-500/8 border border-red-500/25 text-xs text-red-700 dark:text-red-300"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{genError}</span>
-            </div>
-          )}
-
-          {/* Primary Generate / Batch Process / Cancel CTA */}
-          <div className="pt-1 space-y-2">
-            {isRunningBatch ? (
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={handleCancelBatch}
-                  className="w-full h-10 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>
-                    Cancel Batch ({Math.min(batchSummary.total, batchSummary.done + batchSummary.error + 1)}/{batchSummary.total})
-                  </span>
-                </button>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
-                    <span className="truncate">{batchProgressText || 'Processing batch...'}</span>
-                    <span className="font-mono tabular-nums">
-                      {batchSummary.completedPercent}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#EEEEEC] dark:bg-white/[0.08] overflow-hidden">
-                    <div
-                      className="h-full bg-blue-600 transition-all duration-300"
-                      style={{ width: `${Math.max(6, batchSummary.completedPercent)}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-            ) : isGenerating ? (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCancelGeneration}
-                    className="flex-1 h-10 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Cancel</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="img-gen-queue-add-btn"
-                    onClick={handleEnqueueCurrentJob}
-                    title="Queue another prompt to auto-run next"
-                    className="h-10 px-3.5 rounded-xl border border-blue-600/35 bg-blue-600/10 hover:bg-blue-600/15 text-blue-700 dark:text-blue-300 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Queue</span>
-                  </button>
-                </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
-                    <span className="truncate">{genStatus || 'Generating...'}</span>
-                    <span className="font-mono tabular-nums">
-                      {Math.round(genProgress * 100)}%
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#EEEEEC] dark:bg-white/[0.08] overflow-hidden">
-                    <div
-                      className="h-full bg-blue-600 transition-all duration-300"
-                      style={{ width: `${Math.max(8, Math.round(genProgress * 100))}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-            ) : uiMode === 'pro' && mode === 'img2img' && img2imgInputMode === 'batch' ? (
-              <button
-                type="button"
-                onClick={() => void handleStartBatchProcess()}
-                className="w-full h-10 px-4 rounded-xl bg-[#111113] hover:bg-zinc-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>
-                  {batchQueue.length === 0
-                    ? 'Process Batch Queue'
-                    : batchSummary.pending + batchSummary.error > 0
-                      ? `Process Batch (${batchSummary.pending + batchSummary.error} Image${batchSummary.pending + batchSummary.error === 1 ? '' : 's'})`
-                      : `Re-run Batch (${batchSummary.total} Image${batchSummary.total === 1 ? '' : 's'})`}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="img-gen-submit-btn"
-                onClick={() => void handleGenerate()}
-                className="w-full h-10 px-4 rounded-xl bg-[#111113] hover:bg-zinc-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>
-                  {mode === 'img2img'
-                    ? uiMode === 'pro' && img2imgSubMode === 'inpaint'
-                      ? 'Inpaint Masked Area'
-                      : uiMode === 'pro' && img2imgSubMode === 'outpaint'
-                        ? 'Outpaint Canvas'
-                        : 'Apply AI Edit'
-                    : uiMode === 'pro' && batchCount > 1
-                      ? `Generate ${batchCount} Images`
-                      : 'Generate Image'}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Right Canvas & Session History OR Automated Workflow Contact Sheet */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-5 min-w-0">
-          {studioWorkMode === 'workflow' ? (
-            <AiWorkflowOutputStage
-              plan={wfPlan}
-              items={wfItems}
-              summary={workflowSummary}
-              isRunningWorkflow={wfIsRunning}
-              isExportingZip={wfIsExportingZip}
-              anchorOutputDataUrl={wfAnchorOutputDataUrl}
-              onRunSingleItem={handleRunSingleWorkflowItem}
-              onExportWorkflowZip={() => void handleExportWorkflowZip()}
-              onDownloadSingle={(art, filename) => void handleDownloadSingle(art, filename)}
-              onUseAsImg2Img={(art) => {
-                setStudioWorkMode('single');
-                handleUseAsImg2Img(art);
-              }}
-              onStageInTray={onStageInTray}
-              onSendToImageEditor={onSendToImageEditor}
-              onSendToGifMaker={onSendToGifMaker}
+          {studioWorkMode !== 'workflow' && (
+            <ImageGenPrimaryCta
+              genError={genError}
+              isRunningBatch={isRunningBatch}
+              isGenerating={isGenerating}
+              batchProgressText={batchProgressText}
+              batchSummary={batchSummary}
+              batchQueueLength={batchQueue.length}
+              genStatus={genStatus}
+              genProgress={genProgress}
+              uiMode={uiMode}
+              mode={mode}
+              img2imgInputMode={img2imgInputMode}
+              img2imgSubMode={img2imgSubMode}
+              batchCount={batchCount}
+              onCancelBatch={handleCancelBatch}
+              onCancelGeneration={handleCancelGeneration}
+              onEnqueueCurrentJob={handleEnqueueCurrentJob}
+              onStartBatchProcess={() => void handleStartBatchProcess()}
+              onGenerate={() => void handleGenerate()}
             />
-          ) : (
-            <>
-              {/* Interactive Inpaint / Outpaint Stage Switcher when editing Single Image (Advanced mode only) */}
-              {uiMode === 'pro' &&
-                mode === 'img2img' &&
-                img2imgInputMode === 'single' &&
-                initImageDataUrl &&
-                img2imgSubMode !== 'standard' && (
-                  <>
-                    {history.length > 0 && (
-                      <div className="flex items-center justify-between gap-2">
-                        <div
-                          role="tablist"
-                          aria-label="Studio Stage View"
-                          className="inline-flex p-1 rounded-xl fv-surface border border-[#E2E2DF] dark:border-white/[0.08] gap-1"
-                        >
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={stageViewMode === 'editor'}
-                            onClick={() => setStageViewMode('editor')}
-                            className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                              stageViewMode === 'editor'
-                                ? 'bg-[#111113] text-white dark:bg-blue-600'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'
-                            }`}
-                          >
-                            {img2imgSubMode === 'inpaint'
-                              ? 'Inpaint Mask Editor'
-                              : 'Outpaint Frame Editor'}
-                          </button>
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={stageViewMode === 'output'}
-                            onClick={() => setStageViewMode('output')}
-                            className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                              stageViewMode === 'output'
-                                ? 'bg-[#111113] text-white dark:bg-blue-600'
-                                : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'
-                            }`}
-                          >
-                            Generated Result ({history.length})
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {(stageViewMode === 'editor' || !activeArtifact) && (
-                      <InpaintOutpaintCanvas
-                        ref={inpaintCanvasRef}
-                        sourceDataUrl={initImageDataUrl}
-                        subMode={img2imgSubMode}
-                        tool={inpaintTool}
-                        onToolChange={setInpaintTool}
-                        brushSize={inpaintBrushSize}
-                        onBrushSizeChange={setInpaintBrushSize}
-                        invertMask={inpaintSettings.invertMask}
-                        onInvertMaskChange={(invert) =>
-                          setInpaintSettings((prev) => ({ ...prev, invertMask: invert }))
-                        }
-                        outpaintSettings={outpaintSettings}
-                        onOutpaintPaddingChange={(nextPad) =>
-                          setOutpaintSettings((prev) => ({ ...prev, padding: nextPad }))
-                        }
-                        onNaturalSizeDetected={(sz) => setSourceNaturalSize(sz)}
-                        onInpaintMaskChange={(maskUrl, stats) => {
-                          setInpaintMaskDataUrl(maskUrl);
-                          setInpaintMaskStats(stats);
-                        }}
-                        onOutpaintCompositeChange={(compositeUrl, maskUrl, geo) => {
-                          setOutpaintCompositeDataUrl(compositeUrl);
-                          setOutpaintMaskDataUrl(maskUrl);
-                          setOutpaintGeo(geo);
-                        }}
-                      />
-                    )}
-                  </>
-                )}
-
-              {/* Active Canvas Output Stage, Session Filmstrip & Fullscreen Lightbox */}
-              <ImageGenOutputStage
-                showStage={
-                  !(
-                    uiMode === 'pro' &&
-                    mode === 'img2img' &&
-                    img2imgInputMode === 'single' &&
-                    initImageDataUrl &&
-                    img2imgSubMode !== 'standard' &&
-                    (stageViewMode === 'editor' || !activeArtifact)
-                  )
-                }
-                isAdvancedMode={uiMode === 'pro'}
-                activeArtifact={activeArtifact}
-                history={history}
-                compareMode={compareMode}
-                onCompareModeChange={setCompareMode}
-                onSelectArtifactId={setSelectedArtifactId}
-                onApplyStarterPrompt={handleApplyStarterPrompt}
-                onApplyRecipe={handleApplyQuickRecipe}
-                queuedJobs={queuedJobs}
-                onCancelQueuedJob={handleCancelQueuedJob}
-                onDownloadSingle={(art) => void handleDownloadSingle(art)}
-                onUseAsImg2Img={handleUseAsImg2Img}
-                onReuseParameters={handleReuseParameters}
-                onStageInTray={onStageInTray}
-                onSendToImageEditor={onSendToImageEditor}
-                onSendToGifMaker={onSendToGifMaker}
-                onSendToGemmaCaptioner={onSendToGemmaCaptioner}
-                batchDoneCount={batchSummary.done}
-                isExportingBatchZip={isExportingBatchZip}
-                isExportingZip={isExportingZip}
-                onExportBatchZip={() => void handleExportBatchZip()}
-                onExportSessionZip={() => void handleExportSessionZip()}
-                onClearHistory={handleClearHistory}
-              />
-            </>
           )}
         </div>
+
+        <ImageGenRightStage
+          studioWorkMode={studioWorkMode}
+          setStudioWorkMode={setStudioWorkMode}
+          wfPlan={wfPlan}
+          wfItems={wfItems}
+          workflowSummary={workflowSummary}
+          wfIsRunning={wfIsRunning}
+          wfIsExportingZip={wfIsExportingZip}
+          wfAnchorOutputDataUrl={wfAnchorOutputDataUrl}
+          handleRunSingleWorkflowItem={handleRunSingleWorkflowItem}
+          handleExportWorkflowZip={handleExportWorkflowZip}
+          handleDownloadSingle={handleDownloadSingle}
+          handleUseAsImg2Img={handleUseAsImg2Img}
+          onStageInTray={onStageInTray}
+          onSendToImageEditor={onSendToImageEditor}
+          onSendToGifMaker={onSendToGifMaker}
+          onSendToGemmaCaptioner={onSendToGemmaCaptioner}
+          uiMode={uiMode}
+          mode={mode}
+          img2imgInputMode={img2imgInputMode}
+          img2imgSubMode={img2imgSubMode}
+          initImageDataUrl={initImageDataUrl}
+          history={history}
+          stageViewMode={stageViewMode}
+          setStageViewMode={setStageViewMode}
+          inpaintCanvasRef={inpaintCanvasRef}
+          inpaintTool={inpaintTool}
+          setInpaintTool={setInpaintTool}
+          inpaintBrushSize={inpaintBrushSize}
+          setInpaintBrushSize={setInpaintBrushSize}
+          inpaintSettings={inpaintSettings}
+          setInpaintSettings={setInpaintSettings}
+          outpaintSettings={outpaintSettings}
+          setOutpaintSettings={setOutpaintSettings}
+          setSourceNaturalSize={setSourceNaturalSize}
+          setInpaintMaskDataUrl={setInpaintMaskDataUrl}
+          setInpaintMaskStats={setInpaintMaskStats}
+          setOutpaintCompositeDataUrl={setOutpaintCompositeDataUrl}
+          setOutpaintMaskDataUrl={setOutpaintMaskDataUrl}
+          setOutpaintGeo={setOutpaintGeo}
+          activeArtifact={activeArtifact}
+          compareMode={compareMode}
+          setCompareMode={setCompareMode}
+          setSelectedArtifactId={setSelectedArtifactId}
+          handleApplyStarterPrompt={handleApplyStarterPrompt}
+          handleApplyQuickRecipe={handleApplyQuickRecipe}
+          queuedJobs={queuedJobs}
+          handleCancelQueuedJob={handleCancelQueuedJob}
+          handleReuseParameters={handleReuseParameters}
+          batchDoneCount={batchSummary.done}
+          isExportingBatchZip={isExportingBatchZip}
+          isExportingZip={isExportingZip}
+          handleExportBatchZip={handleExportBatchZip}
+          handleExportSessionZip={handleExportSessionZip}
+          handleClearHistory={handleClearHistory}
+        />
       </div>
     </section>
   );

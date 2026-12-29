@@ -35,6 +35,8 @@ import {
   parseWsDiscoveryProbeMatch,
   sanitizeSavedSmbProfile,
   serializeSavedSmbPreferences,
+  buildSmbFolderAutoLoadKey,
+  shouldAutoLoadSmbFolder,
   shouldIgnoreSmbDirectoryEntry,
   upsertRecentSmbProfile,
 } from '@/utils/smb/smbGalleryLogic';
@@ -645,3 +647,79 @@ test('parseHttpByteRange validates exact, open-ended, suffix, and invalid Range 
   assert.deepEqual(parseHttpByteRange('bytes=0-10', 0), { kind: 'invalid' });
 });
 
+test('shouldAutoLoadSmbFolder triggers once per truncated folder per session and skips ineligible states', () => {
+  const attempted = new Set<string>();
+  const key = buildSmbFolderAutoLoadKey('sess-1', '\\Photos\\2026\\');
+  assert.equal(key, 'sess-1::Photos/2026');
+
+  // Truncated live folder -> auto-loads
+  assert.equal(
+    shouldAutoLoadSmbFolder({
+      sessionId: 'sess-1',
+      isVirtualDemo: false,
+      browseMode: 'folders',
+      folderPath: 'Photos/2026',
+      folderTruncated: true,
+      folderSkipped: false,
+      isLoadingFolder: false,
+      attemptedKeys: attempted,
+    }),
+    true
+  );
+
+  // Already attempted -> does not loop
+  attempted.add(key);
+  assert.equal(
+    shouldAutoLoadSmbFolder({
+      sessionId: 'sess-1',
+      isVirtualDemo: false,
+      browseMode: 'folders',
+      folderPath: 'Photos/2026',
+      folderTruncated: true,
+      folderSkipped: false,
+      isLoadingFolder: false,
+      attemptedKeys: attempted,
+    }),
+    false
+  );
+
+  // New session -> eligible again
+  assert.equal(
+    shouldAutoLoadSmbFolder({
+      sessionId: 'sess-2',
+      isVirtualDemo: false,
+      browseMode: 'folders',
+      folderPath: 'Photos/2026',
+      folderTruncated: true,
+      folderSkipped: false,
+      isLoadingFolder: false,
+      attemptedKeys: attempted,
+    }),
+    true
+  );
+
+  // Skipped / non-truncated / demo / flat mode / busy / disconnected -> false
+  for (const overrides of [
+    { sessionId: '' },
+    { isVirtualDemo: true },
+    { browseMode: 'flat' as const },
+    { folderTruncated: false },
+    { folderSkipped: true },
+    { isLoadingFolder: true },
+  ]) {
+    assert.equal(
+      shouldAutoLoadSmbFolder({
+        sessionId: 'sess-3',
+        isVirtualDemo: false,
+        browseMode: 'folders',
+        folderPath: 'Albums',
+        folderTruncated: true,
+        folderSkipped: false,
+        isLoadingFolder: false,
+        attemptedKeys: attempted,
+        ...overrides,
+      }),
+      false
+    );
+  }
+});

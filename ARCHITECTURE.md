@@ -87,6 +87,13 @@ flowchart TB
    - Isolates heavy native CV/ML dependencies (`insightface`, `mediapipe`, `onnxruntime`, `opencv-python-headless`, `scikit-learn`) inside a separate Python child process managed by `pythonEnvSetup.ts`.
    - Communicates via line-delimited JSON over stdio so Node's event loop stays responsive and Python crashes can't bring down the web server.
 
+7. **Next.js 16 Modular Structure & Automated Guardrails**
+   - **Thin Route Layer (`src/app/api/`, `src/app/view-image/route.ts`)**: Route handlers validate input, delegate work to `src/server/*`, and format HTTP responses.
+   - **Domain-Split Backend Services (`src/server/`)**: Large services use barrel facades over focused modules (for example, `src/server/smbService.ts` re-exports `src/server/smb/{smbTypes,smbSessions,smbDiscovery,smbBrowser,smbFileReader}.ts`).
+   - **Pure Client/Shared Logic (`src/utils/`)**: Business logic and workflow builders are decoupled from React and split by feature (for example, `src/utils/image-gen/comfyWorkflowUtils.ts` re-exports `src/utils/image-gen/comfy/{comfyTypesAndPresets,comfyCapabilities,comfyGraphBuilder,comfyTemplateInspector}.ts`).
+   - **Feature-Scoped UI & Hooks (`src/components/<feature>/`)**: Oversized studio components are decomposed into cohesive hooks and panel subcomponents (`hooks/`, `*Inspector.tsx`, `*TransportBar.tsx`, `*Card.tsx`, `*Section.tsx`).
+   - **Automated Boundary & Size Tests (`src/server/boundary.test.ts`)**: Fails CI/tests if any non-server module imports `@/server/*`, relative `server/`, or Node-only packages (`node:*`, `sharp`, `playwright-core`, `got-scraping`, `@miguel-cagide/smb2`), or if any `.ts`/`.tsx` source file in `src/` exceeds **2,000 lines**.
+
 ---
 
 ## Key Request Flows

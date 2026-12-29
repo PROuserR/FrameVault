@@ -1422,3 +1422,39 @@ export function parseSavedSmbPreferences(
   };
 }
 
+/**
+ * Builds a stable per-session deduplication key for auto-loading a folder in the SMB Gallery.
+ */
+export function buildSmbFolderAutoLoadKey(sessionId: string, folderPath: string): string {
+  const cleanPath = (folderPath || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter((seg) => seg && seg !== '.' && seg !== '..')
+    .join('/');
+  return `${sessionId}::${cleanPath}`;
+}
+
+export interface ShouldAutoLoadSmbFolderInput {
+  sessionId: string;
+  isVirtualDemo: boolean;
+  browseMode: 'folders' | 'flat';
+  folderPath: string;
+  folderTruncated?: boolean;
+  folderSkipped?: boolean;
+  isLoadingFolder: boolean;
+  attemptedKeys: ReadonlySet<string>;
+}
+
+/**
+ * Determines whether opening a folder in the SMB Gallery should automatically fetch
+ * all remaining entries for that folder without requiring a manual button click.
+ */
+export function shouldAutoLoadSmbFolder(input: ShouldAutoLoadSmbFolderInput): boolean {
+  if (!input.sessionId || input.isVirtualDemo) return false;
+  if (input.browseMode !== 'folders') return false;
+  if (!input.folderTruncated || input.folderSkipped) return false;
+  if (input.isLoadingFolder) return false;
+  const key = buildSmbFolderAutoLoadKey(input.sessionId, input.folderPath);
+  return !input.attemptedKeys.has(key);
+}
