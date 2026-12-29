@@ -495,6 +495,26 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setSelectedArtifactId,
     onNotify,
   });
+
+  useEffect(() => {
+    if (studioWorkMode === 'workflow') {
+      const derivedRatio = mapDimensionsToGeminiAspectRatio(width, height);
+      setWfScriptRatio(derivedRatio);
+      if (wfPlan) {
+        setWfPlan((prev) =>
+          prev
+            ? {
+                ...prev,
+                stages: prev.stages.map((st) => ({
+                  ...st,
+                  aspectRatio: derivedRatio,
+                })),
+              }
+            : null
+        );
+      }
+    }
+  }, [width, height, studioWorkMode, setWfScriptRatio, setWfPlan, wfPlan]);
   const resolvePersistableUrl = useCallback(
     (rawUrl: string | undefined, filename: string, idHint?: string): string => {
       if (!rawUrl || typeof rawUrl !== 'string') return '';
