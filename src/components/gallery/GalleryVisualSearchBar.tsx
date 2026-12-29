@@ -8,12 +8,15 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bot,
   ImagePlus,
   Loader2,
   Palette,
   RotateCcw,
   ScanSearch,
+  Settings,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +28,9 @@ import {
   type VisualSearchMode,
 } from '@/utils/gallery/visualSearchLogic';
 import { imageSourceToCompactDataUrl } from '@/utils/gallery/visualSearchClient';
+import type { LocalLlmVisualBackendInfo } from '@/utils/gallery/localLlmVisualSearchLogic';
+import type { LocalLlmVisualProgress } from '@/utils/gallery/localLlmVisualSearch';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 
 export interface VisualReferencePreview {
   kind: 'gallery' | 'upload';
@@ -58,12 +64,21 @@ interface GalleryVisualSearchBarProps {
   error: string | null;
   activeSummary: VisualSearchActiveSummary | null;
   indexStats: VisualSearchIndexStats | null;
+  localLlmBackend?: LocalLlmVisualBackendInfo;
+  progress?: LocalLlmVisualProgress | null;
   onChangeQuery: (value: string) => void;
   onChangeMode: (mode: VisualSearchMode) => void;
   onChangeEngine: (engine: VisualSearchEngine) => void;
   onChangeMinScore: (minScore: number) => void;
   onSetReference: (ref: VisualReferencePreview | null) => void;
-  onSubmitSearch: (override?: { query?: string; mode?: VisualSearchMode; engine?: VisualSearchEngine; reference?: VisualReferencePreview | null }) => void;
+  onSubmitSearch: (override?: {
+    query?: string;
+    mode?: VisualSearchMode;
+    engine?: VisualSearchEngine;
+    reference?: VisualReferencePreview | null;
+    minScore?: number;
+  }) => void;
+  onCancelSearch?: () => void;
   onIndexAll: () => void;
   onClearIndex: () => void;
   onClearSearch: () => void;
@@ -83,12 +98,15 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
   error,
   activeSummary,
   indexStats,
+  localLlmBackend,
+  progress,
   onChangeQuery,
   onChangeMode,
   onChangeEngine,
   onChangeMinScore,
   onSetReference,
   onSubmitSearch,
+  onCancelSearch,
   onIndexAll,
   onClearIndex,
   onClearSearch,
@@ -96,6 +114,10 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDraggingRef, setIsDraggingRef] = useState(false);
+
+  const openAiSettings = () => {
+    useWorkspaceStore.getState().setActiveTab('settings');
+  };
 
   const suggestedQueries = buildSuggestedSearchQueries(availableTags);
 
@@ -215,20 +237,34 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
             <span>{reference ? 'Change Ref' : 'Reference'}</span>
           </button>
 
-          <button
-            type="button"
-            data-testid="visual-search-submit"
-            disabled={!canSearch || isSearching}
-            onClick={() => onSubmitSearch()}
-            className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
-          >
-            {isSearching ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5" />
-            )}
-            <span>{isSearching ? 'Searching...' : 'Search'}</span>
-          </button>
+          {isSearching && onCancelSearch ? (
+            <button
+              type="button"
+              data-testid="visual-search-stop"
+              onClick={onCancelSearch}
+              className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              <span>Stop</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="visual-search-submit"
+              disabled={!canSearch || isSearching || isIndexing}
+              onClick={() => onSubmitSearch()}
+              className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              {isSearching ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : engine === 'local-llm' ? (
+                <Bot className="w-3.5 h-3.5" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              <span>{isSearching ? 'Searching...' : 'Search'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -307,14 +343,15 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
             })}
           </div>
 
-          {/* Engine Switch: AI + Visual vs Local Color */}
+          {/* Engine Switch: AI + Visual vs Local LLM vs Local Color */}
           <div
             role="group"
             aria-label="Visual search engine"
-            className="inline-flex items-center p-0.5 rounded-xl bg-white/80 dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1]"
+            className="inline-flex flex-wrap items-center p-0.5 rounded-xl bg-white/80 dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1]"
           >
             <button
               type="button"
+              data-testid="visual-engine-hybrid"
               aria-pressed={engine === 'hybrid'}
               onClick={() => onChangeEngine('hybrid')}
               className={`px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
@@ -328,6 +365,22 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
             </button>
             <button
               type="button"
+              data-testid="visual-engine-local-llm"
+              aria-pressed={engine === 'local-llm'}
+              onClick={() => onChangeEngine('local-llm')}
+              title="Run vision search using your configured Local LLM (Ollama, LM Studio, llama.cpp, or Gemma 4 E2B)"
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                engine === 'local-llm'
+                  ? 'bg-[#111113] dark:bg-white/[0.14] text-white'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'
+              }`}
+            >
+              <Bot className="w-3 h-3" />
+              <span>Local LLM</span>
+            </button>
+            <button
+              type="button"
+              data-testid="visual-engine-local"
               aria-pressed={engine === 'local'}
               onClick={() => onChangeEngine('local')}
               className={`px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
@@ -385,8 +438,73 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
         </div>
       </div>
 
+      {/* Active Local LLM Model Indicator */}
+      {engine === 'local-llm' && localLlmBackend && (
+        <div
+          data-testid="visual-search-local-llm-status"
+          className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] ${
+            localLlmBackend.canRunLocalVision
+              ? 'bg-white/75 dark:bg-white/[0.04] border-[#E2E2DF] dark:border-white/[0.08] text-zinc-700 dark:text-zinc-300'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Bot className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="font-semibold truncate">
+              {localLlmBackend.canRunLocalVision
+                ? `Active model: ${localLlmBackend.displayName}`
+                : localLlmBackend.setupHint || localLlmBackend.displayName}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={openAiSettings}
+            className="inline-flex items-center gap-1 font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer shrink-0"
+          >
+            <Settings className="w-3 h-3" />
+            <span>AI Settings</span>
+          </button>
+        </div>
+      )}
+
+      {/* Live Progress Bar for Local LLM Inspection */}
+      {progress && (isSearching || isIndexing) && (
+        <div
+          data-testid="visual-search-progress"
+          className="px-3 py-2 rounded-xl bg-white/80 dark:bg-white/[0.04] border border-blue-500/25 space-y-1.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-medium text-[#111113] dark:text-[#F4F4F6] inline-flex items-center gap-1.5">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400" />
+              <span>
+                {isIndexing ? 'Indexing' : 'Inspecting'} {progress.completed} / {progress.total} via{' '}
+                {progress.backendLabel}
+                {!isIndexing ? ` · ${progress.matchesFound} matched >${minScore}%` : ''}
+              </span>
+            </span>
+            {onCancelSearch && (
+              <button
+                type="button"
+                onClick={onCancelSearch}
+                className="font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+              >
+                Stop
+              </button>
+            )}
+          </div>
+          <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-white/10 overflow-hidden">
+            <div
+              className="h-full bg-blue-600 transition-all duration-200"
+              style={{
+                width: `${Math.max(4, Math.min(100, Math.round((progress.completed / Math.max(1, progress.total)) * 100)))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Starter Natural-Language Suggestions (when idle) */}
-      {!activeSummary && !error && !reference && (
+      {!activeSummary && !error && !reference && !progress && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] text-zinc-400 dark:text-zinc-500">Try:</span>
           {suggestedQueries.map((sample) => (
@@ -410,22 +528,45 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
         <div
           role="alert"
           data-testid="visual-search-error"
-          className="flex items-start gap-2 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs"
+          className="flex flex-wrap items-start gap-2 px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs"
         >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span className="flex-1">{error}</span>
-          {engine === 'hybrid' && (
-            <button
-              type="button"
-              onClick={() => {
-                onChangeEngine('local');
-                onSubmitSearch({ engine: 'local' });
-              }}
-              className="font-semibold underline shrink-0 cursor-pointer"
-            >
-              Try Local Color
-            </button>
-          )}
+          <span className="flex-1 min-w-[180px]">{error}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            {engine === 'hybrid' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeEngine('local-llm');
+                  onSubmitSearch({ engine: 'local-llm' });
+                }}
+                className="font-semibold underline cursor-pointer"
+              >
+                Try Local LLM
+              </button>
+            )}
+            {engine === 'local-llm' && (
+              <button
+                type="button"
+                onClick={openAiSettings}
+                className="font-semibold underline cursor-pointer"
+              >
+                AI Settings
+              </button>
+            )}
+            {engine !== 'local' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeEngine('local');
+                  onSubmitSearch({ engine: 'local' });
+                }}
+                className="font-semibold underline cursor-pointer"
+              >
+                Try Local Color
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -441,11 +582,13 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
             </span>
             <span className="font-mono text-[11px] text-blue-700 dark:text-blue-300">
               {activeSummary.matchCount} {activeSummary.matchCount === 1 ? 'match' : 'matches'} · &gt;{minScore}% · {(activeSummary.durationMs / 1000).toFixed(1)}s
-              {activeSummary.aiReranked
-                ? ' · AI Verified'
-                : activeSummary.engineUsed === 'local'
-                  ? ' · Local Color'
-                  : ' · Semantic + Color'}
+              {activeSummary.engineUsed === 'local-llm'
+                ? ' · Local LLM'
+                : activeSummary.aiReranked
+                  ? ' · AI Verified'
+                  : activeSummary.engineUsed === 'local'
+                    ? ' · Local Color'
+                    : ' · Semantic + Color'}
             </span>
           </div>
           <button

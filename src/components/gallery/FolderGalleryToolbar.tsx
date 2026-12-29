@@ -63,6 +63,8 @@ import type {
   VisualSearchMatch,
   VisualSearchMode,
 } from '@/utils/gallery/visualSearchLogic';
+import type { LocalLlmVisualBackendInfo } from '@/utils/gallery/localLlmVisualSearchLogic';
+import type { LocalLlmVisualProgress } from '@/utils/gallery/localLlmVisualSearch';
 import type { VirtualAlbum } from '@/utils/core/workspaceSqliteClient';
 
 interface FolderGalleryToolbarProps {
@@ -113,6 +115,8 @@ interface FolderGalleryToolbarProps {
   visualSummary: VisualSearchActiveSummary | null;
   visualError: string | null;
   visualIndexStats: VisualSearchIndexStats | null;
+  visualProgress?: LocalLlmVisualProgress | null;
+  localLlmBackend?: LocalLlmVisualBackendInfo;
   isVisualSearching: boolean;
   isVisualIndexing: boolean;
   totalPhotoCount: number;
@@ -123,6 +127,7 @@ interface FolderGalleryToolbarProps {
     reference?: VisualReferencePreview | null;
     minScore?: number;
   }) => void;
+  onCancelVisualSearch?: () => void;
   onIndexAllVisualSearch: () => void;
   onClearVisualIndex: () => void;
   onClearVisualSearch: () => void;
@@ -227,10 +232,13 @@ export const FolderGalleryToolbar: React.FC<FolderGalleryToolbarProps> = ({
   visualSummary,
   visualError,
   visualIndexStats,
+  visualProgress,
+  localLlmBackend,
   isVisualSearching,
   isVisualIndexing,
   totalPhotoCount,
   onSubmitVisualSearch,
+  onCancelVisualSearch,
   onIndexAllVisualSearch,
   onClearVisualIndex,
   onClearVisualSearch,
@@ -726,6 +734,8 @@ export const FolderGalleryToolbar: React.FC<FolderGalleryToolbarProps> = ({
           error={visualError}
           activeSummary={visualSummary}
           indexStats={visualIndexStats}
+          localLlmBackend={localLlmBackend}
+          progress={visualProgress}
           onChangeQuery={onVisualQueryChange}
           onChangeMode={onVisualModeChange}
           onChangeEngine={onVisualEngineChange}
@@ -737,6 +747,7 @@ export const FolderGalleryToolbar: React.FC<FolderGalleryToolbarProps> = ({
           }}
           onSetReference={onSetVisualReference}
           onSubmitSearch={onSubmitVisualSearch}
+          onCancelSearch={onCancelVisualSearch}
           onIndexAll={onIndexAllVisualSearch}
           onClearIndex={onClearVisualIndex}
           onClearSearch={onClearVisualSearch}

@@ -9,7 +9,7 @@
  */
 
 export type VisualSearchMode = 'semantic' | 'style' | 'subject' | 'visual';
-export type VisualSearchEngine = 'hybrid' | 'local';
+export type VisualSearchEngine = 'hybrid' | 'local-llm' | 'local';
 
 export interface VisualFingerprintStats {
   brightness: number; // 0..1
@@ -123,7 +123,9 @@ export function sanitizeVisualSearchMode(value: unknown): VisualSearchMode {
 }
 
 export function sanitizeVisualSearchEngine(value: unknown): VisualSearchEngine {
-  return value === 'local' ? 'local' : 'hybrid';
+  if (value === 'local') return 'local';
+  if (value === 'local-llm') return 'local-llm';
+  return 'hybrid';
 }
 
 /** Cosine similarity bounded to [-1, 1]; returns 0 for empty or mismatched vectors. */

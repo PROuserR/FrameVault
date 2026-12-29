@@ -464,12 +464,15 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
             visualSummary={visualSearch.visualSummary}
             visualError={visualSearch.visualError}
             visualIndexStats={visualSearch.visualIndexStats}
+            visualProgress={visualSearch.visualProgress}
+            localLlmBackend={visualSearch.localLlmBackend}
             isVisualSearching={visualSearch.isVisualSearching}
             isVisualIndexing={visualSearch.isVisualIndexing}
             totalPhotoCount={visualSearch.totalPhotoCount}
             onSubmitVisualSearch={(override) =>
               void visualSearch.handleExecuteVisualSearch(override)
             }
+            onCancelVisualSearch={visualSearch.handleCancelVisualSearch}
             onIndexAllVisualSearch={() => void visualSearch.handlePreIndexVisualSearch()}
             onClearVisualIndex={() => void visualSearch.handleClearVisualIndex()}
             onClearVisualSearch={visualSearch.handleClearVisualSearch}

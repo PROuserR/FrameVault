@@ -21,6 +21,18 @@ import {
   type VisualSearchMatch,
   type VisualSearchMode,
 } from '@/utils/gallery/visualSearchLogic';
+import {
+  CUSTOM_LLM_SETTINGS_EVENT,
+  loadCustomLlmSettings,
+  usesCustomEndpointLlm,
+  type CustomLlmSettings,
+} from '@/utils/assistant/customLlmConfig';
+import { resolveLocalLlmVisualBackend } from '@/utils/gallery/localLlmVisualSearchLogic';
+import {
+  preIndexWithLocalLlm,
+  runLocalLlmVisualSearch,
+  type LocalLlmVisualProgress,
+} from '@/utils/gallery/localLlmVisualSearch';
 import type {
   VisualReferencePreview,
   VisualSearchActiveSummary,
@@ -43,19 +55,47 @@ export function useFolderGalleryVisualSearch({
   setIncludeNestedInFolder,
   onNotify,
 }: UseFolderGalleryVisualSearchParams) {
+  const [customLlmSettings, setCustomLlmSettings] = useState<CustomLlmSettings>(() =>
+    loadCustomLlmSettings()
+  );
   const [showVisualSearch, setShowVisualSearch] = useState<boolean>(false);
   const [visualQuery, setVisualQuery] = useState<string>('');
   const [visualMode, setVisualMode] = useState<VisualSearchMode>('semantic');
-  const [visualEngine, setVisualEngine] = useState<VisualSearchEngine>('hybrid');
+  const [visualEngine, setVisualEngine] = useState<VisualSearchEngine>(() =>
+    usesCustomEndpointLlm(loadCustomLlmSettings().provider) ? 'local-llm' : 'hybrid'
+  );
+  const userPickedEngineRef = useRef<boolean>(false);
   const [visualMinScore, setVisualMinScore] = useState<number>(DEFAULT_VISUAL_SEARCH_MIN_SCORE);
   const [visualReference, setVisualReference] = useState<VisualReferencePreview | null>(null);
   const [visualMatches, setVisualMatches] = useState<VisualSearchMatch[] | null>(null);
   const [visualSummary, setVisualSummary] = useState<VisualSearchActiveSummary | null>(null);
   const [visualError, setVisualError] = useState<string | null>(null);
   const [visualIndexStats, setVisualIndexStats] = useState<VisualSearchIndexStats | null>(null);
+  const [visualProgress, setVisualProgress] = useState<LocalLlmVisualProgress | null>(null);
   const [isVisualSearching, setIsVisualSearching] = useState<boolean>(false);
   const [isVisualIndexing, setIsVisualIndexing] = useState<boolean>(false);
   const visualSearchAbortRef = useRef<AbortController | null>(null);
+
+  const localLlmBackend = useMemo(
+    () => resolveLocalLlmVisualBackend(customLlmSettings),
+    [customLlmSettings]
+  );
+
+  useEffect(() => {
+    const onSettingsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<CustomLlmSettings>).detail;
+      const next = detail || loadCustomLlmSettings();
+      setCustomLlmSettings(next);
+    };
+    window.addEventListener(CUSTOM_LLM_SETTINGS_EVENT, onSettingsChanged);
+    return () => window.removeEventListener(CUSTOM_LLM_SETTINGS_EVENT, onSettingsChanged);
+  }, []);
+
+  const handleChangeVisualEngine = useCallback((next: VisualSearchEngine) => {
+    userPickedEngineRef.current = true;
+    setVisualEngine(next);
+    setVisualError(null);
+  }, []);
 
   const visualMatchById = useMemo(() => {
     const map = new Map<string, VisualSearchMatch>();
@@ -74,17 +114,34 @@ export function useFolderGalleryVisualSearch({
     if (!showVisualSearch) return;
     let cancelled = false;
     void fetchVisualIndexStats('local').then((stats) => {
-      if (!cancelled && stats) setVisualIndexStats(stats);
+      if (!cancelled && stats) {
+        setVisualIndexStats(stats);
+        if (
+          !userPickedEngineRef.current &&
+          !stats.geminiConfigured &&
+          usesCustomEndpointLlm(customLlmSettings.provider)
+        ) {
+          setVisualEngine('local-llm');
+        }
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [showVisualSearch]);
+  }, [showVisualSearch, customLlmSettings.provider]);
 
   useEffect(() => {
     return () => {
       visualSearchAbortRef.current?.abort();
     };
+  }, []);
+
+  const handleCancelVisualSearch = useCallback(() => {
+    visualSearchAbortRef.current?.abort();
+    visualSearchAbortRef.current = null;
+    setIsVisualSearching(false);
+    setIsVisualIndexing(false);
+    setVisualProgress(null);
   }, []);
 
   const handleClearVisualSearch = useCallback(() => {
@@ -94,6 +151,7 @@ export function useFolderGalleryVisualSearch({
     setVisualMatches(null);
     setVisualSummary(null);
     setVisualError(null);
+    setVisualProgress(null);
   }, []);
 
   const handleExecuteVisualSearch = useCallback(
@@ -107,6 +165,9 @@ export function useFolderGalleryVisualSearch({
       const nextQuery = (override?.query !== undefined ? override.query : visualQuery).trim();
       const nextMode = override?.mode ?? visualMode;
       const nextEngine = override?.engine ?? visualEngine;
+      if (override?.engine) {
+        userPickedEngineRef.current = true;
+      }
       const nextRef = override?.reference !== undefined ? override.reference : visualReference;
       const nextMinScore = Math.max(
         DEFAULT_VISUAL_SEARCH_MIN_SCORE,
@@ -130,9 +191,67 @@ export function useFolderGalleryVisualSearch({
 
       setIsVisualSearching(true);
       setVisualError(null);
+      setVisualProgress(null);
       setShowVisualSearch(true);
 
       try {
+        if (nextEngine === 'local-llm') {
+          const latestSettings = loadCustomLlmSettings();
+          setCustomLlmSettings(latestSettings);
+          const refItem =
+            nextRef?.kind === 'gallery' && nextRef.galleryItemId
+              ? photoPool.find((it) => it.id === nextRef.galleryItemId) || null
+              : null;
+
+          const outcome = await runLocalLlmVisualSearch({
+            settings: latestSettings,
+            photoPool,
+            queryText: nextQuery,
+            mode: nextMode,
+            minScore: nextMinScore,
+            referenceItem: refItem,
+            referenceImageDataUrl:
+              nextRef?.kind === 'upload' ? nextRef.uploadedDataUrl : undefined,
+            maxItems: 48,
+            signal: controller.signal,
+            onProgress: (progress, partialMatches) => {
+              if (controller.signal.aborted) return;
+              setVisualProgress(progress);
+              setVisualMatches(partialMatches);
+              if (partialMatches.length > 0 && browseMode === 'folders') {
+                setBrowseMode('flat');
+                setIncludeNestedInFolder(true);
+              }
+            },
+          });
+
+          if (controller.signal.aborted) return;
+          setVisualMatches(outcome.matches);
+          if (outcome.indexStats) {
+            setVisualIndexStats(outcome.indexStats);
+          }
+          setVisualSummary({
+            querySummary: outcome.querySummary,
+            matchCount: outcome.matches.length,
+            durationMs: outcome.durationMs,
+            engineUsed: 'local-llm',
+            aiReranked: true,
+            newlyEmbeddedCount: outcome.inspectedCount,
+            reusedFromCacheCount: 0,
+          });
+          setVisualProgress(null);
+          if (outcome.matches.length > 0 && browseMode === 'folders') {
+            setBrowseMode('flat');
+            setIncludeNestedInFolder(true);
+          }
+          onNotify?.(
+            `Found ${outcome.matches.length} visual ${
+              outcome.matches.length === 1 ? 'match' : 'matches'
+            } above ${nextMinScore}% via ${outcome.backendLabel}.`
+          );
+          return;
+        }
+
         const prepared = await prepareGalleryItemsForVisualSearch(photoPool, 48);
         if (controller.signal.aborted) return;
 
@@ -203,6 +322,7 @@ export function useFolderGalleryVisualSearch({
       } finally {
         if (!controller.signal.aborted) {
           setIsVisualSearching(false);
+          setVisualProgress(null);
         }
       }
     },
@@ -241,9 +361,45 @@ export function useFolderGalleryVisualSearch({
   const handlePreIndexVisualSearch = useCallback(async () => {
     const photoPool = itemsRef.current.filter((it) => getGalleryMediaKind(it) === 'image');
     if (photoPool.length === 0) return;
+
+    visualSearchAbortRef.current?.abort();
+    const controller = new AbortController();
+    visualSearchAbortRef.current = controller;
+
     setIsVisualIndexing(true);
     setVisualError(null);
+    setVisualProgress(null);
+
     try {
+      if (visualEngine === 'local-llm') {
+        const latestSettings = loadCustomLlmSettings();
+        setCustomLlmSettings(latestSettings);
+        const outcome = await preIndexWithLocalLlm({
+          settings: latestSettings,
+          photoPool,
+          mode: visualMode,
+          maxItems: 48,
+          signal: controller.signal,
+          onProgress: (completed, total, backendLabel) => {
+            if (controller.signal.aborted) return;
+            setVisualProgress({
+              completed,
+              total,
+              backendLabel,
+              matchesFound: 0,
+            });
+          },
+        });
+        if (controller.signal.aborted) return;
+        if (outcome.indexStats) {
+          setVisualIndexStats(outcome.indexStats);
+        }
+        onNotify?.(
+          `Pre-indexed ${outcome.indexedCount} images with captions & tags via ${outcome.backendLabel}.`
+        );
+        return;
+      }
+
       const prepared = await prepareGalleryItemsForVisualSearch(photoPool, 48);
       const res = await runVisualSearchRequest({
         action: 'index',
@@ -252,15 +408,25 @@ export function useFolderGalleryVisualSearch({
         engine: visualEngine,
         useAiRerank: false,
         items: prepared,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       if (res.ok === false) {
         setVisualError(res.error);
         return;
       }
       setVisualIndexStats(res.data.indexStats);
       onNotify?.(res.data.querySummary);
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
+      setVisualError(err instanceof Error ? err.message : 'Visual indexing failed. Please retry.');
     } finally {
-      setIsVisualIndexing(false);
+      if (!controller.signal.aborted) {
+        setIsVisualIndexing(false);
+        setVisualProgress(null);
+      }
     }
   }, [itemsRef, visualMode, visualEngine, onNotify]);
 
@@ -280,23 +446,26 @@ export function useFolderGalleryVisualSearch({
     visualMode,
     setVisualMode,
     visualEngine,
-    setVisualEngine,
+    setVisualEngine: handleChangeVisualEngine,
     visualMinScore,
     setVisualMinScore,
     visualReference,
     setVisualReference,
     visualMatches,
-    visualMatchById,
     visualSummary,
     visualError,
     visualIndexStats,
+    visualProgress,
+    localLlmBackend,
     isVisualSearching,
     isVisualIndexing,
     totalPhotoCount,
+    handleCancelVisualSearch,
     handleClearVisualSearch,
     handleExecuteVisualSearch,
     handleFindSimilarById,
     handlePreIndexVisualSearch,
     handleClearVisualIndex,
+    visualMatchById,
   };
 }

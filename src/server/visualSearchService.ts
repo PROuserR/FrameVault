@@ -562,6 +562,20 @@ export async function executeVisualSearch(params: VisualSearchExecuteParams): Pr
           caption: caption || existing?.caption || '',
           jpeg: compactJpeg,
         });
+        if (caption || tags.length > 0) {
+          toUpsert.push({
+            itemKey,
+            scope,
+            filename,
+            contentHash,
+            fingerprint,
+            embeddingModel: existing?.embeddingModel || '',
+            embedding: cachedEmbedding,
+            caption,
+            tags,
+            dominantColors: fingerprint.dominantColors,
+          });
+        }
       } else if (effectiveEngine === 'hybrid') {
         const idx = candidateEntries.length;
         candidateEntries.push({
