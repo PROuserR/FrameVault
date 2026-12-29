@@ -563,3 +563,52 @@ html[data-fv-theme="liquid-glass-dark"] .fv-card-lift:hover {
   content-visibility: auto;
   contain-intrinsic-size: auto 260px;
 }
+
+/* Native mobile ergonomics: safe-area insets, overflow clipping, smooth touch rails */
+html,
+body {
+  overflow-x: clip;
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.fv-mobile-rail {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.fv-mobile-rail::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  input[type='text'],
+  input[type='url'],
+  input[type='search'],
+  input[type='number'],
+  input[type='password'],
+  input[type='email'],
+  textarea {
+    font-size: 16px;
+  }
+}
+

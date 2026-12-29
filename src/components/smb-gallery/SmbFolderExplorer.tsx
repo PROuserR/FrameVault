@@ -174,7 +174,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
   const parentPath = getParentFolderPath(currentFolderPath);
 
   return (
-    <div className="px-3 sm:px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 bg-[#F6F6F4]/60 dark:bg-white/[0.015]">
+    <div className="px-3 sm:px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 bg-white/70 dark:bg-[#111115]/60">
       <div className="flex items-center gap-1.5 min-w-0 flex-1 basis-full lg:basis-auto">
         <button
           type="button"
@@ -183,7 +183,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
           aria-label={showSidebar ? 'Hide folder tree sidebar' : 'Show folder tree sidebar'}
           className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
             showSidebar
-              ? 'bg-white dark:bg-[#1E1E26] border-[#E2E2DF] dark:border-white/[0.12] text-[#111113] dark:text-[#F4F4F6]'
+              ? 'bg-[#EEEEEC] dark:bg-[#1E1E26] border-[#E2E2DF] dark:border-white/[0.12] text-[#111113] dark:text-[#F4F4F6]'
               : 'bg-transparent border-transparent text-zinc-600 dark:text-zinc-400 hover:bg-[#EEEEEC] dark:hover:bg-white/[0.06] hover:text-[#111113] dark:hover:text-white'
           }`}
         >
@@ -208,7 +208,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
 
             <nav
               aria-label={ariaLabel}
-              className="flex items-center gap-0.5 overflow-x-auto min-w-0 py-0.5"
+              className="fv-mobile-rail flex items-center gap-0.5 min-w-0 py-0.5"
             >
               {breadcrumbs.map((crumb, idx) => {
                 const isLast = idx === breadcrumbs.length - 1;
@@ -224,7 +224,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
                       type="button"
                       onClick={() => onNavigateFolder(crumb.path)}
                       aria-current={isLast ? 'location' : undefined}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                         isLast
                           ? 'font-semibold text-[#111113] dark:text-[#F4F4F6] bg-[#EEEEEC] dark:bg-white/[0.08]'
                           : 'font-medium text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC]/70 dark:hover:bg-white/[0.05]'
@@ -257,7 +257,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
 
       <div className="flex flex-wrap items-center gap-2 max-w-full">
         {browseMode === 'folders' && currentHasSubfolders && (
-          <label className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-white dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-medium text-zinc-700 dark:text-zinc-300 cursor-pointer whitespace-nowrap shrink-0">
+          <label className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-medium text-zinc-700 dark:text-zinc-300 cursor-pointer whitespace-nowrap shrink-0">
             <input
               type="checkbox"
               checked={includeNestedInFolder}
@@ -277,7 +277,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
           {(
             [
               { id: 'folders', label: 'By Folder', icon: FolderTree },
-              { id: 'flat', label: 'All Flat', icon: LayoutGrid },
+              { id: 'flat', label: 'All', icon: LayoutGrid },
             ] as const
           ).map(({ id, label, icon: Icon }) => {
             const active = browseMode === id;
@@ -288,7 +288,7 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
                 type="button"
                 onClick={() => onChangeBrowseMode(id)}
                 aria-pressed={active}
-                className={`relative inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer fv-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer fv-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                   active
                     ? 'text-[#111113] dark:text-white'
                     : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'

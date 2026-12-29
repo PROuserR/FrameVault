@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_VISUAL_SEARCH_MIN_SCORE,
   buildSuggestedSearchQueries,
   computeFingerprintSimilarity,
   cosineSimilarity,
@@ -8,6 +9,7 @@ import {
   deserializeVectorFromBuffer,
   hammingDistanceHex,
   histogramIntersection,
+  matchesVisualSearchMinScore,
   normalizeScorePercent,
   rankVisualSearchMatches,
   serializeVectorToBuffer,
@@ -139,5 +141,33 @@ describe('visualSearchLogic', () => {
     const tips = buildSuggestedSearchQueries(['sunset', 'architecture']);
     assert.ok(tips.length > 0);
     assert.ok(tips.length <= 5);
+  });
+
+  it('defaults to 70 and filters strictly above the minimum score threshold', () => {
+    assert.equal(DEFAULT_VISUAL_SEARCH_MIN_SCORE, 70);
+    assert.equal(matchesVisualSearchMinScore(70, 70), false);
+    assert.equal(matchesVisualSearchMinScore(69, 70), false);
+    assert.equal(matchesVisualSearchMinScore(71, 70), true);
+    assert.equal(matchesVisualSearchMinScore(95, 70), true);
+    assert.equal(matchesVisualSearchMinScore(0, 0), true);
+
+    const base = makeFingerprint();
+    const far = makeFingerprint({
+      dHashHex: 'fedcba9876543210',
+      colorHist: [...Array(12).fill(0), ...Array(12).fill(1 / 12)],
+      stats: { brightness: 0.1, contrast: 0.9, warmth: -0.9, saturation: 0.1, edgeDensity: 0.9, aspectRatio: 0.5 },
+    });
+    const ranked = rankVisualSearchMatches({
+      candidates: [
+        { id: 'strong', itemKey: 'local:strong', filename: 'strong.jpg', fingerprint: base },
+        { id: 'weak', itemKey: 'local:weak', filename: 'weak.jpg', fingerprint: far },
+      ],
+      referenceFingerprint: base,
+      mode: 'visual',
+      engine: 'local',
+      minScore: DEFAULT_VISUAL_SEARCH_MIN_SCORE,
+    });
+    assert.deepEqual(ranked.map((m) => m.id), ['strong']);
+    assert.ok(ranked[0].score > 70);
   });
 });

@@ -406,10 +406,10 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
                 }}
                 aria-label={`Download ${item.filename}`}
                 title={`Download ${item.filename}`}
-                className={`w-8 h-8 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center bg-black/55 text-white/90 backdrop-blur-xs hover:bg-black/80 disabled:opacity-90 focus-visible:opacity-100 transition-opacity cursor-pointer ${
+                className={`hidden sm:flex w-7 h-7 rounded-lg items-center justify-center bg-black/55 text-white/90 backdrop-blur-xs hover:bg-black/80 disabled:opacity-90 focus-visible:opacity-100 transition-opacity cursor-pointer ${
                   isDownloading
                     ? 'opacity-100'
-                    : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+                    : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
                 }`}
               >
                 {isDownloading ? (
@@ -544,22 +544,22 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
             </span>
           </div>
         ) : (
-          <div className="px-3 py-2.5 space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] truncate">
+          <div className="px-2.5 sm:px-3 py-2 sm:py-2.5 space-y-0.5 sm:space-y-1">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+              <div className="text-[11px] sm:text-xs font-semibold text-[#111113] dark:text-[#F4F4F6] truncate">
                 {item.filename}
               </div>
               {(item.rating || 0) > 0 && (
                 <span
                   aria-label={`Rated ${item.rating} out of 5 stars`}
-                  className="inline-flex items-center gap-0.5 text-[11px] font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400 shrink-0"
+                  className="inline-flex items-center gap-0.5 text-[10px] sm:text-[11px] font-mono tabular-nums font-semibold text-amber-600 dark:text-amber-400 shrink-0"
                 >
                   <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
                   {item.rating}
                 </span>
               )}
             </div>
-            <div className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 truncate">
+            <div className="text-[10px] sm:text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 truncate">
               {isAudio
                 ? `${item.format} Audio`
                 : isVideo

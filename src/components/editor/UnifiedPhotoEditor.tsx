@@ -594,7 +594,7 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
         <div
           role="tablist"
           aria-label="Photo Editing Tools"
-          className="pt-3.5 border-t border-[#E2E2DF] dark:border-white/[0.08] flex flex-wrap items-center gap-1.5"
+          className="fv-mobile-rail pt-3.5 border-t border-[#E2E2DF] dark:border-white/[0.08] flex flex-nowrap md:flex-wrap items-center gap-1.5"
         >
           {UNIFIED_EDITOR_TOOLS.map((tool) => {
             const Icon = TOOL_ICONS[tool.id];
@@ -607,7 +607,7 @@ export const UnifiedPhotoEditor: React.FC<UnifiedPhotoEditorProps> = ({
                 data-testid={`editor-tool-${tool.id}`}
                 aria-selected={isSelected}
                 onClick={() => handleSelectTool(tool.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                className={`inline-flex items-center gap-1.5 min-h-[40px] md:min-h-0 px-3 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
                   isSelected
                     ? 'bg-[#111113] border-[#111113] dark:bg-[#3B6CFF] dark:border-[#3B6CFF] text-white shadow-xs'
                     : 'bg-[#F6F6F4] dark:bg-[#18181D] border-[#E2E2DF] dark:border-white/[0.08] text-[#52525B] dark:text-[#A1A1AA] hover:border-[#2F6BFF]/40 hover:text-[#111113] dark:hover:text-[#F4F4F6]'

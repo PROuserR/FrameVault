@@ -401,7 +401,7 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
       aria-label="Workspace notifications and transfers"
       aria-live="polite"
       data-testid="notification-dock"
-      className="fixed bottom-3 left-3 right-[74px] sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-3 sm:w-[420px] z-[45] pointer-events-none flex flex-col gap-1.5 max-h-[38vh] overflow-y-auto"
+      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] left-3 right-3 md:left-1/2 md:right-auto md:-translate-x-1/2 md:bottom-3 md:w-[420px] z-[45] pointer-events-none flex flex-col gap-1.5 max-h-[38vh] overflow-y-auto"
     >
       {/* Compact Clear Utility tucked cleanly when multiple notices exist */}
       {notifications.length >= 2 && onClearAllNotifications && (

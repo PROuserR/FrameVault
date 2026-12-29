@@ -158,8 +158,8 @@ export const SmbConnectionWorkbench: React.FC<SmbConnectionWorkbenchProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0 w-full xl:w-auto">
+            <div className="flex items-center gap-1.5 flex-1 sm:flex-none min-w-0">
               <label htmlFor="smb-subnet-input" className="sr-only">
                 Wi-Fi / LAN Subnet CIDR
               </label>
@@ -170,7 +170,7 @@ export const SmbConnectionWorkbench: React.FC<SmbConnectionWorkbenchProps> = ({
                 onChange={(e) => setSubnetCidr(e.target.value)}
                 placeholder="192.168.1.0/24"
                 aria-label="Wi-Fi or LAN Subnet CIDR"
-                className="w-36 h-9 px-3 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-mono text-[#111113] dark:text-[#F4F4F6] placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full sm:w-36 h-10 sm:h-9 px-3 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] text-xs font-mono text-[#111113] dark:text-[#F4F4F6] placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 

@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import {
   Plus_Jakarta_Sans,
   Bricolage_Grotesque,
@@ -48,6 +48,16 @@ const manrope = Manrope({
 const SITE_TITLE = 'FrameVault — Capture, Local AI Synthesis & Grading Studio';
 const SITE_DESCRIPTION =
   'FrameVault local-first imaging suite: full-resolution web & Instagram capture, local folder gallery, batch crop/resize, non-destructive color grading, GIF89a motion, Ollama/Gemma vision, and local SD/ComfyUI/MOSS generation.';
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#F6F6F4' },
+    { media: '(prefers-color-scheme: dark)', color: '#09090B' },
+  ],
+};
 
 export const metadata: Metadata = {
   title: SITE_TITLE,

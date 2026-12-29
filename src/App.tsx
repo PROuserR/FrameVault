@@ -11,6 +11,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Header, type WorkspaceTabId } from '@/components/layout/Header';
 import { StudioSidebar } from '@/components/layout/StudioSidebar';
 import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
+import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import type { ExtractorMode } from '@/components/scraper/ScraperControls';
 import { WorkingTrayBar } from '@/components/layout/WorkingTrayBar';
 import {
@@ -634,7 +635,7 @@ export default function App() {
             isMobileMenuOpen={isMobileNavOpen}
           />
 
-          <main className="fv-main-workspace flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+          <main className="fv-main-workspace flex-1 w-full px-3 sm:px-6 lg:px-8 pt-3 sm:pt-6 lg:pt-8 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-8 space-y-4 sm:space-y-6">
             <WorkingTrayBar
               items={trayImages}
               onRemoveItem={handleRemoveTrayItem}
@@ -902,7 +903,7 @@ export default function App() {
             showToast={showToast}
           />
 
-          <footer className="mt-auto border-t border-[#E2E2DF] dark:border-white/[0.07] py-4 px-4 sm:px-6 lg:px-8 bg-[#F6F6F4]/80 dark:bg-[#09090B]/80 backdrop-blur-md transition-colors">
+          <footer className="hidden md:block mt-auto border-t border-[#E2E2DF] dark:border-white/[0.07] py-4 px-4 sm:px-6 lg:px-8 bg-[#F6F6F4]/80 dark:bg-[#09090B]/80 backdrop-blur-md transition-colors">
             <div className="w-full sm:pr-16 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#64646D] dark:text-[#8E909C]">
               <div className="flex items-center gap-2">
                 <span className="font-display font-semibold text-[#111113] dark:text-[#F4F4F6]">
@@ -916,6 +917,14 @@ export default function App() {
               </div>
             </div>
           </footer>
+
+          <MobileBottomNav
+            activeTab={activeTab}
+            isDrawerOpen={isMobileNavOpen}
+            onSelectTab={handleSelectTab}
+            onPrefetchTab={prefetchStudioChunk}
+            onOpenMore={() => setIsMobileNavOpen(true)}
+          />
         </div>
       </div>
     </MotionConfig>

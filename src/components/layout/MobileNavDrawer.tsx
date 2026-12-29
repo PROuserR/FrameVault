@@ -105,7 +105,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
             animate={{ x: 0 }}
             exit={{ x: '-100%' }}
             transition={{ type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }}
-            className="relative z-10 w-[min(86vw,304px)] max-w-full h-full flex flex-col bg-[#FBFBFA] dark:bg-[#0D0D10] border-r border-[var(--fv-border)] shadow-2xl select-none"
+            className="relative z-10 w-[min(86vw,304px)] max-w-full h-full pt-safe pb-safe flex flex-col bg-[#FBFBFA] dark:bg-[#0D0D10] border-r border-[var(--fv-border)] shadow-2xl select-none"
           >
             {/* Brand Header + Close */}
             <div className="h-14 px-4 flex items-center justify-between gap-2 border-b border-[var(--fv-border)] shrink-0">

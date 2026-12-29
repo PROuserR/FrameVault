@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FolderOpen, FolderX, ImagePlus, RefreshCw } from 'lucide-react';
 import { FolderGalleryItem, getGalleryMediaKind } from '@/utils/gallery/folderGalleryLogic';
 import type { FolderBrowseMode, LocalOtherFileRecord } from '@/utils/gallery/folderTreeLogic';
-import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
+import { formatGallerySummaryLine } from '@/utils/gallery/galleryToolbarLogic';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import { FolderTreeSidebar } from '@/components/smb-gallery/SmbFolderExplorer';
 import { useExplorerSelection } from '@/hooks/useExplorerSelection';
@@ -328,28 +328,32 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
         />
       ) : (
         <>
-          <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 px-0.5">
-            <div className="space-y-1 min-w-0">
+          <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-0.5">
+            <div className="space-y-0.5 min-w-0">
               {embedded ? (
-                <h2 className="font-display text-lg sm:text-xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
-                  Local Folder
+                <h2 className="font-display text-lg sm:text-xl font-semibold text-[#111113] dark:text-[#F4F4F6] tracking-tight truncate">
+                  {folderName || 'Local Folder'}
                 </h2>
               ) : (
-                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
-                  Folder Gallery
+                <h1 className="font-display text-xl sm:text-2xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight truncate">
+                  {folderName || 'Folder Gallery'}
                 </h1>
               )}
-              <p className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
-                {folderName} · {filtering.visibleItems.length}
-                {filtering.visibleItems.length !== items.length ? ` of ${items.length}` : ''}{' '}
-                {filtering.hasNonImageMedia ? 'items' : 'images'}
-                {otherFiles.length > 0
-                  ? ` · ${otherFiles.length} other file${otherFiles.length === 1 ? '' : 's'}`
-                  : ''}{' '}
-                · {filtering.totalFolderCount} folder{filtering.totalFolderCount === 1 ? '' : 's'}
-                {filtering.totalBytes > 0 ? ` · ${formatBytesCompact(filtering.totalBytes)}` : ''}
-                {filtering.cachedThumbsCount > 0 ? ` · ${filtering.cachedThumbsCount} cached` : ''}
-                {filtering.starredCount > 0 ? ` · ${filtering.starredCount} starred` : ''}
+              <p className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400 truncate">
+                {formatGallerySummaryLine({
+                  visibleCount:
+                    filtering.browseMode === 'folders' &&
+                    !filtering.includeNestedInFolder &&
+                    !filtering.hasAttributeOrSearchFilter
+                      ? items.length
+                      : filtering.visibleItems.length,
+                  totalCount: items.length,
+                  itemNoun: filtering.hasNonImageMedia ? 'items' : 'photos',
+                  folderCount: filtering.totalFolderCount,
+                  otherFilesCount: otherFiles.length,
+                  totalBytes: filtering.totalBytes,
+                  starredCount: filtering.starredCount,
+                })}
               </p>
             </div>
 
@@ -360,7 +364,7 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   onClick={() => void session.handleReloadActiveFolder()}
                   disabled={session.isReadingFolder}
                   title="Rescan this folder directly from the filesystem"
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-2 bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 disabled:opacity-50 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 py-2 bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-blue-500/60 disabled:opacity-50 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 text-blue-600 dark:text-blue-400 ${
@@ -377,30 +381,31 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
                   void session.handlePickFolder(() => folderInputRef.current?.click())
                 }
                 disabled={session.isReadingFolder}
-                className="fv-press inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-0 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="fv-press inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
-                <span>Change Folder</span>
+                <span>Open Folder</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={session.isReadingFolder}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-3 py-2 bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-zinc-300 dark:hover:border-white/20 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 py-2 bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.08] hover:border-zinc-300 dark:hover:border-white/20 text-[#111113] dark:text-[#F4F4F6] rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <ImagePlus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span>Pick Files</span>
+                <ImagePlus className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+                <span className="hidden sm:inline">Add Files</span>
+                <span className="sm:hidden">Files</span>
               </button>
 
               <button
                 type="button"
                 onClick={session.handleClearGallery}
                 aria-label="Close loaded folder"
-                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-0 px-2.5 py-2 text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-2.5 py-2 text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FolderX className="w-3.5 h-3.5" />
-                <span>Close Folder</span>
+                <span>Close</span>
               </button>
             </div>
           </header>

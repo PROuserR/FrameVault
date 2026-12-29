@@ -294,7 +294,7 @@ export const SmbGalleryViewport: React.FC<SmbGalleryViewportProps> = ({
                 modifier={activeModifier}
               />
               {isDraggingMarquee && (
-                <div className="fixed bottom-4 right-4 z-40 px-3 py-1.5 rounded-full bg-[#111113] text-white text-[11px] font-mono shadow-lg pointer-events-none">
+                <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-4 right-4 z-40 px-3 py-1.5 rounded-full bg-[#111113] text-white text-[11px] font-mono shadow-lg pointer-events-none">
                   Selecting ({selectedIds.size})
                 </div>
               )}

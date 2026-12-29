@@ -632,7 +632,7 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         <div
           role="tablist"
           aria-label="Settings Categories"
-          className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#EEEEEC] dark:bg-[#09090B] border border-[var(--fv-border)]"
+          className="fv-mobile-rail flex flex-nowrap md:flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#EEEEEC] dark:bg-[#09090B] border border-[var(--fv-border)]"
         >
           <button
             type="button"

@@ -62,9 +62,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   isMobileMenuOpen = false,
 }) => {
   return (
-    <header className="sticky top-0 z-40 bg-[var(--fv-header-bg)] backdrop-blur-xl border-b border-[var(--fv-border)] transition-colors">
-      <div className="px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
-        {/* Left: Mobile Drawer Trigger + Active Studio OR Desktop Contextual Breadcrumb */}
+    <header className="sticky top-0 z-40 pt-safe bg-[var(--fv-header-bg)] backdrop-blur-xl border-b border-[var(--fv-border)] transition-colors">
+      <div className="px-3 sm:px-6 lg:px-8 h-12 md:h-14 flex items-center justify-between gap-2 sm:gap-4">
+        {/* Left: Active Studio Identity (mobile) OR Desktop Contextual Breadcrumb */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
@@ -73,9 +73,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             aria-label="Open studio navigation menu"
             aria-haspopup="dialog"
             aria-expanded={isMobileMenuOpen}
-            className="md:hidden w-10 h-10 flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#111113] dark:text-[#F4F4F6] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="md:hidden w-9 h-9 flex items-center justify-center rounded-xl text-[#111113] dark:text-[#F4F4F6] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
-            <Menu className="w-4 h-4" />
+            <Menu className="w-[18px] h-[18px]" />
           </button>
 
           <button
@@ -84,23 +84,17 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             className="md:hidden flex items-center gap-1.5 text-[#111113] dark:text-[#F4F4F6] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
             aria-label="FrameVault Home"
           >
-            <FrameVaultLogo className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
-            <span className="hidden sm:inline font-display font-bold text-[14px] tracking-tight">
-              FrameVault
-            </span>
+            <FrameVaultLogo className="w-6 h-6 shrink-0" />
           </button>
 
-          <div className="md:hidden flex items-center gap-1.5 min-w-0">
-            <ChevronRight className="w-3.5 h-3.5 text-[#8E909C] shrink-0 hidden sm:block" />
-            <button
-              type="button"
-              onClick={onOpenMobileMenu ?? onOpenCommandPalette}
-              aria-label={`Current studio ${TAB_LABELS[activeTab]}, tap to switch`}
-              className="font-display font-semibold text-[13px] sm:text-[14px] text-[#111113] dark:text-[#F4F4F6] truncate cursor-pointer text-left"
-            >
-              {TAB_LABELS[activeTab]}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onOpenMobileMenu ?? onOpenCommandPalette}
+            aria-label={`Current studio ${TAB_LABELS[activeTab]}, tap to switch`}
+            className="md:hidden font-display font-bold text-[15px] tracking-tight text-[#111113] dark:text-[#F4F4F6] truncate cursor-pointer text-left"
+          >
+            {TAB_LABELS[activeTab]}
+          </button>
 
           <nav
             aria-label="Breadcrumb"
@@ -129,22 +123,22 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           </nav>
         </div>
 
-        {/* Right Controls: Quick Jump (mobile) + Theme Switch + GitHub Repo */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Right Controls: Quick Jump (mobile) + Theme Switch + GitHub Repo (desktop) */}
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenCommandPalette}
             aria-label="Open quick studio switcher"
-            className="md:hidden w-10 h-10 flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#52525B] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+            className="md:hidden w-9 h-9 flex items-center justify-center rounded-xl text-[#52525B] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] active:scale-95 transition-all cursor-pointer shrink-0"
           >
-            <Command className="w-4 h-4" />
+            <Command className="w-[18px] h-[18px]" />
           </button>
 
           <motion.button
             type="button"
             onClick={onToggleTheme}
             whileTap={{ scale: 0.92 }}
-            className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center text-[#52525B] hover:text-[#111113] dark:text-[#989AA6] dark:hover:text-white rounded-lg border border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer shrink-0 overflow-hidden"
+            className="w-9 h-9 flex items-center justify-center text-[#52525B] hover:text-[#111113] dark:text-[#989AA6] dark:hover:text-white rounded-xl md:rounded-lg md:border md:border-[#E2E2DF] md:dark:border-white/[0.09] md:bg-white md:dark:bg-[#17171C] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer shrink-0 overflow-hidden"
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
           >
             <AnimatePresence mode="wait" initial={false}>
@@ -156,7 +150,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                 className="inline-flex items-center justify-center"
               >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                {theme === 'dark' ? <Sun className="w-[18px] h-[18px] md:w-4 md:h-4" /> : <Moon className="w-[18px] h-[18px] md:w-4 md:h-4" />}
               </motion.span>
             </AnimatePresence>
           </motion.button>
@@ -168,10 +162,10 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             data-testid="header-github-link"
             aria-label="Open FrameVault GitHub repository"
             title="View repository on GitHub"
-            className="flex items-center justify-center gap-1.5 sm:gap-2 w-10 sm:w-auto sm:px-3.5 h-10 sm:h-9 text-xs font-semibold text-white bg-[#111113] hover:bg-[#27272B] dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+            className="hidden md:flex items-center justify-center gap-2 px-3.5 h-9 text-xs font-semibold text-white bg-[#111113] hover:bg-[#27272B] dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
           >
             <GitHubIcon className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">GitHub</span>
+            <span>GitHub</span>
           </a>
         </div>
       </div>

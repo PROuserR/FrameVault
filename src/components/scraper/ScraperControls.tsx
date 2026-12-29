@@ -442,7 +442,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
             <div
               role="tablist"
               aria-label="Extraction Source Mode"
-              className="flex items-center gap-x-1 overflow-x-auto border-b border-[#E2E2DF] dark:border-white/[0.08] mb-5"
+              className="fv-mobile-rail flex items-center gap-x-1 border-b border-[#E2E2DF] dark:border-white/[0.08] mb-5"
             >
               {(
                 [

@@ -653,7 +653,7 @@ export const EngineConnectorPanel: React.FC<EngineConnectorPanelProps> = ({
                     value={settings.model}
                     onChange={(e) => applyModelSelectionWithAutoTuning(e.target.value)}
                     aria-label="Override active model ID"
-                    className="h-7 px-2.5 rounded-md bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] min-w-[220px] focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="h-9 sm:h-7 w-full sm:w-auto sm:min-w-[220px] px-2.5 rounded-md bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
               )}

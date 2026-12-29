@@ -348,10 +348,9 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
             onChange={(e) => onChangeMinScore(Number(e.target.value))}
             className="h-7 px-2 rounded-lg bg-white dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] text-[11px] font-medium text-[#111113] dark:text-[#F4F4F6] cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600"
           >
-            <option value={0}>Any match</option>
-            <option value={40}>40%+ match</option>
-            <option value={60}>60%+ match</option>
-            <option value={75}>75%+ match</option>
+            <option value={70}>Above 70%</option>
+            <option value={80}>Above 80%</option>
+            <option value={90}>Above 90%</option>
           </select>
         </div>
 
@@ -441,7 +440,7 @@ export const GalleryVisualSearchBar: React.FC<GalleryVisualSearchBarProps> = ({
               {activeSummary.querySummary}
             </span>
             <span className="font-mono text-[11px] text-blue-700 dark:text-blue-300">
-              {activeSummary.matchCount} {activeSummary.matchCount === 1 ? 'match' : 'matches'} · {(activeSummary.durationMs / 1000).toFixed(1)}s
+              {activeSummary.matchCount} {activeSummary.matchCount === 1 ? 'match' : 'matches'} · &gt;{minScore}% · {(activeSummary.durationMs / 1000).toFixed(1)}s
               {activeSummary.aiReranked
                 ? ' · AI Verified'
                 : activeSummary.engineUsed === 'local'

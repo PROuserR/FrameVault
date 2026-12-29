@@ -102,6 +102,19 @@ export const DEFAULT_STARTER_VISUAL_QUERIES: string[] = [
   'Red sports cars',
 ];
 
+/** Default minimum confidence threshold: only show visual matches strictly above 70%. */
+export const DEFAULT_VISUAL_SEARCH_MIN_SCORE = 70;
+
+/**
+ * Checks whether a 0..100 visual search match score passes the minimum threshold.
+ * When `minScore > 0`, matches must be strictly above `minScore` (e.g. `> 70`).
+ */
+export function matchesVisualSearchMinScore(score: number, minScore: number): boolean {
+  if (!Number.isFinite(score)) return false;
+  if (!Number.isFinite(minScore) || minScore <= 0) return true;
+  return score > minScore;
+}
+
 export function sanitizeVisualSearchMode(value: unknown): VisualSearchMode {
   if (value === 'style' || value === 'subject' || value === 'visual' || value === 'semantic') {
     return value;
@@ -506,7 +519,7 @@ export function rankVisualSearchMatches(params: RankVisualMatchesParams): Visual
   });
 
   return matches
-    .filter((m) => m.score >= minScore)
+    .filter((m) => matchesVisualSearchMinScore(m.score, minScore))
     .sort((a, b) => b.score - a.score)
     .slice(0, Math.max(1, limit));
 }

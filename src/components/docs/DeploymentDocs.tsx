@@ -677,7 +677,7 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
           <div
             role="tablist"
             aria-label="Documentation Sections"
-            className="inline-flex p-1 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0 self-start"
+            className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex p-1 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0 self-start"
           >
             <button
               type="button"

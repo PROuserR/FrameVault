@@ -1239,7 +1239,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
           whileHover={{ y: -2, scale: 1.04 }}
           whileTap={{ scale: 0.95 }}
           transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-[46] w-12 h-12 rounded-full bg-[#111113] hover:bg-[#27272B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white border border-black/15 dark:border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_14px_30px_-8px_rgba(17,17,19,0.42)] dark:shadow-[0_14px_32px_-8px_rgba(0,0,0,0.65)] flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F6F4] dark:focus-visible:ring-offset-[#09090B]"
+          className="fixed bottom-[calc(4.65rem+env(safe-area-inset-bottom,0px))] right-4 md:bottom-5 md:right-5 z-[46] w-12 h-12 rounded-full bg-[#111113] hover:bg-[#27272B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white border border-black/15 dark:border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_14px_30px_-8px_rgba(17,17,19,0.42)] dark:shadow-[0_14px_32px_-8px_rgba(0,0,0,0.65)] flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F6F4] dark:focus-visible:ring-offset-[#09090B]"
         >
           <ChatLogoIcon className="w-[22px] h-[22px]" />
           {attachments.length > 0 && (
@@ -1274,9 +1274,9 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.97 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className={`fixed inset-x-3 bottom-3 top-16 sm:inset-auto sm:bottom-5 sm:right-5 ${
+              className={`fixed inset-0 pt-safe pb-safe sm:pt-0 sm:pb-0 sm:inset-auto sm:bottom-5 sm:right-5 ${
                 isExpanded ? 'sm:w-[540px]' : 'sm:w-[404px]'
-              } sm:h-[576px] sm:max-h-[82vh] z-[48] bg-white/[0.94] dark:bg-[#131317]/[0.94] backdrop-blur-2xl border border-[#E2E2DF] dark:border-white/[0.12] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.28)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_72px_-12px_rgba(0,0,0,0.8)] rounded-2xl flex flex-col overflow-hidden`}
+              } sm:h-[576px] sm:max-h-[82vh] z-[48] bg-white/[0.97] dark:bg-[#131317]/[0.97] backdrop-blur-2xl sm:border sm:border-[#E2E2DF] sm:dark:border-white/[0.12] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.28)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_72px_-12px_rgba(0,0,0,0.8)] rounded-none sm:rounded-2xl flex flex-col overflow-hidden`}
             >
               {/* Header */}
               <div className="px-4 py-3 border-b border-[#E2E2DF] dark:border-white/[0.08] flex items-center justify-between gap-2 bg-[#F6F6F4]/85 dark:bg-[#18181D]/85">

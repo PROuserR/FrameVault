@@ -13,6 +13,7 @@ import {
   readJsonBodyWithLimit,
 } from '@/server/rateLimiter';
 import {
+  DEFAULT_VISUAL_SEARCH_MIN_SCORE,
   sanitizeVisualSearchEngine,
   sanitizeVisualSearchMode,
 } from '@/utils/gallery/visualSearchLogic';
@@ -123,7 +124,10 @@ export async function POST(req: NextRequest) {
       mode,
       engine,
       useAiRerank: body.useAiRerank !== false,
-      minScore: typeof body.minScore === 'number' ? body.minScore : undefined,
+      minScore:
+        typeof body.minScore === 'number' && Number.isFinite(body.minScore)
+          ? Math.max(DEFAULT_VISUAL_SEARCH_MIN_SCORE, Math.min(100, body.minScore))
+          : DEFAULT_VISUAL_SEARCH_MIN_SCORE,
       limit: typeof body.limit === 'number' ? body.limit : undefined,
     });
 

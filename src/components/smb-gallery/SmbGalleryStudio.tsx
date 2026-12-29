@@ -116,6 +116,7 @@ import {
   sanitizeSmbGalleryCatalogSnapshot,
   sanitizeSmbGallerySessionSnapshot,
 } from '@/utils/core/workspacePersistenceLogic';
+import { formatGallerySummaryLine } from '@/utils/gallery/galleryToolbarLogic';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
 import {
   classifyResolution,
@@ -281,7 +282,9 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   const [browseMode, setBrowseMode] = useState<FolderBrowseMode>('folders');
   const [currentFolderPath, setCurrentFolderPath] = useState<string>('');
   const [includeNestedInFolder, setIncludeNestedInFolder] = useState<boolean>(false);
-  const [showFolderSidebar, setShowFolderSidebar] = useState<boolean>(true);
+  const [showFolderSidebar, setShowFolderSidebar] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
   const [expandedFolderPaths, setExpandedFolderPaths] = useState<Set<string>>(
     () => new Set([''])
   );
@@ -1477,34 +1480,31 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   return (
     <section aria-label="Online SMB Gallery Studio" className="space-y-5">
       {/* Studio Header */}
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 px-0.5">
-        <div className="space-y-1 min-w-0">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-0.5">
+        <div className="space-y-0.5 min-w-0">
           {embedded ? (
-            <h2 className="font-display text-lg sm:text-xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
-              Online SMB
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-[#111113] dark:text-[#F4F4F6] tracking-tight truncate">
+              {isConnected ? share || 'Network Share' : 'Online SMB'}
             </h2>
           ) : (
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
-              Online SMB Gallery
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight truncate">
+              {isConnected ? share || 'Network Share' : 'Online SMB Gallery'}
             </h1>
           )}
-          <p className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400 leading-relaxed break-words">
-            {isConnected ? (
-              <>
-                {connectedUnc} · {connectedDialect} ·{' '}
-                {browseMode === 'flat' && visibleItems.length !== items.length
-                  ? `${visibleItems.length} of ${items.length} ${hasNonImageMedia ? 'items' : 'images'}`
-                  : `${folderTree.totalCount || items.length} ${hasNonImageMedia ? 'items' : 'images'}`}
-                {' · '}
-                {totalFolderCount || subfolders.length} folder{(totalFolderCount || subfolders.length) === 1 ? '' : 's'}
-                {otherFiles.length > 0 ? ` · ${otherFiles.length} file${otherFiles.length === 1 ? '' : 's'}` : ''}
-                {totalBytes > 0 ? ` · ${formatBytesCompact(totalBytes)}` : ''}
-                {starredCount > 0 ? ` · ${starredCount} starred` : ''}
-                {truncatedNotice || foldersTruncatedNotice ? ' · Partial index' : ''}
-              </>
-            ) : (
-              'SMB2 / SMB3 · Port 445 · LAN Device Discovery · Stream & Play Remote NAS Media'
-            )}
+          <p className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400 truncate">
+            {isConnected
+              ? formatGallerySummaryLine({
+                  visibleCount:
+                    browseMode === 'flat' ? visibleItems.length : folderTree.totalCount || items.length,
+                  totalCount: browseMode === 'flat' ? items.length : folderTree.totalCount || items.length,
+                  itemNoun: hasNonImageMedia ? 'items' : 'photos',
+                  folderCount: totalFolderCount || subfolders.length,
+                  otherFilesCount: otherFiles.length,
+                  totalBytes,
+                  starredCount,
+                  isPartialIndex: truncatedNotice || foldersTruncatedNotice,
+                })
+              : 'Browse local network folders and media'}
           </p>
         </div>
 

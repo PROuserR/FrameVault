@@ -1486,14 +1486,14 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         {/* Left Control Rail */}
         <div className="lg:col-span-5 xl:col-span-4 fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4 min-w-0">
           {/* Generation Mode Switch */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <span className="text-xs font-semibold text-[#111113] dark:text-zinc-200 whitespace-nowrap">
               Mode
             </span>
             <div
               role="radiogroup"
               aria-label="Generation Mode"
-              className="inline-flex p-0.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0"
+              className="fv-mobile-rail w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-0.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0"
             >
               <button
                 type="button"
@@ -1504,7 +1504,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                   setStudioWorkMode('single');
                   setMode('txt2img');
                 }}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] sm:min-h-0 px-2 sm:px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   studioWorkMode === 'single' && mode === 'txt2img'
                     ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
                     : 'text-zinc-500 dark:text-zinc-400'
@@ -1521,7 +1521,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                   setStudioWorkMode('single');
                   setMode('img2img');
                 }}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] sm:min-h-0 px-2 sm:px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   studioWorkMode === 'single' && mode === 'img2img'
                     ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
                     : 'text-zinc-500 dark:text-zinc-400'
@@ -1535,7 +1535,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                 data-testid="img-gen-mode-workflow"
                 aria-checked={studioWorkMode === 'workflow'}
                 onClick={() => setStudioWorkMode('workflow')}
-                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] sm:min-h-0 px-2 sm:px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   studioWorkMode === 'workflow'
                     ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
                     : 'text-zinc-500 dark:text-zinc-400'

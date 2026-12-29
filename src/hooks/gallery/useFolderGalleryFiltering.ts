@@ -81,7 +81,9 @@ export function useFolderGalleryFiltering({
   visualMatches,
 }: UseFolderGalleryFilteringParams) {
   const [currentFolderPath, setCurrentFolderPath] = useState<string>('');
-  const [showFolderSidebar, setShowFolderSidebar] = useState<boolean>(true);
+  const [showFolderSidebar, setShowFolderSidebar] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
   const [expandedFolderPaths, setExpandedFolderPaths] = useState<Set<string>>(
     () => new Set([''])
   );
@@ -411,7 +413,9 @@ export function useFolderGalleryFiltering({
     setBrowseMode(savedSession.browseMode);
     setCurrentFolderPath(savedSession.currentFolderPath);
     setIncludeNestedInFolder(savedSession.includeNestedInFolder);
-    setShowFolderSidebar(savedSession.showFolderSidebar);
+    if (typeof window === 'undefined' || window.innerWidth >= 1024) {
+      setShowFolderSidebar(savedSession.showFolderSidebar);
+    }
     setExpandedFolderPaths(
       new Set(
         savedSession.expandedFolderPaths.length > 0

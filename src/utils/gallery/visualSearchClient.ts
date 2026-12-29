@@ -8,11 +8,12 @@
 import { fetchApiJson } from '@/utils/core/safeFetchJson';
 import { getGalleryMediaKind, type FolderGalleryItem } from '@/utils/gallery/folderGalleryLogic';
 import { buildGalleryMetaKey } from '@/utils/gallery/galleryMetadataStore';
-import type {
-  VisualSearchEngine,
-  VisualSearchIndexStats,
-  VisualSearchMatch,
-  VisualSearchMode,
+import {
+  DEFAULT_VISUAL_SEARCH_MIN_SCORE,
+  type VisualSearchEngine,
+  type VisualSearchIndexStats,
+  type VisualSearchMatch,
+  type VisualSearchMode,
 } from '@/utils/gallery/visualSearchLogic';
 
 export interface VisualSearchApiResponse {
@@ -170,7 +171,7 @@ export async function runVisualSearchRequest(params: {
       mode: params.mode,
       engine: params.engine,
       useAiRerank: params.useAiRerank !== false,
-      minScore: params.minScore ?? 0,
+      minScore: Math.max(DEFAULT_VISUAL_SEARCH_MIN_SCORE, params.minScore ?? DEFAULT_VISUAL_SEARCH_MIN_SCORE),
       referenceItemId: params.referenceItemId,
       referenceGalleryFileId: params.referenceGalleryFileId,
       referenceImageDataUrl: params.referenceImageDataUrl,

@@ -13,11 +13,13 @@ import {
   prepareGalleryItemsForVisualSearch,
   runVisualSearchRequest,
 } from '@/utils/gallery/visualSearchClient';
-import type {
-  VisualSearchEngine,
-  VisualSearchIndexStats,
-  VisualSearchMatch,
-  VisualSearchMode,
+import {
+  DEFAULT_VISUAL_SEARCH_MIN_SCORE,
+  matchesVisualSearchMinScore,
+  type VisualSearchEngine,
+  type VisualSearchIndexStats,
+  type VisualSearchMatch,
+  type VisualSearchMode,
 } from '@/utils/gallery/visualSearchLogic';
 import type {
   VisualReferencePreview,
@@ -45,7 +47,7 @@ export function useFolderGalleryVisualSearch({
   const [visualQuery, setVisualQuery] = useState<string>('');
   const [visualMode, setVisualMode] = useState<VisualSearchMode>('semantic');
   const [visualEngine, setVisualEngine] = useState<VisualSearchEngine>('hybrid');
-  const [visualMinScore, setVisualMinScore] = useState<number>(0);
+  const [visualMinScore, setVisualMinScore] = useState<number>(DEFAULT_VISUAL_SEARCH_MIN_SCORE);
   const [visualReference, setVisualReference] = useState<VisualReferencePreview | null>(null);
   const [visualMatches, setVisualMatches] = useState<VisualSearchMatch[] | null>(null);
   const [visualSummary, setVisualSummary] = useState<VisualSearchActiveSummary | null>(null);
@@ -106,7 +108,10 @@ export function useFolderGalleryVisualSearch({
       const nextMode = override?.mode ?? visualMode;
       const nextEngine = override?.engine ?? visualEngine;
       const nextRef = override?.reference !== undefined ? override.reference : visualReference;
-      const nextMinScore = override?.minScore ?? visualMinScore;
+      const nextMinScore = Math.max(
+        DEFAULT_VISUAL_SEARCH_MIN_SCORE,
+        override?.minScore ?? visualMinScore
+      );
 
       if (!nextQuery && !nextRef) {
         setVisualError('Enter a description or choose a reference image to search.');
@@ -166,11 +171,14 @@ export function useFolderGalleryVisualSearch({
           return;
         }
 
-        setVisualMatches(res.data.matches);
+        const filteredMatches = res.data.matches.filter((m) =>
+          matchesVisualSearchMinScore(m.score, nextMinScore)
+        );
+        setVisualMatches(filteredMatches);
         setVisualIndexStats(res.data.indexStats);
         setVisualSummary({
           querySummary: res.data.querySummary,
-          matchCount: res.data.matches.length,
+          matchCount: filteredMatches.length,
           durationMs: res.data.durationMs,
           engineUsed: res.data.engineUsed,
           aiReranked: res.data.aiReranked,
@@ -178,14 +186,14 @@ export function useFolderGalleryVisualSearch({
           reusedFromCacheCount: res.data.reusedFromCacheCount,
           warning: res.data.warning,
         });
-        if (res.data.matches.length > 0 && browseMode === 'folders') {
+        if (filteredMatches.length > 0 && browseMode === 'folders') {
           setBrowseMode('flat');
           setIncludeNestedInFolder(true);
         }
         onNotify?.(
-          `Found ${res.data.matches.length} visual ${
-            res.data.matches.length === 1 ? 'match' : 'matches'
-          }${res.data.aiReranked ? ' (AI verified)' : ''}.`
+          `Found ${filteredMatches.length} visual ${
+            filteredMatches.length === 1 ? 'match' : 'matches'
+          } above ${nextMinScore}%${res.data.aiReranked ? ' (AI verified)' : ''}.`
         );
       } catch (err) {
         if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {

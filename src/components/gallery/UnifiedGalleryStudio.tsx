@@ -138,15 +138,15 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
       {/* Unified Gallery Source Switcher Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-0.5">
         <div className="min-w-0">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight leading-tight">
+          <h1 className="font-display text-xl sm:text-3xl font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight leading-tight">
             Gallery
           </h1>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Local folders &amp; LAN SMB shares in one media gallery and player
+            Browse local folders and network shares
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 w-full sm:w-auto">
           <GalleryCacheBadge onNotify={onNotify} />
           <div
             role="tablist"
@@ -166,7 +166,7 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
                   aria-selected={isActive}
                   aria-controls={`gallery-source-panel-${option.id}`}
                   onClick={() => selectSource(option.id)}
-                  className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`relative inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     isActive
                       ? 'text-[#111113] dark:text-white'
                       : 'text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-zinc-200'

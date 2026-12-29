@@ -24,6 +24,7 @@ import {
 import { getSqliteStore, type SqliteStore } from './sqliteDb';
 import { isValidGalleryFolderFileId, sanitizeMetaKey, sanitizeScope, sanitizeTagsArray } from './storageValidation';
 import {
+  matchesVisualSearchMinScore,
   rankVisualSearchMatches,
   type VisualFingerprint,
   type VisualSearchCandidateInput,
@@ -806,7 +807,7 @@ export async function executeVisualSearch(params: VisualSearchExecuteParams): Pr
   const minScore = typeof params.minScore === 'number' && Number.isFinite(params.minScore)
     ? Math.max(0, Math.min(100, params.minScore))
     : 0;
-  const filteredMatches = finalMatches.filter((m) => m.score >= minScore);
+  const filteredMatches = finalMatches.filter((m) => matchesVisualSearchMinScore(m.score, minScore));
 
   const querySummary =
     queryText && referenceFingerprint
