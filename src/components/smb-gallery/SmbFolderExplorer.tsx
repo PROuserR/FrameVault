@@ -9,8 +9,6 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ChevronDown,
-  ChevronRight,
-  CornerLeftUp,
   Download,
   FileText,
   Folder,
@@ -24,8 +22,6 @@ import {
 } from 'lucide-react';
 import {
   formatFolderMetaSummary,
-  getFolderBreadcrumbs,
-  getParentFolderPath,
   type FolderBrowseMode,
   type FolderTreeNode,
   type LocalOtherFileRecord,
@@ -137,7 +133,6 @@ const FolderMosaicPreview: React.FC<FolderMosaicPreviewProps> = ({ node }) => {
 
 export interface FolderBreadcrumbBarProps {
   rootLabel: string;
-  currentFolderPath: string;
   browseMode: FolderBrowseMode;
   includeNestedInFolder: boolean;
   currentHasSubfolders: boolean;
@@ -148,34 +143,28 @@ export interface FolderBreadcrumbBarProps {
   nestedToggleLabel?: string;
   nestedToggleShortLabel?: string;
   onToggleSidebar: () => void;
-  onNavigateFolder: (path: string) => void;
   onChangeBrowseMode: (mode: FolderBrowseMode) => void;
   onToggleIncludeNested: () => void;
 }
 
 export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
   rootLabel,
-  currentFolderPath,
   browseMode,
   includeNestedInFolder,
   currentHasSubfolders,
   showSidebar,
   totalCount,
-  ariaLabel = 'Folder breadcrumbs',
+  ariaLabel = 'Folder controls',
   itemNoun = 'photos',
-  nestedToggleLabel = 'Show nested photos',
-  nestedToggleShortLabel = 'Nested',
+  nestedToggleLabel = 'Include subfolders',
+  nestedToggleShortLabel = 'Subfolders',
   onToggleSidebar,
-  onNavigateFolder,
   onChangeBrowseMode,
   onToggleIncludeNested,
 }) => {
-  const breadcrumbs = getFolderBreadcrumbs(currentFolderPath, rootLabel);
-  const parentPath = getParentFolderPath(currentFolderPath);
-
   return (
-    <div className="px-3 sm:px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 bg-white/70 dark:bg-[#111115]/60">
-      <div className="flex items-center gap-1.5 min-w-0 flex-1 basis-full lg:basis-auto">
+    <div className="px-3 sm:px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 bg-white/70 dark:bg-[#111115]/60">
+      <div className="flex items-center gap-2 min-w-0">
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -188,69 +177,15 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
           }`}
         >
           <PanelLeft className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-          <span className="hidden sm:inline">Folders</span>
+          <span>Folders</span>
         </button>
 
-        {browseMode === 'folders' && (
-          <>
-            <button
-              type="button"
-              disabled={parentPath === null}
-              onClick={() => {
-                if (parentPath !== null) onNavigateFolder(parentPath);
-              }}
-              aria-label="Go to parent folder"
-              title="Up one folder"
-              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.08] bg-white dark:bg-[#18181D] text-zinc-700 dark:text-zinc-300 hover:border-blue-500/60 hover:text-[#111113] dark:hover:text-white disabled:opacity-35 disabled:cursor-not-allowed transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-            >
-              <CornerLeftUp className="w-3.5 h-3.5" />
-            </button>
-
-            <nav
-              aria-label={ariaLabel}
-              className="fv-mobile-rail flex items-center gap-0.5 min-w-0 py-0.5"
-            >
-              {breadcrumbs.map((crumb, idx) => {
-                const isLast = idx === breadcrumbs.length - 1;
-                return (
-                  <React.Fragment key={crumb.path || '__root__'}>
-                    {idx > 0 && (
-                      <ChevronRight
-                        aria-hidden="true"
-                        className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-600 shrink-0"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onNavigateFolder(crumb.path)}
-                      aria-current={isLast ? 'location' : undefined}
-                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                        isLast
-                          ? 'font-semibold text-[#111113] dark:text-[#F4F4F6] bg-[#EEEEEC] dark:bg-white/[0.08]'
-                          : 'font-medium text-zinc-600 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC]/70 dark:hover:bg-white/[0.05]'
-                      }`}
-                    >
-                      {idx === 0 && (
-                        <FolderOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                      )}
-                      <span className="max-w-[180px] truncate">{crumb.label}</span>
-                    </button>
-                  </React.Fragment>
-                );
-              })}
-            </nav>
-          </>
-        )}
-
         {browseMode === 'flat' && (
-          <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 min-w-0 px-1">
-            <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="font-semibold text-[#111113] dark:text-[#F4F4F6] truncate">
-              All {itemNoun} in {rootLabel}
+          <div className="hidden sm:flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 min-w-0">
+            <span className="truncate">
+              All {itemNoun} in <span className="font-medium text-[#111113] dark:text-[#F4F4F6]">{rootLabel}</span>
             </span>
-            <span className="font-mono tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
-              · {totalCount}
-            </span>
+            <span className="font-mono tabular-nums shrink-0">· {totalCount}</span>
           </div>
         )}
       </div>

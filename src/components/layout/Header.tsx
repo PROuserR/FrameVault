@@ -5,10 +5,25 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Sun, Moon, Command, ChevronRight, Menu } from 'lucide-react';
+import {
+  ChevronRight,
+  Command,
+  CornerLeftUp,
+  FolderOpen,
+  Layers,
+  Menu,
+  Moon,
+  Sun,
+} from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { FrameVaultLogo } from '@/components/layout/FrameVaultLogo';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import {
+  buildHeaderBreadcrumbSegments,
+  getHeaderUpFolderTarget,
+} from '@/utils/core/headerBreadcrumbLogic';
 
 import type { WorkspaceTabId } from '@/utils/editor/unifiedEditorLogic';
 
@@ -61,11 +76,59 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   onOpenMobileMenu,
   isMobileMenuOpen = false,
 }) => {
+  const { galleryActiveSource, headerFolderNavBySource } = useWorkspaceStore(
+    useShallow((s) => ({
+      galleryActiveSource: s.galleryActiveSource,
+      headerFolderNavBySource: s.headerFolderNavBySource,
+    }))
+  );
+
+  const activeFolderNav =
+    activeTab === 'gallery' ? headerFolderNavBySource[galleryActiveSource] : null;
+
+  const breadcrumbSegments = useMemo(
+    () =>
+      buildHeaderBreadcrumbSegments({
+        activeTab,
+        tabLabel: TAB_LABELS[activeTab],
+        folderNav: activeFolderNav,
+      }),
+    [activeTab, activeFolderNav]
+  );
+
+  const upFolderTarget = useMemo(
+    () => (activeTab === 'gallery' ? getHeaderUpFolderTarget(activeFolderNav) : null),
+    [activeTab, activeFolderNav]
+  );
+
+  const desktopNavRef = useRef<HTMLElement | null>(null);
+  const mobileNavRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!activeFolderNav) return;
+    const scrollToEnd = (el: HTMLElement | null) => {
+      if (!el) return;
+      el.scrollLeft = el.scrollWidth;
+    };
+    scrollToEnd(desktopNavRef.current);
+    scrollToEnd(mobileNavRef.current);
+  }, [activeFolderNav]);
+
+  const handleSelectSegment = (segment: (typeof breadcrumbSegments)[number]) => {
+    if (segment.kind === 'home' && segment.tabTarget) {
+      onSelectTab(segment.tabTarget);
+      return;
+    }
+    if (segment.folderPath !== undefined && activeFolderNav) {
+      activeFolderNav.onNavigateFolder(segment.folderPath);
+    }
+  };
+
   return (
     <header className="sticky top-0 z-40 pt-safe bg-[var(--fv-header-bg)] backdrop-blur-xl border-b border-[var(--fv-border)] transition-colors">
       <div className="px-3 sm:px-6 lg:px-8 h-12 md:h-14 flex items-center justify-between gap-2 sm:gap-4">
         {/* Left: Active Studio Identity (mobile) OR Desktop Contextual Breadcrumb */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={onOpenMobileMenu ?? onOpenCommandPalette}
@@ -97,30 +160,86 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           </button>
 
           <nav
+            ref={desktopNavRef}
             aria-label="Breadcrumb"
-            className="hidden md:flex items-center gap-1.5 text-xs sm:text-[13px] min-w-0"
+            data-testid="header-breadcrumb-nav"
+            className="hidden md:flex items-center gap-1 text-xs sm:text-[13px] min-w-0 max-w-full overflow-x-auto fv-mobile-rail py-0.5"
           >
+            {breadcrumbSegments.map((segment, idx) => {
+              const isRootFolder = segment.id === 'folder-root';
+              return (
+                <React.Fragment key={segment.id}>
+                  {idx > 0 && (
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 text-[#8E909C] shrink-0"
+                    />
+                  )}
+
+                  {segment.kind === 'home' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSegment(segment)}
+                      className="font-display font-semibold text-[#111113] dark:text-[#F4F4F6] hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-md px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    >
+                      {segment.label}
+                    </button>
+                  ) : segment.kind === 'studio' && !activeFolderNav ? (
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.span
+                        key={activeTab}
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                        className="font-medium text-[#64646D] dark:text-[#989AA6] truncate whitespace-nowrap"
+                      >
+                        {segment.label}
+                      </motion.span>
+                    </AnimatePresence>
+                  ) : segment.kind === 'flat-summary' ? (
+                    <span
+                      aria-current="location"
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#EEEEEC] dark:bg-white/[0.08] font-semibold text-[#111113] dark:text-[#F4F4F6] whitespace-nowrap shrink-0"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span>{segment.label}</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSegment(segment)}
+                      aria-current={segment.isCurrent ? 'location' : undefined}
+                      title={segment.label}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                        segment.isCurrent
+                          ? 'font-semibold text-[#111113] dark:text-[#F4F4F6] bg-[#EEEEEC] dark:bg-white/[0.08]'
+                          : 'font-medium text-[#64646D] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white hover:bg-[#EEEEEC]/70 dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {isRootFolder && (
+                        <FolderOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      )}
+                      <span className="max-w-[180px] truncate">{segment.label}</span>
+                    </button>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </nav>
+
+          {activeTab === 'gallery' && activeFolderNav && upFolderTarget !== null && (
             <button
               type="button"
-              onClick={() => onSelectTab('scraper')}
-              className="font-display font-semibold text-[#111113] dark:text-[#F4F4F6] hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap cursor-pointer"
+              data-testid="header-up-folder-btn"
+              onClick={() => activeFolderNav.onNavigateFolder(upFolderTarget)}
+              aria-label="Go to parent folder"
+              title="Up one folder"
+              className="hidden md:inline-flex items-center justify-center w-7 h-7 rounded-lg border border-[#E2E2DF] dark:border-white/[0.08] bg-white dark:bg-[#17171C] text-zinc-600 dark:text-zinc-300 hover:border-blue-500/60 hover:text-[#111113] dark:hover:text-white transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
-              FrameVault
+              <CornerLeftUp className="w-3.5 h-3.5" />
             </button>
-            <ChevronRight className="w-3.5 h-3.5 text-[#8E909C] shrink-0" />
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.span
-                key={activeTab}
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-                className="font-medium text-[#64646D] dark:text-[#989AA6] truncate"
-              >
-                {TAB_LABELS[activeTab]}
-              </motion.span>
-            </AnimatePresence>
-          </nav>
+          )}
         </div>
 
         {/* Right Controls: Quick Jump (mobile) + Theme Switch + GitHub Repo (desktop) */}
@@ -150,7 +269,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                 className="inline-flex items-center justify-center"
               >
-                {theme === 'dark' ? <Sun className="w-[18px] h-[18px] md:w-4 md:h-4" /> : <Moon className="w-[18px] h-[18px] md:w-4 md:h-4" />}
+                {theme === 'dark' ? (
+                  <Sun className="w-[18px] h-[18px] md:w-4 md:h-4" />
+                ) : (
+                  <Moon className="w-[18px] h-[18px] md:w-4 md:h-4" />
+                )}
               </motion.span>
             </AnimatePresence>
           </motion.button>
@@ -169,6 +292,72 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           </a>
         </div>
       </div>
+
+      {/* Mobile Sticky Folder Path Bar */}
+      {activeTab === 'gallery' && activeFolderNav && (
+        <div
+          data-testid="mobile-header-folder-bar"
+          className="md:hidden border-t border-[var(--fv-border)]/70 px-3 py-1.5 flex items-center gap-1.5 min-w-0"
+        >
+          {upFolderTarget !== null && (
+            <button
+              type="button"
+              data-testid="mobile-header-up-folder-btn"
+              onClick={() => activeFolderNav.onNavigateFolder(upFolderTarget)}
+              aria-label="Go to parent folder"
+              title="Up one folder"
+              className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-[#E2E2DF] dark:border-white/[0.08] bg-white dark:bg-[#18181D] text-zinc-700 dark:text-zinc-300 active:scale-95 transition-all shrink-0 cursor-pointer"
+            >
+              <CornerLeftUp className="w-3.5 h-3.5" />
+            </button>
+          )}
+
+          <nav
+            ref={mobileNavRef}
+            aria-label="Mobile folder breadcrumbs"
+            className="fv-mobile-rail flex items-center gap-0.5 min-w-0 flex-1 text-xs"
+          >
+            {breadcrumbSegments.map((segment, idx) => {
+              const isRootFolder = segment.id === 'folder-root';
+              return (
+                <React.Fragment key={`m-${segment.id}`}>
+                  {idx > 0 && (
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="w-3 h-3 text-[#8E909C] shrink-0"
+                    />
+                  )}
+                  {segment.kind === 'flat-summary' ? (
+                    <span
+                      aria-current="location"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#EEEEEC] dark:bg-white/[0.08] font-semibold text-[#111113] dark:text-[#F4F4F6] whitespace-nowrap shrink-0"
+                    >
+                      <Layers className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span>{segment.label}</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectSegment(segment)}
+                      aria-current={segment.isCurrent ? 'location' : undefined}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        segment.isCurrent
+                          ? 'font-semibold text-[#111113] dark:text-[#F4F4F6] bg-[#EEEEEC] dark:bg-white/[0.08]'
+                          : 'font-medium text-[#64646D] dark:text-[#989AA6] hover:text-[#111113] dark:hover:text-white'
+                      }`}
+                    >
+                      {isRootFolder && (
+                        <FolderOpen className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                      )}
+                      <span className="max-w-[140px] truncate">{segment.label}</span>
+                    </button>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </nav>
+        </div>
+      )}
     </header>
   );
 });

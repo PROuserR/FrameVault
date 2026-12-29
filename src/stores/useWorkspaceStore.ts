@@ -30,6 +30,11 @@ import {
 } from '@/utils/settings/setupWizardLogic';
 import type { BatchExportPreset } from '@/utils/editor/batchExportPresets';
 import type { SqliteWriteMetricsSnapshot } from '@/utils/core/sqliteWriteBatcher';
+import {
+  areHeaderFolderNavsEqual,
+  type GalleryHeaderSource,
+  type HeaderFolderNavState,
+} from '@/utils/core/headerBreadcrumbLogic';
 
 export type SetStateUpdater<T> = T | ((prev: T) => T);
 
@@ -80,6 +85,8 @@ export interface WorkspaceStoreState {
   // --- Studio Handoffs & Deep Links ---
   editorRequestedTool: UnifiedEditorTool | null;
   galleryRequestedSource: 'local' | 'smb' | null;
+  galleryActiveSource: GalleryHeaderSource;
+  headerFolderNavBySource: Record<GalleryHeaderSource, HeaderFolderNavState | null>;
   requestedSettingsSection: RequestedSettingsSectionPayload | null;
   editorSeedImages: ScrapedImage[];
   gifSeedImages: ScrapedImage[];
@@ -123,6 +130,8 @@ export interface WorkspaceStoreState {
 
   setEditorRequestedTool: (tool: UnifiedEditorTool | null) => void;
   setGalleryRequestedSource: (source: 'local' | 'smb' | null) => void;
+  setGalleryActiveSource: (source: GalleryHeaderSource) => void;
+  setHeaderFolderNav: (source: GalleryHeaderSource, nav: HeaderFolderNavState | null) => void;
   setRequestedSettingsSection: (section: RequestedSettingsSectionPayload | null) => void;
   setEditorSeedImages: (images: ScrapedImage[]) => void;
   setGifSeedImages: (images: ScrapedImage[]) => void;
@@ -166,6 +175,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>()(
 
     editorRequestedTool: null,
     galleryRequestedSource: null,
+    galleryActiveSource: 'local',
+    headerFolderNavBySource: { local: null, smb: null },
     requestedSettingsSection: null,
     editorSeedImages: [],
     gifSeedImages: [],
@@ -276,6 +287,22 @@ export const useWorkspaceStore = create<WorkspaceStoreState>()(
 
     setEditorRequestedTool: (editorRequestedTool) => set({ editorRequestedTool }),
     setGalleryRequestedSource: (galleryRequestedSource) => set({ galleryRequestedSource }),
+    setGalleryActiveSource: (galleryActiveSource) =>
+      set((state) =>
+        state.galleryActiveSource === galleryActiveSource ? state : { galleryActiveSource }
+      ),
+    setHeaderFolderNav: (source, nav) =>
+      set((state) => {
+        if (areHeaderFolderNavsEqual(state.headerFolderNavBySource[source], nav)) {
+          return state;
+        }
+        return {
+          headerFolderNavBySource: {
+            ...state.headerFolderNavBySource,
+            [source]: nav,
+          },
+        };
+      }),
     setRequestedSettingsSection: (requestedSettingsSection) => set({ requestedSettingsSection }),
     setEditorSeedImages: (editorSeedImages) => set({ editorSeedImages }),
     setGifSeedImages: (gifSeedImages) => set({ gifSeedImages }),

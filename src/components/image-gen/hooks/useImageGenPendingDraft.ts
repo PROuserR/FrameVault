@@ -30,12 +30,13 @@ import {
 } from '@/utils/image-gen/promptArchitectLogic';
 import {
   type AiGalleryWorkflowPlan,
+  type AiWorkflowAspectRatio,
   type AiWorkflowConsistencyMode,
   type AiWorkflowStepItem,
   expandWorkflowPlanToItems,
   planGalleryWorkflowWithLlm,
 } from '@/utils/image-gen/aiWorkflowPlanner';
-import type { AiWorkflowInputMode } from '@/components/image-gen/AiWorkflowPanel';
+import { workflowPlanToPromptScriptText } from '@/utils/assistant/assistantWorkflowLogic';
 import type { PromptUndoSnapshot } from '@/components/image-gen/hooks/useImageGenPromptDirector';
 
 export interface UseImageGenPendingDraftArgs {
@@ -64,17 +65,17 @@ export interface UseImageGenPendingDraftArgs {
   promptUndoSnapshotRef: React.MutableRefObject<PromptUndoSnapshot | null>;
   abortRef: React.MutableRefObject<AbortController | null>;
   setStudioWorkMode: React.Dispatch<React.SetStateAction<'single' | 'workflow'>>;
-  setWfInputMode: React.Dispatch<React.SetStateAction<AiWorkflowInputMode>>;
-  setWfBriefPrompt: React.Dispatch<React.SetStateAction<string>>;
+  setWfScriptText: React.Dispatch<React.SetStateAction<string>>;
+  setWfScriptPrefix: React.Dispatch<React.SetStateAction<string>>;
+  setWfScriptSuffix: React.Dispatch<React.SetStateAction<string>>;
+  setWfScriptRatio: React.Dispatch<React.SetStateAction<AiWorkflowAspectRatio>>;
   setWfError: React.Dispatch<React.SetStateAction<string | null>>;
-  setWfIsPlanning: React.Dispatch<React.SetStateAction<boolean>>;
-  setWfPlanningStatus: React.Dispatch<React.SetStateAction<string>>;
   setWfReferenceDataUrl: React.Dispatch<React.SetStateAction<string>>;
   setWfConsistencyMode: React.Dispatch<React.SetStateAction<AiWorkflowConsistencyMode>>;
   setWfPlan: React.Dispatch<React.SetStateAction<AiGalleryWorkflowPlan | null>>;
   setWfAnchorOutputDataUrl: React.Dispatch<React.SetStateAction<string>>;
   setWfItems: React.Dispatch<React.SetStateAction<AiWorkflowStepItem[]>>;
-  executeWorkflowQueue: (items?: AiWorkflowStepItem[], plan?: AiGalleryWorkflowPlan | null) => Promise<void>;
+  executeWorkflowQueue: (items?: AiWorkflowStepItem[], plan?: AiGalleryWorkflowPlan) => Promise<void>;
   setPrompt: React.Dispatch<React.SetStateAction<string>>;
   setNegativePrompt: React.Dispatch<React.SetStateAction<string>>;
   setSelectedStyleIds: React.Dispatch<React.SetStateAction<string[]>>;
@@ -131,11 +132,11 @@ export function useImageGenPendingDraft({
   promptUndoSnapshotRef,
   abortRef,
   setStudioWorkMode,
-  setWfInputMode,
-  setWfBriefPrompt,
+  setWfScriptText,
+  setWfScriptPrefix,
+  setWfScriptSuffix,
+  setWfScriptRatio,
   setWfError,
-  setWfIsPlanning,
-  setWfPlanningStatus,
   setWfReferenceDataUrl,
   setWfConsistencyMode,
   setWfPlan,
@@ -172,21 +173,18 @@ export function useImageGenPendingDraft({
     const draft = pendingPromptDraft;
     onClearPendingDraftRef.current?.();
 
-    if (draft.workflowBrief && draft.workflowBrief.trim()) {
-      const briefText = draft.workflowBrief.trim();
+    if (draft.workflowPlan || (draft.workflowBrief && draft.workflowBrief.trim())) {
+      const briefText = (draft.workflowPlan?.briefPrompt || draft.workflowBrief || '').trim();
       setStudioWorkMode('workflow');
-      setWfInputMode('brief');
-      setWfBriefPrompt(briefText);
       setWfError(null);
-      setWfIsPlanning(true);
-      setWfPlanningStatus('Compiling automated workflow stages...');
       void (async () => {
         try {
-          const nextPlan = await planGalleryWorkflowWithLlm(llmSettings, briefText, {
-            consistencyMode: draft.initImageDataUrl ? 'reference-edit' : wfConsistencyMode,
-            hasReferenceImage: Boolean(draft.initImageDataUrl || wfReferenceDataUrl),
-            onStatus: setWfPlanningStatus,
-          });
+          const nextPlan =
+            draft.workflowPlan ||
+            (await planGalleryWorkflowWithLlm(llmSettings, briefText, {
+              consistencyMode: draft.initImageDataUrl ? 'reference-edit' : wfConsistencyMode,
+              hasReferenceImage: Boolean(draft.initImageDataUrl || wfReferenceDataUrl),
+            }));
           if (draft.initImageDataUrl) {
             setWfReferenceDataUrl(draft.initImageDataUrl);
           }
@@ -195,8 +193,14 @@ export function useImageGenPendingDraft({
           setWfPlan(nextPlan);
           setWfAnchorOutputDataUrl('');
           setWfItems(expandedItems);
+          setWfScriptText(workflowPlanToPromptScriptText(nextPlan));
+          setWfScriptPrefix('');
+          setWfScriptSuffix('');
+          if (nextPlan.stages[0]?.aspectRatio) {
+            setWfScriptRatio(nextPlan.stages[0].aspectRatio);
+          }
           onNotify?.(
-            `Compiled ${nextPlan.totalTargetImages}-image workflow across ${nextPlan.stages.length} stages`
+            `Loaded ${nextPlan.totalTargetImages}-image workflow across ${nextPlan.stages.length} stages`
           );
           const localNotReady =
             !isOnlineImageGenBackend(settings.backend) && connectionStatus !== 'ok';
@@ -220,9 +224,6 @@ export function useImageGenPendingDraft({
           const errText = err?.message || 'Failed to compile workflow brief.';
           setWfError(errText);
           draft.onWorkflowComplete?.({ ok: false, error: errText });
-        } finally {
-          setWfIsPlanning(false);
-          setWfPlanningStatus('');
         }
       })();
       return;

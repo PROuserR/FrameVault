@@ -24,6 +24,7 @@ import { FolderGalleryViewport } from '@/components/gallery/FolderGalleryViewpor
 import { FolderGalleryModals } from '@/components/gallery/FolderGalleryModals';
 import type { GalleryToolsTab } from '@/components/gallery/GalleryToolsModal';
 import { enqueueGalleryBatchWebpJob } from '@/utils/core/backgroundJobsClient';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 
 interface FolderGalleryStudioProps {
   embedded?: boolean;
@@ -183,6 +184,40 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
     abortFaceScanAndReset: mediaActions.abortFaceScanAndReset,
     onNotify,
   });
+
+  const setHeaderFolderNav = useWorkspaceStore((s) => s.setHeaderFolderNav);
+  const hasLoadedLocalFolder = items.length > 0 || otherFiles.length > 0;
+
+  useEffect(() => {
+    if (!hasLoadedLocalFolder) {
+      setHeaderFolderNav('local', null);
+      return;
+    }
+    setHeaderFolderNav('local', {
+      source: 'local',
+      rootLabel: folderName || 'Local Folder',
+      currentFolderPath: filtering.currentFolderPath,
+      browseMode: filtering.browseMode,
+      totalCount: items.length,
+      itemNoun: filtering.hasNonImageMedia ? 'items' : 'photos',
+      onNavigateFolder: filtering.handleNavigateFolder,
+    });
+  }, [
+    hasLoadedLocalFolder,
+    folderName,
+    filtering.currentFolderPath,
+    filtering.browseMode,
+    items.length,
+    filtering.hasNonImageMedia,
+    filtering.handleNavigateFolder,
+    setHeaderFolderNav,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      setHeaderFolderNav('local', null);
+    };
+  }, [setHeaderFolderNav]);
 
   const humanFaceCount = useMemo(
     () =>
@@ -412,7 +447,6 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
 
           <FolderGalleryToolbar
             folderName={folderName}
-            currentFolderPath={filtering.currentFolderPath}
             browseMode={filtering.browseMode}
             includeNestedInFolder={filtering.includeNestedInFolder}
             currentHasSubfolders={filtering.currentFolderNode.children.length > 0}
@@ -523,7 +557,6 @@ export const FolderGalleryStudio: React.FC<FolderGalleryStudioProps> = ({
             isExportingZip={mediaActions.isExportingZip}
             isQueuingBatchWebp={isQueuingBatchWebp}
             onToggleSidebar={() => filtering.setShowFolderSidebar((s) => !s)}
-            onNavigateFolder={filtering.handleNavigateFolder}
             onChangeBrowseMode={filtering.handleChangeBrowseMode}
             onToggleIncludeNested={() => setIncludeNestedInFolder((v) => !v)}
             onBatchStarSelected={mediaActions.handleBatchStarSelected}

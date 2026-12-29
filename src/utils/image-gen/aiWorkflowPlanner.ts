@@ -305,14 +305,14 @@ function titleCaseLabel(raw: string): string {
 
 function detectTotalTargetImages(prompt: string): number {
   const explicitMatch = prompt.match(
-    /(?:generate|create|make|build|produce|render|edit|batch)\s+(?:a\s+(?:gallery|set|dataset|collection)\s+of\s+)?(\d{1,3})\s*(?:images?|photos?|shots?|renders?|pictures?|edits?|frames?)/i
-  ) || prompt.match(/^(\d{1,3})\s*(?:images?|photos?|shots?|renders?|pictures?|edits?|frames?)\b/i);
+    /(?:generate|create|make|build|produce|render|edit|batch|plan|draft|design|outline|prepare|automate)\s+(?:a\s+(?:gallery|set|dataset|collection|workflow|batch|series)\s+of\s+|a\s+)?(\d{1,3})[\s-]*(?:images?|photos?|shots?|renders?|pictures?|edits?|frames?)/i
+  ) || prompt.match(/^(\d{1,3})[\s-]*(?:images?|photos?|shots?|renders?|pictures?|edits?|frames?)\b/i);
 
   if (explicitMatch) {
     return clampWorkflowCount(Number(explicitMatch[1]));
   }
 
-  const anyCountMatch = prompt.match(/\b(\d{1,3})\s*(?:images?|photos?|shots?|renders?|pictures?|edits?)\b/i);
+  const anyCountMatch = prompt.match(/\b(\d{1,3})[\s-]*(?:images?|photos?|shots?|renders?|pictures?|edits?|frames?)\b/i);
   if (anyCountMatch) {
     return clampWorkflowCount(Number(anyCountMatch[1]));
   }
@@ -333,7 +333,7 @@ function extractSubjectAnchor(prompt: string): string {
   if (!rawSubject) {
     rawSubject = trimmed
       .replace(
-        /^(?:generate|create|make|build|produce|render|edit)\s+(?:\d+\s*)?(?:images?|photos?|shots?|renders?|pictures?|edits?)?\s*(?:of|about|for)?\s*/i,
+        /^(?:generate|create|make|build|produce|render|edit|plan|draft|design|outline|prepare|automate)\s+(?:a\s+)?(?:\d+[\s-]*)?(?:images?|photos?|shots?|renders?|pictures?|edits?|frames?)?\s*(?:workflow|gallery|set|collection|batch|series)?\s*(?:of|about|for)?\s*/i,
         ''
       )
       .split(/[,;:.]|(?:\s+(?:the\s+)?first\s+\d+)/i)[0]
@@ -832,6 +832,29 @@ export function parseAiWorkflowPlanJson(
   }
 }
 
+function createBoundedPlannerSignal(
+  parentSignal?: AbortSignal,
+  timeoutMs = 10000
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort();
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
+
 export async function planGalleryWorkflowWithLlm(
   llmSettings: CustomLlmSettings,
   briefPrompt: string,
@@ -861,6 +884,7 @@ export async function planGalleryWorkflowWithLlm(
     .filter(Boolean)
     .join('\n');
 
+  const bounded = createBoundedPlannerSignal(options?.signal, 10000);
   try {
     if (isOnlineLlmProvider(llmSettings.provider)) {
       options?.onStatus?.(`Planning stages with ${getActiveEngineDisplayName(llmSettings)}...`);
@@ -875,7 +899,7 @@ export async function planGalleryWorkflowWithLlm(
           userImages: [],
           systemPrompt,
         }),
-        signal: options?.signal ?? AbortSignal.timeout(15000),
+        signal: bounded.signal,
       });
       if (!resp.ok || !resp.body) {
         return fallback;
@@ -920,7 +944,7 @@ export async function planGalleryWorkflowWithLlm(
         ],
         temperature: 0.35,
         maxTokens: 1600,
-        signal: options?.signal ?? AbortSignal.timeout(15000),
+        signal: bounded.signal,
       });
       return parseAiWorkflowPlanJson(raw, cleanBrief, {
         ...options,
@@ -929,7 +953,7 @@ export async function planGalleryWorkflowWithLlm(
     }
 
     // Built-in: try configured online Gemini briefly only if API key exists, otherwise deterministic instant compiler
-    const onlineStatus = await fetchOnlineGeminiVisionStatus(options?.signal).catch(() => ({
+    const onlineStatus = await fetchOnlineGeminiVisionStatus(bounded.signal).catch(() => ({
       configured: false,
       models: [],
     }));
@@ -946,7 +970,7 @@ export async function planGalleryWorkflowWithLlm(
           userImages: [],
           systemPrompt,
         }),
-        signal: options?.signal ?? AbortSignal.timeout(15000),
+        signal: bounded.signal,
       });
       if (resp.ok && resp.body) {
         const text = await resp.text();
@@ -972,6 +996,8 @@ export async function planGalleryWorkflowWithLlm(
     }
   } catch {
     // Graceful instant fallback
+  } finally {
+    bounded.cleanup();
   }
 
   return fallback;

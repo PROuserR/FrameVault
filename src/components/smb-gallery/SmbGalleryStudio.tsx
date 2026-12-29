@@ -126,7 +126,6 @@ import {
 import { FolderGalleryCard } from '@/components/gallery/FolderGalleryCard';
 import { FolderLightboxModal } from '@/components/gallery/FolderLightboxModal';
 import {
-  FolderBreadcrumbBar,
   FolderCardGrid,
   FolderTreeSidebar,
   OtherFilesSection,
@@ -183,6 +182,7 @@ import {
 
 import { SmbConnectionWorkbench, type LanInterfaceInfo, type LanRuntimeContextInfo } from '@/components/smb-gallery/SmbConnectionWorkbench';
 import { SmbGalleryToolbar, toSmbScrapedImages } from '@/components/smb-gallery/SmbGalleryToolbar';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { SmbGalleryViewport } from '@/components/smb-gallery/SmbGalleryViewport';
 import { SmbGalleryModals } from '@/components/smb-gallery/SmbGalleryModals';
 import { useSmbShareConnection } from '@/components/smb-gallery/hooks/useSmbShareConnection';
@@ -1476,6 +1476,40 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
   );
 
   const isConnected = Boolean(sessionId);
+  const setHeaderFolderNav = useWorkspaceStore((s) => s.setHeaderFolderNav);
+  const hasLoadedSmbFolder =
+    isConnected && (items.length > 0 || otherFiles.length > 0 || totalFolderCount > 0);
+
+  useEffect(() => {
+    if (!hasLoadedSmbFolder) {
+      setHeaderFolderNav('smb', null);
+      return;
+    }
+    setHeaderFolderNav('smb', {
+      source: 'smb',
+      rootLabel: share || 'Share Root',
+      currentFolderPath,
+      browseMode,
+      totalCount: items.length,
+      itemNoun: hasNonImageMedia ? 'items' : 'photos',
+      onNavigateFolder: handleNavigateFolder,
+    });
+  }, [
+    hasLoadedSmbFolder,
+    share,
+    currentFolderPath,
+    browseMode,
+    items.length,
+    hasNonImageMedia,
+    handleNavigateFolder,
+    setHeaderFolderNav,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      setHeaderFolderNav('smb', null);
+    };
+  }, [setHeaderFolderNav]);
 
   return (
     <section aria-label="Online SMB Gallery Studio" className="space-y-5">
@@ -1649,14 +1683,12 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
         <>
           <SmbGalleryToolbar
             share={share}
-            currentFolderPath={currentFolderPath}
             browseMode={browseMode}
             includeNestedInFolder={includeNestedInFolder}
             currentFolderNode={currentFolderNode}
             showFolderSidebar={showFolderSidebar}
             setShowFolderSidebar={setShowFolderSidebar}
             totalItemsCount={items.length}
-            handleNavigateFolder={handleNavigateFolder}
             handleChangeBrowseMode={handleChangeBrowseMode}
             setIncludeNestedInFolder={setIncludeNestedInFolder}
             searchQuery={searchQuery}

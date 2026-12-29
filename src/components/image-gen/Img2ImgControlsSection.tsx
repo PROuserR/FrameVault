@@ -732,11 +732,16 @@ export const Img2ImgControlsSection: React.FC<Img2ImgControlsSectionProps> = ({
               onClick={() => fileInputRef.current?.click()}
               onDragOver={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 setIsDragOverImg2Img(true);
               }}
-              onDragLeave={() => setIsDragOverImg2Img(false)}
+              onDragLeave={(e) => {
+                e.stopPropagation();
+                setIsDragOverImg2Img(false);
+              }}
               onDrop={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 setIsDragOverImg2Img(false);
                 const dropped = e.dataTransfer.files;
                 if (dropped && dropped.length > 1) {
@@ -764,11 +769,16 @@ export const Img2ImgControlsSection: React.FC<Img2ImgControlsSectionProps> = ({
           data-testid="batch-queue-panel"
           onDragOver={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             setIsDragOverImg2Img(true);
           }}
-          onDragLeave={() => setIsDragOverImg2Img(false)}
+          onDragLeave={(e) => {
+            e.stopPropagation();
+            setIsDragOverImg2Img(false);
+          }}
           onDrop={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             setIsDragOverImg2Img(false);
             if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
               void readBatchImageFiles(e.dataTransfer.files);
@@ -1032,11 +1042,16 @@ export const Img2ImgControlsSection: React.FC<Img2ImgControlsSectionProps> = ({
             data-testid="extra-refs-panel"
             onDragOver={(e) => {
               e.preventDefault();
+              e.stopPropagation();
               setIsDragOverExtraRefs(true);
             }}
-            onDragLeave={() => setIsDragOverExtraRefs(false)}
+            onDragLeave={(e) => {
+              e.stopPropagation();
+              setIsDragOverExtraRefs(false);
+            }}
             onDrop={(e) => {
               e.preventDefault();
+              e.stopPropagation();
               setIsDragOverExtraRefs(false);
               if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                 void readExtraReferenceFiles(e.dataTransfer.files);

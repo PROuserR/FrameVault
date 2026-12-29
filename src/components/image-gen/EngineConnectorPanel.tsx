@@ -1021,9 +1021,13 @@ export const EngineConnectorPanel: React.FC<EngineConnectorPanelProps> = ({
                         comfyWorkflowTemplate: e.target.value,
                       })
                     }
-                    onDragOver={(e) => e.preventDefault()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
                     onDrop={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       const f = e.dataTransfer.files?.[0];
                       if (f) handleWorkflowFileUpload(f);
                     }}

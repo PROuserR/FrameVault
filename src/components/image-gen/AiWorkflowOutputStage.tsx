@@ -132,7 +132,7 @@ export const AiWorkflowOutputStage: React.FC<AiWorkflowOutputStageProps> = React
               Prompt Script &amp; Gallery Workflows
             </h2>
             <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
-              Enter a list of prompts separated by empty lines to run them sequentially into a contact sheet, or switch to Brief Planner to auto-draft multi-stage galleries.
+              Enter a list of prompts separated by empty lines to run them sequentially into a contact sheet, or open Chat &amp; Guide → Workflows to plan, manage, and automate multi-stage galleries.
             </p>
           </div>
         </div>

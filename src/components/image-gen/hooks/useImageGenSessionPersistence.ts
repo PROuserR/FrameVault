@@ -67,7 +67,7 @@ export interface UseImageGenSessionPersistenceArgs {
   initImageDataUrl: string;
   extraReferences: ReferenceImageSlot[];
   batchQueue: BatchQueueItem[];
-  wfBriefPrompt: string;
+  wfBriefPrompt?: string;
   wfConsistencyMode: AiWorkflowConsistencyMode;
   wfReferenceDataUrl: string;
   history: GeneratedImageArtifact[];
@@ -101,7 +101,7 @@ export interface UseImageGenSessionPersistenceArgs {
   setInitImageDataUrl: React.Dispatch<React.SetStateAction<string>>;
   setSourceNaturalSize: React.Dispatch<React.SetStateAction<{ width: number; height: number } | null>>;
   setMatchedInputLabel: React.Dispatch<React.SetStateAction<string>>;
-  setWfBriefPrompt: React.Dispatch<React.SetStateAction<string>>;
+  setWfBriefPrompt?: React.Dispatch<React.SetStateAction<string>>;
   setWfConsistencyMode: React.Dispatch<React.SetStateAction<AiWorkflowConsistencyMode>>;
   setWfReferenceDataUrl: React.Dispatch<React.SetStateAction<string>>;
   setExtraReferences: React.Dispatch<React.SetStateAction<ReferenceImageSlot[]>>;
@@ -236,7 +236,7 @@ export function useImageGenSessionPersistence({
                   }
                 });
               }
-              setWfBriefPrompt(session.wfBriefPrompt);
+              setWfBriefPrompt?.(session.wfBriefPrompt);
               setWfConsistencyMode(session.wfConsistencyMode);
               if (session.wfReferenceDataUrl) {
                 setWfReferenceDataUrl(session.wfReferenceDataUrl);
@@ -381,7 +381,7 @@ export function useImageGenSessionPersistence({
           height: b.sourceHeight,
         }))
         .filter((b) => Boolean(b.sourceDataUrl)),
-      wfBriefPrompt,
+      wfBriefPrompt: wfBriefPrompt || '',
       wfConsistencyMode,
       wfReferenceDataUrl: resolvePersistableUrl(wfReferenceDataUrl, 'workflow-reference.png'),
       history: history

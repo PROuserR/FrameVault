@@ -162,7 +162,6 @@ import {
 } from '@/utils/image-gen/batchImageGenLogic';
 import type { InpaintOutpaintCanvasHandle } from '@/components/image-gen/InpaintOutpaintCanvas';
 import { ImageGenOutputStage } from '@/components/image-gen/ImageGenOutputStage';
-import { AiWorkflowPanel, type AiWorkflowInputMode } from '@/components/image-gen/AiWorkflowPanel';
 import { PromptScriptPanel } from '@/components/image-gen/PromptScriptPanel';
 import { AiWorkflowOutputStage } from '@/components/image-gen/AiWorkflowOutputStage';
 import { FamousAspectPresetPicker } from '@/components/image-gen/FamousAspectPresetPicker';
@@ -173,6 +172,11 @@ import { PromptStylesAndDirectorSection } from '@/components/image-gen/PromptSty
 import { SamplingParametersSection } from '@/components/image-gen/SamplingParametersSection';
 import { ImageGenRightStage } from '@/components/image-gen/ImageGenRightStage';
 import { ImageGenPrimaryCta } from '@/components/image-gen/ImageGenPrimaryCta';
+import { AiMetadataInspectorCard } from '@/components/image-gen/AiMetadataInspectorCard';
+import {
+  parseAiImageMetadata,
+  type ParsedAiImageMetadata,
+} from '@/utils/image-gen/aiMetadataParser';
 import { useImageGenWorkflow } from '@/components/image-gen/hooks/useImageGenWorkflow';
 import { useImageGenEngine } from '@/components/image-gen/hooks/useImageGenEngine';
 import { useImageGenBatchAndFiles } from '@/components/image-gen/hooks/useImageGenBatchAndFiles';
@@ -181,26 +185,6 @@ import { useImageGenPromptDirector } from '@/components/image-gen/hooks/useImage
 import { useImageGenPendingDraft } from '@/components/image-gen/hooks/useImageGenPendingDraft';
 import { buildSingleGenerateRequestPayload } from '@/utils/image-gen/buildSingleGenRequest';
 import type { FamousAspectPreset } from '@/utils/image-gen/famousAspectPresets';
-import {
-  type AiGalleryWorkflowPlan,
-  type AiWorkflowConsistencyMode,
-  type AiWorkflowStage,
-  type AiWorkflowStepItem,
-  type AiWorkflowTemplate,
-  buildWorkflowStepRequestParams,
-  expandWorkflowPlanToItems,
-  planGalleryWorkflowWithLlm,
-  summarizeWorkflowItems,
-  type AiWorkflowAspectRatio,
-} from '@/utils/image-gen/aiWorkflowPlanner';
-import {
-  MAX_SAVED_PROMPT_SCRIPTS,
-  compilePromptScriptToWorkflow,
-  parsePromptScript,
-  sanitizeSavedPromptScripts,
-  type PromptScriptTemplate,
-  type SavedPromptScript,
-} from '@/utils/image-gen/promptScriptLogic';
 import {
   IMAGE_GEN_UI_MODE_EVENT,
   type ImageGenQuickRecipe,
@@ -404,6 +388,12 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
   const [isDragOverImg2Img, setIsDragOverImg2Img] = useState<boolean>(false);
   const [isDragOverExtraRefs, setIsDragOverExtraRefs] = useState<boolean>(false);
+  const [isDragOverMetadataStudio, setIsDragOverMetadataStudio] = useState<boolean>(false);
+  const metadataDragDepthRef = useRef<number>(0);
+  const [inspectedMetadata, setInspectedMetadata] =
+    useState<ParsedAiImageMetadata | null>(null);
+  const [inspectedImageDataUrl, setInspectedImageDataUrl] = useState<string>('');
+  const [isReadingMetadata, setIsReadingMetadata] = useState<boolean>(false);
   const [compareMode, setCompareMode] = useState<boolean>(false);
 
   // Linked Chat LLM Prompt Director state
@@ -447,8 +437,6 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const persistedAssetPendingRef = useRef<Set<string>>(new Set());
   const [sessionPersistVersion, setSessionPersistVersion] = useState(0);
   const {
-    wfInputMode,
-    setWfInputMode,
     wfScriptText,
     setWfScriptText,
     wfScriptPrefix,
@@ -461,8 +449,6 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setWfScriptRatio,
     wfSavedScripts,
     setWfSavedScripts,
-    wfBriefPrompt,
-    setWfBriefPrompt,
     wfConsistencyMode,
     setWfConsistencyMode,
     wfReferenceDataUrl,
@@ -473,27 +459,18 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setWfPlan,
     wfItems,
     setWfItems,
-    wfIsPlanning,
-    setWfIsPlanning,
-    wfPlanningStatus,
-    setWfPlanningStatus,
     wfIsRunning,
     wfProgressText,
     wfError,
     setWfError,
     wfIsExportingZip,
     workflowSummary,
-    compileWorkflowBrief,
-    handleApplyWorkflowTemplate,
     handleLoadScriptQueue,
     handleRunPromptScript,
     handleApplyScriptTemplate,
     handleSavePromptScript,
     handleLoadSavedPromptScript,
     handleDeleteSavedPromptScript,
-    handleUpdateWorkflowStage,
-    handleAddWorkflowStage,
-    handleRemoveWorkflowStage,
     handlePasteWorkflowRefFromClipboard,
     executeWorkflowQueue,
     handleRunSingleWorkflowItem,
@@ -595,7 +572,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     initImageDataUrl,
     extraReferences,
     batchQueue,
-    wfBriefPrompt,
+    wfBriefPrompt: wfPlan?.briefPrompt || '',
     wfConsistencyMode,
     wfReferenceDataUrl,
     history,
@@ -629,7 +606,6 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setInitImageDataUrl,
     setSourceNaturalSize,
     setMatchedInputLabel,
-    setWfBriefPrompt,
     setWfConsistencyMode,
     setWfReferenceDataUrl,
     setExtraReferences,
@@ -750,11 +726,11 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     promptUndoSnapshotRef,
     abortRef,
     setStudioWorkMode,
-    setWfInputMode,
-    setWfBriefPrompt,
+    setWfScriptText,
+    setWfScriptPrefix,
+    setWfScriptSuffix,
+    setWfScriptRatio,
     setWfError,
-    setWfIsPlanning,
-    setWfPlanningStatus,
     setWfReferenceDataUrl,
     setWfConsistencyMode,
     setWfPlan,
@@ -1380,6 +1356,192 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     writeImageGenUiMode(window.localStorage, nextMode);
   };
 
+  const inspectAiMetadataFile = useCallback(
+    async (file: File) => {
+      if (
+        !file.type.startsWith('image/') &&
+        !/\.(png|jpe?g|webp)$/i.test(file.name)
+      ) {
+        onNotify?.('Drop a PNG, JPEG, or WebP image to read AI metadata.');
+        return;
+      }
+
+      setIsReadingMetadata(true);
+      setGenError(null);
+      try {
+        const buffer = await file.arrayBuffer();
+        const parsed = await parseAiImageMetadata(
+          new Uint8Array(buffer),
+          file.name
+        );
+
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+
+        setInspectedMetadata(parsed);
+        setInspectedImageDataUrl(dataUrl);
+
+        if (parsed.hasAiMetadata) {
+          onNotify?.(`Extracted ${parsed.sourceLabel} metadata from "${file.name}".`);
+        } else {
+          onNotify?.(`No AI generation metadata found in "${file.name}".`);
+        }
+      } catch {
+        setGenError('Could not read metadata from the dropped image file.');
+      } finally {
+        setIsReadingMetadata(false);
+      }
+    },
+    [onNotify]
+  );
+
+  const applyMetadataToStudio = useCallback(
+    (
+      meta: ParsedAiImageMetadata,
+      options: { applyPrompt: boolean; applyParams: boolean }
+    ) => {
+      setGenError(null);
+      setStudioWorkMode('single');
+
+      if (options.applyPrompt) {
+        if (meta.prompt) {
+          setPrompt(meta.prompt);
+        }
+        if (meta.negativePrompt !== undefined) {
+          setNegativePrompt(meta.negativePrompt);
+        }
+        setSelectedStyleIds([]);
+        setActiveQuickEditId(null);
+      }
+
+      if (options.applyParams) {
+        if (meta.width && meta.height) {
+          setWidth(clampDimension(meta.width));
+          setHeight(clampDimension(meta.height));
+          setActiveFamousPresetId(null);
+        }
+        if (meta.steps !== undefined && Number.isFinite(meta.steps)) {
+          setSteps(Math.max(1, Math.min(150, Math.round(meta.steps))));
+        }
+        if (meta.cfgScale !== undefined && Number.isFinite(meta.cfgScale)) {
+          setCfgScale(Math.max(0, Math.min(30, Number(meta.cfgScale))));
+        }
+        if (meta.seed !== undefined && Number.isFinite(meta.seed)) {
+          setSeed(Math.trunc(meta.seed));
+        }
+        if (
+          meta.denoisingStrength !== undefined &&
+          Number.isFinite(meta.denoisingStrength)
+        ) {
+          setDenoisingStrength(
+            Math.max(0.05, Math.min(1, Number(meta.denoisingStrength)))
+          );
+        }
+        if (meta.sampler) {
+          const nextSampler = meta.sampler.trim();
+          if (nextSampler) {
+            setAvailableSamplers((prev) =>
+              prev.includes(nextSampler) ? prev : [nextSampler, ...prev]
+            );
+            setSampler(nextSampler);
+          }
+        }
+        if (meta.scheduler) {
+          const nextScheduler = meta.scheduler.trim();
+          if (nextScheduler) {
+            setAvailableSchedulers((prev) =>
+              prev.includes(nextScheduler) ? prev : [nextScheduler, ...prev]
+            );
+            setScheduler(nextScheduler);
+          }
+        }
+        setIsAutoTuned(false);
+      }
+
+      if (options.applyPrompt && options.applyParams) {
+        onNotify?.(
+          `Applied prompt and generation settings from "${meta.filename}".`
+        );
+      } else if (options.applyPrompt) {
+        onNotify?.(`Applied prompt from "${meta.filename}".`);
+      } else if (options.applyParams) {
+        onNotify?.(`Copied generation settings from "${meta.filename}".`);
+      }
+    },
+    [onNotify]
+  );
+
+  const handleUseInspectedInAiEdit = useCallback(() => {
+    if (!inspectedImageDataUrl || !inspectedMetadata) return;
+    setStudioWorkMode('single');
+    setMode('img2img');
+    setImg2imgInputMode('single');
+    setInitImageDataUrl(inspectedImageDataUrl);
+    autoMatchImageDimensions(inspectedImageDataUrl);
+    onNotify?.(`Loaded "${inspectedMetadata.filename}" into AI Edit.`);
+  }, [inspectedImageDataUrl, inspectedMetadata, autoMatchImageDimensions, onNotify]);
+
+  const handleLoadComfyWorkflowFromMetadata = useCallback(() => {
+    if (!inspectedMetadata) return;
+    const graphJson =
+      inspectedMetadata.comfyPromptJson || inspectedMetadata.comfyWorkflowJson;
+    if (!graphJson) return;
+
+    updateSettings({
+      ...settings,
+      backend: 'comfyui',
+      comfyPipeline: 'custom-json',
+      comfyWorkflowTemplate: graphJson,
+    });
+    setShowComfyWorkflowEditor(true);
+    setIsConnectorOpen(true);
+    applyMetadataToStudio(inspectedMetadata, {
+      applyPrompt: true,
+      applyParams: true,
+    });
+    onNotify?.(
+      `Loaded ComfyUI API graph & settings from "${inspectedMetadata.filename}".`
+    );
+  }, [inspectedMetadata, settings, updateSettings, applyMetadataToStudio, onNotify]);
+
+  const handleStudioMetadataDragEnter = (e: React.DragEvent<HTMLElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    metadataDragDepthRef.current += 1;
+    setIsDragOverMetadataStudio(true);
+  };
+
+  const handleStudioMetadataDragOver = (e: React.DragEvent<HTMLElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!isDragOverMetadataStudio) {
+      setIsDragOverMetadataStudio(true);
+    }
+  };
+
+  const handleStudioMetadataDragLeave = (e: React.DragEvent<HTMLElement>) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    metadataDragDepthRef.current = Math.max(0, metadataDragDepthRef.current - 1);
+    if (metadataDragDepthRef.current === 0) {
+      setIsDragOverMetadataStudio(false);
+    }
+  };
+
+  const handleStudioMetadataDrop = (e: React.DragEvent<HTMLElement>) => {
+    metadataDragDepthRef.current = 0;
+    setIsDragOverMetadataStudio(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    e.preventDefault();
+    void inspectAiMetadataFile(file);
+  };
+
   const handleClearHistory = useCallback(() => {
     setHistory([]);
     setSelectedArtifactId(null);
@@ -1436,7 +1598,14 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   return (
     <section
       aria-label="AI Image Generation Studio"
-      className="space-y-5 min-w-0 max-w-full"
+      data-testid="ai-gen-studio-root"
+      onDragEnter={handleStudioMetadataDragEnter}
+      onDragOver={handleStudioMetadataDragOver}
+      onDragLeave={handleStudioMetadataDragLeave}
+      onDrop={handleStudioMetadataDrop}
+      className={`space-y-5 min-w-0 max-w-full transition-shadow ${
+        isDragOverMetadataStudio ? 'ring-2 ring-blue-600/35 rounded-2xl' : ''
+      }`}
     >
       <EngineConnectorPanel
         settings={settings}
@@ -1479,6 +1648,46 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         updateSettings={updateSettings}
         applyModelSelectionWithAutoTuning={applyModelSelectionWithAutoTuning}
         applyRecommendedSettings={applyRecommendedSettings}
+      />
+
+      <AiMetadataInspectorCard
+        inspectedMeta={inspectedMetadata}
+        previewDataUrl={inspectedImageDataUrl}
+        isReading={isReadingMetadata}
+        isStudioDragOver={isDragOverMetadataStudio}
+        onSelectFile={(file) => void inspectAiMetadataFile(file)}
+        onApplyAll={() =>
+          inspectedMetadata &&
+          applyMetadataToStudio(inspectedMetadata, {
+            applyPrompt: true,
+            applyParams: true,
+          })
+        }
+        onApplyPromptOnly={() =>
+          inspectedMetadata &&
+          applyMetadataToStudio(inspectedMetadata, {
+            applyPrompt: true,
+            applyParams: false,
+          })
+        }
+        onApplySettingsOnly={() =>
+          inspectedMetadata &&
+          applyMetadataToStudio(inspectedMetadata, {
+            applyPrompt: false,
+            applyParams: true,
+          })
+        }
+        onUseInAiEdit={handleUseInspectedInAiEdit}
+        onLoadComfyWorkflow={
+          inspectedMetadata?.comfyPromptJson || inspectedMetadata?.comfyWorkflowJson
+            ? handleLoadComfyWorkflowFromMetadata
+            : undefined
+        }
+        onClear={() => {
+          setInspectedMetadata(null);
+          setInspectedImageDataUrl('');
+        }}
+        onNotify={onNotify}
       />
 
       {/* Main Two-Column Image Studio Workbench */}
@@ -1547,82 +1756,47 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
           </div>
 
           {studioWorkMode === 'workflow' ? (
-            <AiWorkflowPanel
-              inputMode={wfInputMode}
-              onInputModeChange={setWfInputMode}
-              promptScriptSlot={
-                <PromptScriptPanel
-                  scriptText={wfScriptText}
-                  onScriptTextChange={setWfScriptText}
-                  prefix={wfScriptPrefix}
-                  onPrefixChange={setWfScriptPrefix}
-                  suffix={wfScriptSuffix}
-                  onSuffixChange={setWfScriptSuffix}
-                  negativePrompt={wfScriptNeg}
-                  onNegativePromptChange={setWfScriptNeg}
-                  defaultAspectRatio={wfScriptRatio}
-                  onDefaultAspectRatioChange={setWfScriptRatio}
-                  savedScripts={wfSavedScripts}
-                  onSaveScript={handleSavePromptScript}
-                  onLoadSavedScript={handleLoadSavedPromptScript}
-                  onDeleteSavedScript={handleDeleteSavedPromptScript}
-                  onApplyTemplate={handleApplyScriptTemplate}
-                  consistencyMode={wfConsistencyMode}
-                  onConsistencyModeChange={setWfConsistencyMode}
-                  referenceImageDataUrl={wfReferenceDataUrl}
-                  onReferenceImageChange={setWfReferenceDataUrl}
-                  onPasteReferenceFromClipboard={() => void handlePasteWorkflowRefFromClipboard()}
-                  anchorOutputDataUrl={wfAnchorOutputDataUrl}
-                  activeEngineLabel={
-                    isOnlineBackend
-                      ? activeOnlineModelLabel
-                      : settings.model || activeModelProfile.label
-                  }
-                  comfyWorkflowHint={
-                    settings.backend === 'comfyui'
-                      ? settings.comfyWorkflowTemplate?.trim()
-                        ? 'ComfyUI · Custom JSON'
-                        : `ComfyUI · ${settings.comfyPipeline || 'auto'}`
-                      : undefined
-                  }
-                  plan={wfPlan}
-                  summary={workflowSummary}
-                  isRunningWorkflow={wfIsRunning}
-                  workflowProgressText={wfProgressText}
-                  workflowError={wfError}
-                  onLoadScriptQueue={handleLoadScriptQueue}
-                  onRunScript={handleRunPromptScript}
-                  onStopWorkflow={handleStopWorkflow}
-                  onResetWorkflowQueue={handleResetWorkflowQueue}
-                  onRetryFailedWorkflow={handleRetryFailedWorkflow}
-                />
-              }
-              briefPrompt={wfBriefPrompt}
-              onBriefPromptChange={setWfBriefPrompt}
+            <PromptScriptPanel
+              scriptText={wfScriptText}
+              onScriptTextChange={setWfScriptText}
+              prefix={wfScriptPrefix}
+              onPrefixChange={setWfScriptPrefix}
+              suffix={wfScriptSuffix}
+              onSuffixChange={setWfScriptSuffix}
+              negativePrompt={wfScriptNeg}
+              onNegativePromptChange={setWfScriptNeg}
+              defaultAspectRatio={wfScriptRatio}
+              onDefaultAspectRatioChange={setWfScriptRatio}
+              savedScripts={wfSavedScripts}
+              onSaveScript={handleSavePromptScript}
+              onLoadSavedScript={handleLoadSavedPromptScript}
+              onDeleteSavedScript={handleDeleteSavedPromptScript}
+              onApplyTemplate={handleApplyScriptTemplate}
               consistencyMode={wfConsistencyMode}
               onConsistencyModeChange={setWfConsistencyMode}
               referenceImageDataUrl={wfReferenceDataUrl}
               onReferenceImageChange={setWfReferenceDataUrl}
               onPasteReferenceFromClipboard={() => void handlePasteWorkflowRefFromClipboard()}
-              plan={wfPlan}
-              summary={workflowSummary}
-              isPlanning={wfIsPlanning}
-              planningStatus={wfPlanningStatus}
-              isRunningWorkflow={wfIsRunning}
-              workflowProgressText={wfProgressText}
-              workflowError={wfError}
+              anchorOutputDataUrl={wfAnchorOutputDataUrl}
               activeEngineLabel={
                 isOnlineBackend
                   ? activeOnlineModelLabel
                   : settings.model || activeModelProfile.label
               }
-              anchorOutputDataUrl={wfAnchorOutputDataUrl}
-              onCompileWorkflow={() => void compileWorkflowBrief(wfBriefPrompt)}
-              onApplyTemplate={handleApplyWorkflowTemplate}
-              onUpdateStage={handleUpdateWorkflowStage}
-              onAddStage={handleAddWorkflowStage}
-              onRemoveStage={handleRemoveWorkflowStage}
-              onRunWorkflow={() => void executeWorkflowQueue()}
+              comfyWorkflowHint={
+                settings.backend === 'comfyui'
+                  ? settings.comfyWorkflowTemplate?.trim()
+                    ? 'ComfyUI · Custom JSON'
+                    : `ComfyUI · ${settings.comfyPipeline || 'auto'}`
+                  : undefined
+              }
+              plan={wfPlan}
+              summary={workflowSummary}
+              isRunningWorkflow={wfIsRunning}
+              workflowProgressText={wfProgressText}
+              workflowError={wfError}
+              onLoadScriptQueue={handleLoadScriptQueue}
+              onRunScript={handleRunPromptScript}
               onStopWorkflow={handleStopWorkflow}
               onResetWorkflowQueue={handleResetWorkflowQueue}
               onRetryFailedWorkflow={handleRetryFailedWorkflow}

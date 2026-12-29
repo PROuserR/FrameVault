@@ -69,7 +69,6 @@ import type { VirtualAlbum } from '@/utils/core/workspaceSqliteClient';
 
 interface FolderGalleryToolbarProps {
   folderName: string;
-  currentFolderPath: string;
   browseMode: FolderBrowseMode;
   includeNestedInFolder: boolean;
   currentHasSubfolders: boolean;
@@ -165,7 +164,6 @@ interface FolderGalleryToolbarProps {
   isExportingZip: boolean;
   isQueuingBatchWebp?: boolean;
   onToggleSidebar: () => void;
-  onNavigateFolder: (path: string) => void;
   onChangeBrowseMode: (mode: FolderBrowseMode) => void;
   onToggleIncludeNested: () => void;
   onBatchStarSelected: () => void;
@@ -186,7 +184,6 @@ interface FolderGalleryToolbarProps {
 
 export const FolderGalleryToolbar: React.FC<FolderGalleryToolbarProps> = ({
   folderName,
-  currentFolderPath,
   browseMode,
   includeNestedInFolder,
   currentHasSubfolders,
@@ -276,7 +273,6 @@ export const FolderGalleryToolbar: React.FC<FolderGalleryToolbarProps> = ({
   isExportingZip,
   isQueuingBatchWebp = false,
   onToggleSidebar,
-  onNavigateFolder,
   onChangeBrowseMode,
   onToggleIncludeNested,
   onBatchStarSelected,
@@ -314,21 +310,19 @@ export const FolderGalleryToolbar: React.FC<FolderGalleryToolbarProps> = ({
 
   return (
     <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] overflow-hidden">
-      {/* Upper Zone: Folder Navigation */}
+      {/* Upper Zone: Folder Sidebar & View Mode */}
       <FolderBreadcrumbBar
         rootLabel={folderName || 'Local Folder'}
-        currentFolderPath={currentFolderPath}
         browseMode={browseMode}
         includeNestedInFolder={includeNestedInFolder}
         currentHasSubfolders={currentHasSubfolders}
         showSidebar={showFolderSidebar}
         totalCount={itemsCount}
-        ariaLabel="Local folder breadcrumbs"
+        ariaLabel="Local folder controls"
         itemNoun={hasNonImageMedia ? 'items' : 'photos'}
-        nestedToggleLabel={hasNonImageMedia ? 'Include subfolders' : 'Include subfolders'}
+        nestedToggleLabel="Include subfolders"
         nestedToggleShortLabel="Subfolders"
         onToggleSidebar={onToggleSidebar}
-        onNavigateFolder={onNavigateFolder}
         onChangeBrowseMode={onChangeBrowseMode}
         onToggleIncludeNested={onToggleIncludeNested}
       />

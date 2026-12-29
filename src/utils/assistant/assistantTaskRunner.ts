@@ -8,6 +8,7 @@ import type { PromptAspectRatio } from '@/utils/image-gen/promptArchitectLogic';
 import type { UnifiedEditorTool, WorkspaceTabId } from '@/utils/editor/unifiedEditorLogic';
 import { WORKSPACE_TABS } from '@/utils/editor/unifiedEditorLogic';
 import { STUDIO_THEME_PRESETS } from '@/utils/settings/studioThemes';
+import type { AiGalleryWorkflowPlan } from '@/utils/image-gen/aiWorkflowPlanner';
 
 export type AssistantScraperMode = 'single' | 'links' | 'nested' | 'instagram' | 'harvester';
 
@@ -53,12 +54,13 @@ export type AssistantTaskAction =
       useAttachment?: boolean;
       followUp?: AssistantFollowupDestination;
     }
-  | {
+    | {
       type: 'generate_workflow';
       label: string;
       brief: string;
       autoStart?: boolean;
       count?: number;
+      workflowPlan?: AiGalleryWorkflowPlan;
     }
   | {
       type: 'create_virtual_album';
@@ -105,6 +107,7 @@ export interface AssistantTaskStepResult {
   detail?: string;
   error?: string;
   artifact?: AssistantTaskArtifactPreview;
+  workflowPlan?: AiGalleryWorkflowPlan;
   searchHits?: {
     albums: Array<{ id: string; name: string; count: number }>;
     tags: string[];
@@ -457,8 +460,15 @@ export function isExplicitAutomationRequest(text: string): boolean {
   if (/^(?:how|where|what|why|when|can you explain|tell me about|list|show me how)\b/i.test(q)) {
     return false;
   }
-  return /\b(open|go to|switch to|navigate|jump to|run|execute|automate|create|make|generate|draw|paint|render|restyle|edit this|search for|find album|turn on|turn off|set theme|toggle theme|cycle theme|scrape|extract from|export zip|download zip|convert to)\b/i.test(
-    q
+  const hasWorkflowPlanVerb =
+    /\b(?:plan|draft|design|outline|prepare|schedule)\b/i.test(q) &&
+    /\b(?:workflow|dataset|multi-stage|turnaround|shots?|images?|photos?)\b/i.test(q) &&
+    !/\bprompt\b/i.test(q);
+  return (
+    hasWorkflowPlanVerb ||
+    /\b(open|go to|switch to|navigate|jump to|run|execute|automate|create|make|generate|draw|paint|render|restyle|edit this|search for|find album|turn on|turn off|set theme|toggle theme|cycle theme|scrape|extract from|export zip|download zip|convert to)\b/i.test(
+      q
+    )
   );
 }
 
@@ -480,25 +490,40 @@ export function parseOfflineAutomationCommand(
 
   const actions: AssistantTaskAction[] = [];
 
-  // 1. Check multi-image AI workflow commands ("generate 6 images of ...", "create a 12-shot workflow ...")
+  // 1. Check multi-image AI workflow commands ("generate 6 images of ...", "plan a 12-shot workflow ...")
   const workflowMatch = raw.match(
-    /\b(?:generate|create|make|build|produce|render|run)\s+(?:a\s+)?(?:(\d{1,3})\s*(?:images?|photos?|shots?|renders?|pictures?|frames?|edits?)|(?:an?\s+)?(?:ai\s+)?workflow\b)/i
+    /\b(?:generate|create|make|build|produce|render|run|automate|plan|draft|design|outline|prepare)\s+(?:a\s+|an\s+)?(?:(\d{1,3})[\s-]*(?:images?|photos?|shots?|renders?|pictures?|frames?|edits?)|(?:an?\s+)?(?:ai\s+)?workflow\b)/i
   );
-  const workflowCount = workflowMatch?.[1] ? Math.min(100, Math.max(2, Number(workflowMatch[1]))) : undefined;
+  const inlineShotCountMatch = raw.match(/\b(\d{1,3})[\s-]*(?:images?|photos?|shots?|renders?|pictures?|frames?|edits?)\b/i);
+  const workflowCountRaw = workflowMatch?.[1] || inlineShotCountMatch?.[1];
+  const workflowCount = workflowCountRaw ? Math.min(100, Math.max(2, Number(workflowCountRaw))) : undefined;
   const isWorkflowRequest =
     Boolean(workflowCount && workflowCount >= 2) ||
     /\b(?:workflow|dataset|multi-stage|turnaround)\b/i.test(raw);
+  const hasWorkflowActionVerb = /\b(generate|create|make|build|produce|render|run|automate|plan|draft|design|outline|prepare)\b/i.test(
+    raw
+  );
+  const isPlanOnlyWorkflow =
+    /\b(plan|draft|design|outline|prepare)\b/i.test(raw) &&
+    !/\b(run|execute|automate|start|render\s+now)\b/i.test(raw);
 
   if (
     isWorkflowRequest &&
-    /\b(generate|create|make|build|produce|render|run)\b/i.test(raw) &&
+    hasWorkflowActionVerb &&
     !/\b(prompt|idea|shortcut|album)\b/i.test(raw)
   ) {
+    const autoStart = !isPlanOnlyWorkflow;
     actions.push({
       type: 'generate_workflow',
-      label: workflowCount ? `Run ${workflowCount}-image AI workflow` : 'Compile & run AI workflow',
+      label: autoStart
+        ? workflowCount
+          ? `Run ${workflowCount}-image AI workflow`
+          : 'Compile & run AI workflow'
+        : workflowCount
+          ? `Plan ${workflowCount}-image AI workflow`
+          : 'Draft AI workflow plan',
       brief: raw,
-      autoStart: true,
+      autoStart,
       ...(workflowCount ? { count: workflowCount } : {}),
     });
   } else {

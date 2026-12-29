@@ -67,14 +67,12 @@ export function toSmbScrapedImages(items: FolderGalleryItem[], shareLabel: strin
 
 export interface SmbGalleryToolbarProps {
   share: string;
-  currentFolderPath: string;
   browseMode: FolderBrowseMode;
   includeNestedInFolder: boolean;
   currentFolderNode: FolderTreeNode;
   showFolderSidebar: boolean;
   setShowFolderSidebar: Dispatch<SetStateAction<boolean>>;
   totalItemsCount: number;
-  handleNavigateFolder: (targetPath: string) => void;
   handleChangeBrowseMode: (mode: FolderBrowseMode) => void;
   setIncludeNestedInFolder: Dispatch<SetStateAction<boolean>>;
   searchQuery: string;
@@ -144,14 +142,12 @@ export interface SmbGalleryToolbarProps {
 
 export const SmbGalleryToolbar: React.FC<SmbGalleryToolbarProps> = ({
   share,
-  currentFolderPath,
   browseMode,
   includeNestedInFolder,
   currentFolderNode,
   showFolderSidebar,
   setShowFolderSidebar,
   totalItemsCount,
-  handleNavigateFolder,
   handleChangeBrowseMode,
   setIncludeNestedInFolder,
   searchQuery,
@@ -235,19 +231,18 @@ export const SmbGalleryToolbar: React.FC<SmbGalleryToolbarProps> = ({
 
   return (
     <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl divide-y divide-[#E2E2DF]/70 dark:divide-white/[0.06] overflow-hidden">
-      {/* Upper Zone: Folder Navigation */}
+      {/* Upper Zone: Folder Sidebar & View Mode */}
       <FolderBreadcrumbBar
         rootLabel={share || 'Share Root'}
-        currentFolderPath={currentFolderPath}
         browseMode={browseMode}
         includeNestedInFolder={includeNestedInFolder}
         currentHasSubfolders={currentFolderNode.subfolderCount > 0}
         showSidebar={showFolderSidebar}
         totalCount={totalItemsCount}
+        ariaLabel="SMB folder controls"
         nestedToggleLabel="Include subfolders"
         nestedToggleShortLabel="Subfolders"
         onToggleSidebar={() => setShowFolderSidebar((v) => !v)}
-        onNavigateFolder={handleNavigateFolder}
         onChangeBrowseMode={handleChangeBrowseMode}
         onToggleIncludeNested={() => setIncludeNestedInFolder((v) => !v)}
       />

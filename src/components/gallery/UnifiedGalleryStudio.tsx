@@ -20,6 +20,7 @@ import {
   saveWorkspaceSettingToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
 import { GalleryCacheBadge } from '@/components/gallery/GalleryCacheBadge';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 
 export type GallerySourceId = 'local' | 'smb';
 
@@ -97,6 +98,11 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
     () => new Set<GallerySourceId>([initialSource])
   );
   const userChangedSourceRef = useRef(Boolean(requestedSource));
+  const setGalleryActiveSource = useWorkspaceStore((s) => s.setGalleryActiveSource);
+
+  useEffect(() => {
+    setGalleryActiveSource(activeSource);
+  }, [activeSource, setGalleryActiveSource]);
 
   const selectSource = useCallback((source: GallerySourceId, persist = true) => {
     setActiveSource(source);

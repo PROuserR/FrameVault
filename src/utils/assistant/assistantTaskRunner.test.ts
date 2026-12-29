@@ -95,13 +95,31 @@ test('parseOfflineAutomationCommand parses single image gen, chaining, workflows
     assert.match(single.actions[0].prompt, /neon ramen shop/i);
   }
 
-  // Multi-image workflow
+  // Multi-image workflow (run/generate -> autoStart: true)
   const wf = parseOfflineAutomationCommand('Generate 6 photos of minimalist ceramic mugs on oak table');
   assert.ok(wf);
   assert.equal(wf.actions[0]?.type, 'generate_workflow');
   if (wf.actions[0]?.type === 'generate_workflow') {
     assert.equal(wf.actions[0].count, 6);
     assert.equal(wf.actions[0].autoStart, true);
+  }
+
+  // Multi-image workflow planning ("plan/draft workflow" -> autoStart: false)
+  const wfPlan = parseOfflineAutomationCommand('Plan a 12-shot workflow for brutalist tea house architecture');
+  assert.ok(wfPlan);
+  assert.equal(wfPlan.actions[0]?.type, 'generate_workflow');
+  if (wfPlan.actions[0]?.type === 'generate_workflow') {
+    assert.equal(wfPlan.actions[0].count, 12);
+    assert.equal(wfPlan.actions[0].autoStart, false);
+  }
+
+  // Multi-image workflow automate ("automate workflow" -> autoStart: true)
+  const wfAuto = parseOfflineAutomationCommand('Automate a 4-shot workflow of botanical glass terrariums');
+  assert.ok(wfAuto);
+  assert.equal(wfAuto.actions[0]?.type, 'generate_workflow');
+  if (wfAuto.actions[0]?.type === 'generate_workflow') {
+    assert.equal(wfAuto.actions[0].count, 4);
+    assert.equal(wfAuto.actions[0].autoStart, true);
   }
 
   // Attachment edit -> img2img

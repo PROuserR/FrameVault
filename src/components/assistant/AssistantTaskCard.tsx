@@ -11,9 +11,13 @@ import {
   CheckCircle2,
   Download,
   Film,
+  Layers,
   Loader2,
   Paintbrush2,
+  Play,
   RotateCcw,
+  Save,
+  SlidersHorizontal,
   Square,
   Wand2,
 } from 'lucide-react';
@@ -22,6 +26,7 @@ import type {
   AssistantTaskStepResult,
 } from '@/utils/assistant/assistantTaskRunner';
 import type { WorkspaceTabId } from '@/utils/editor/unifiedEditorLogic';
+import type { AiGalleryWorkflowPlan } from '@/utils/image-gen/aiWorkflowPlanner';
 
 interface AssistantTaskCardProps {
   steps: AssistantTaskStepResult[];
@@ -33,6 +38,9 @@ interface AssistantTaskCardProps {
     target: 'editor' | 'gif' | 'generate'
   ) => void;
   onOpenSearchTarget?: (tab: WorkspaceTabId, filterText?: string) => void;
+  onManageWorkflow?: (plan: AiGalleryWorkflowPlan) => void;
+  onSaveWorkflow?: (plan: AiGalleryWorkflowPlan) => void;
+  onAutomateWorkflow?: (plan: AiGalleryWorkflowPlan) => void;
 }
 
 export const AssistantTaskCard: React.FC<AssistantTaskCardProps> = ({
@@ -42,6 +50,9 @@ export const AssistantTaskCard: React.FC<AssistantTaskCardProps> = ({
   onRetry,
   onOpenArtifactStudio,
   onOpenSearchTarget,
+  onManageWorkflow,
+  onSaveWorkflow,
+  onAutomateWorkflow,
 }) => {
   if (!steps || steps.length === 0) return null;
 
@@ -208,6 +219,81 @@ export const AssistantTaskCard: React.FC<AssistantTaskCardProps> = ({
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {step.workflowPlan && (
+              <div
+                data-testid="assistant-task-workflow-card"
+                className="pl-5 space-y-2 pt-0.5"
+              >
+                <div className="p-2 rounded-lg border border-[#E2E2DF] dark:border-white/[0.08] bg-[#F6F6F4] dark:bg-white/[0.03] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#111113] dark:text-slate-100 truncate">
+                      <Layers className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="truncate">{step.workflowPlan.galleryTitle}</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[#64646D] dark:text-[#8E909C] tabular-nums shrink-0">
+                      {step.workflowPlan.stages.length} stages · {step.workflowPlan.totalTargetImages} imgs
+                    </span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {step.workflowPlan.stages.slice(0, 4).map((st, sIdx) => (
+                      <div
+                        key={st.id}
+                        className="flex items-center justify-between gap-2 text-[10px] text-[#52525B] dark:text-[#989AA6]"
+                      >
+                        <span className="truncate">
+                          {String(sIdx + 1).padStart(2, '0')} · {st.title}
+                        </span>
+                        <span className="font-mono tabular-nums shrink-0">
+                          {st.count} · {st.aspectRatio}
+                        </span>
+                      </div>
+                    ))}
+                    {step.workflowPlan.stages.length > 4 && (
+                      <div className="text-[10px] font-mono text-[#8E909C]">
+                        +{step.workflowPlan.stages.length - 4} more stages
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {onManageWorkflow && (
+                    <button
+                      type="button"
+                      data-testid="task-card-manage-workflow"
+                      onClick={() => onManageWorkflow(step.workflowPlan!)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#E2E2DF] dark:border-white/[0.12] bg-[#F6F6F4] dark:bg-white/[0.04] hover:border-blue-500/45 text-[10px] font-semibold text-[#111113] dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                    >
+                      <SlidersHorizontal className="w-2.5 h-2.5" />
+                      <span>Manage</span>
+                    </button>
+                  )}
+                  {onSaveWorkflow && (
+                    <button
+                      type="button"
+                      data-testid="task-card-save-workflow"
+                      onClick={() => onSaveWorkflow(step.workflowPlan!)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#E2E2DF] dark:border-white/[0.12] bg-[#F6F6F4] dark:bg-white/[0.04] hover:border-blue-500/45 text-[10px] font-semibold text-[#111113] dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                    >
+                      <Save className="w-2.5 h-2.5" />
+                      <span>Save</span>
+                    </button>
+                  )}
+                  {onAutomateWorkflow && (
+                    <button
+                      type="button"
+                      data-testid="task-card-run-workflow"
+                      onClick={() => onAutomateWorkflow(step.workflowPlan!)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 hover:bg-blue-700 text-[10px] font-semibold text-white cursor-pointer whitespace-nowrap"
+                    >
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      <span>Automate &amp; Run</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>

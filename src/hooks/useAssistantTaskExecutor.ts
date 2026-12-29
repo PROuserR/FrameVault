@@ -246,12 +246,14 @@ export function useAssistantTaskExecutor({
                 error: 'Timed out waiting for AI Image Gen Workflow to compile.',
               });
             }, 30000);
+            const autoStart = action.autoStart !== false;
             setPendingImageGenDraft({
               id: `assistant-wf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               prompt: action.brief,
-              sourceLabel: 'AI Assistant Task',
+              sourceLabel: 'Chatbot Brief Planner',
               workflowBrief: action.brief,
-              workflowAutoStart: action.autoStart !== false,
+              workflowPlan: action.workflowPlan,
+              workflowAutoStart: autoStart,
               initImageDataUrl: context?.attachmentDataUrl,
               onWorkflowComplete: (res) => {
                 window.clearTimeout(timeout);
@@ -262,9 +264,9 @@ export function useAssistantTaskExecutor({
                 const summary = `Compiled ${res.totalImages ?? 0} images across ${res.stageCount ?? 0} stages`;
                 const suffix = res.autoStartSkippedOffline
                   ? ' (staged — connect local backend or switch to Online Gemini to render)'
-                  : action.autoStart !== false
+                  : autoStart
                     ? ' & started generating in AI Image Gen'
-                    : '';
+                    : ' — staged in AI Workflow';
                 resolve({
                   ok: true,
                   detail: `${summary}${suffix}`,

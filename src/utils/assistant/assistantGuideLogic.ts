@@ -85,11 +85,11 @@ export const STUDIO_DIRECTORY_META: Record<
   generate: {
     name: 'AI Image Gen',
     summary:
-      'Generate or transform images (Text to Image and AI Edit) with Online Gemini AI or local SD WebUI / Forge, ComfyUI, OpenAI-compatible Images API, and custom REST servers.',
+      'Generate or transform images (Text to Image, AI Edit, and Prompt Script AI Workflow) with Online Gemini AI or local SD WebUI / Forge, ComfyUI, OpenAI-compatible Images API, and custom REST servers.',
     keyActions: [
       'Stack up to 3 Prompt Styles (Cinema, Illustration, 3D Craft, Print) and adjust Style Strength',
-      'Click Surprise Mix to pair a creative prompt with matching artistic styles',
-      'Switch to AI Edit and paste (Ctrl/⌘+V) or drop a reference photo to restyle or edit',
+      'Use Prompt Script inside AI Workflow to batch-run lists of prompts separated by empty lines',
+      'Use Brief Planner inside Chat & Guide -> Workflows to plan, save, and automate multi-stage galleries',
     ],
   },
   pixelblast: {

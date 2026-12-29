@@ -13,8 +13,10 @@ import {
   ClipboardPaste,
   Compass,
   ImagePlus,
+  Layers,
   Loader2,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Send,
   Settings2,
@@ -63,6 +65,7 @@ import {
   type AssistantTaskStepResult,
 } from '@/utils/assistant/assistantTaskRunner';
 import { AssistantTaskCard } from '@/components/assistant/AssistantTaskCard';
+import { AssistantWorkflowManager } from '@/components/assistant/AssistantWorkflowManager';
 import { ChatGeneratedImageCard } from '@/components/assistant/ChatGeneratedImageCard';
 import { ChatComfyPopover } from '@/components/assistant/ChatComfyPopover';
 import { useComfyChatImageGenerator } from '@/hooks/useComfyChatImageGenerator';
@@ -75,6 +78,25 @@ import {
   type ChatGeneratedImageItem,
   type ChatImageCommand,
 } from '@/utils/assistant/chatImageGenLogic';
+import {
+  type AiGalleryWorkflowPlan,
+  type AiWorkflowConsistencyMode,
+  type AiWorkflowStage,
+  type AiWorkflowTemplate,
+  planGalleryWorkflowWithLlm,
+} from '@/utils/image-gen/aiWorkflowPlanner';
+import {
+  type SavedAiWorkflow,
+  addStageToWorkflowPlan,
+  deleteAiWorkflowEntry,
+  loadSavedAiWorkflows,
+  persistSavedAiWorkflows,
+  removeStageFromWorkflowPlan,
+  saveAiWorkflowEntry,
+  updateStageInWorkflowPlan,
+  updateWorkflowPlanConsistency,
+  updateWorkflowPlanTitle,
+} from '@/utils/assistant/assistantWorkflowLogic';
 
 export interface AssistantActionExecutionContext {
   attachmentDataUrl?: string;
@@ -357,9 +379,24 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [showDirectory, setShowDirectory] = useState<boolean>(false);
+  const [assistantView, setAssistantView] = useState<'chat' | 'workflows'>('chat');
   const [automateEnabled, setAutomateEnabled] = useState<boolean>(true);
   const [imageModeEnabled, setImageModeEnabled] = useState<boolean>(false);
   const [showComfyPopover, setShowComfyPopover] = useState<boolean>(false);
+
+  // Integrated Chatbot Brief Planner & Workflow Management state
+  const [wfBriefPrompt, setWfBriefPrompt] = useState<string>('');
+  const [wfConsistencyMode, setWfConsistencyMode] =
+    useState<AiWorkflowConsistencyMode>('prompt-only');
+  const [wfReferenceDataUrl, setWfReferenceDataUrl] = useState<string>('');
+  const [activeWorkflowPlan, setActiveWorkflowPlan] = useState<AiGalleryWorkflowPlan | null>(
+    null
+  );
+  const [savedWorkflows, setSavedWorkflows] = useState<SavedAiWorkflow[]>([]);
+  const [isPlanningWorkflow, setIsPlanningWorkflow] = useState<boolean>(false);
+  const [wfPlanningStatus, setWfPlanningStatus] = useState<string>('');
+  const [wfPlanError, setWfPlanError] = useState<string | null>(null);
+  const [isDispatchingWorkflow, setIsDispatchingWorkflow] = useState<boolean>(false);
 
   const {
     comfySettings,
@@ -415,10 +452,139 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   }, [isOpen, onOpenChange]);
 
   useEffect(() => {
-    if (scrollRef.current) {
+    setSavedWorkflows(loadSavedAiWorkflows());
+  }, []);
+
+  useEffect(() => {
+    if (scrollRef.current && assistantView === 'chat') {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, streamingText, isOpen]);
+  }, [messages, streamingText, isOpen, assistantView]);
+
+  const handleCompileWorkflowBrief = useCallback(
+    async (briefOverride?: string, modeOverride?: AiWorkflowConsistencyMode) => {
+      const cleanBrief = (briefOverride ?? wfBriefPrompt).trim();
+      if (!cleanBrief || isPlanningWorkflow) return;
+      setIsPlanningWorkflow(true);
+      setWfPlanError(null);
+      setWfPlanningStatus('Compiling workflow stages...');
+      try {
+        const effectiveConsistency = modeOverride ?? wfConsistencyMode;
+        const nextPlan = await planGalleryWorkflowWithLlm(llmSettings, cleanBrief, {
+          consistencyMode: effectiveConsistency,
+          hasReferenceImage: Boolean(wfReferenceDataUrl),
+          onStatus: setWfPlanningStatus,
+        });
+        setWfConsistencyMode(nextPlan.consistencyMode);
+        setActiveWorkflowPlan(nextPlan);
+        onNotify?.(
+          `Planned ${nextPlan.totalTargetImages} images across ${nextPlan.stages.length} stages`
+        );
+      } catch (err: any) {
+        setWfPlanError(err?.message || 'Failed to compile workflow brief.');
+      } finally {
+        setIsPlanningWorkflow(false);
+        setWfPlanningStatus('');
+      }
+    },
+    [wfBriefPrompt, wfConsistencyMode, wfReferenceDataUrl, isPlanningWorkflow, llmSettings, onNotify]
+  );
+
+  const handleApplyWorkflowTemplate = useCallback(
+    (tpl: AiWorkflowTemplate) => {
+      setWfBriefPrompt(tpl.prompt);
+      setWfConsistencyMode(tpl.consistencyMode);
+      void handleCompileWorkflowBrief(tpl.prompt, tpl.consistencyMode);
+    },
+    [handleCompileWorkflowBrief]
+  );
+
+  const handleSaveWorkflowEntry = useCallback(
+    (name: string, planToSave?: AiGalleryWorkflowPlan) => {
+      const targetPlan = planToSave ?? activeWorkflowPlan;
+      if (!targetPlan) return;
+      const next = saveAiWorkflowEntry(
+        savedWorkflows,
+        name,
+        targetPlan,
+        wfReferenceDataUrl || undefined
+      );
+      setSavedWorkflows(next);
+      persistSavedAiWorkflows(next);
+      onNotify?.(`Saved workflow "${next[0]?.name || name}"`);
+    },
+    [activeWorkflowPlan, savedWorkflows, wfReferenceDataUrl, onNotify]
+  );
+
+  const handleDeleteSavedWorkflowEntry = useCallback(
+    (id: string) => {
+      const next = deleteAiWorkflowEntry(savedWorkflows, id);
+      setSavedWorkflows(next);
+      persistSavedAiWorkflows(next);
+    },
+    [savedWorkflows]
+  );
+
+  const handleDispatchWorkflowPlan = useCallback(
+    async (
+      autoStart: boolean,
+      overridePlan?: AiGalleryWorkflowPlan,
+      overrideRef?: string
+    ) => {
+      const planToRun = overridePlan ?? activeWorkflowPlan;
+      if (!planToRun || isDispatchingWorkflow) return;
+      const refUrl = overrideRef ?? (wfReferenceDataUrl || attachments[0]?.dataUrl || undefined);
+      setIsDispatchingWorkflow(true);
+      setWfPlanError(null);
+      try {
+        if (onExecuteAppAction) {
+          const outcome = await onExecuteAppAction(
+            {
+              type: 'generate_workflow',
+              label: autoStart
+                ? `Automate ${planToRun.galleryTitle}`
+                : `Stage ${planToRun.galleryTitle}`,
+              brief: planToRun.briefPrompt,
+              autoStart,
+              count: planToRun.totalTargetImages,
+              workflowPlan: planToRun,
+            },
+            { attachmentDataUrl: refUrl }
+          );
+          if (!outcome.ok) {
+            setWfPlanError(outcome.error || 'Failed to dispatch workflow.');
+          } else if (outcome.detail) {
+            onNotify?.(outcome.detail);
+          }
+        } else if (onSendPromptToImageGen) {
+          onSendPromptToImageGen({
+            id: `chat-wf-${Date.now()}`,
+            prompt: planToRun.briefPrompt,
+            sourceLabel: 'Chatbot Brief Planner',
+            workflowBrief: planToRun.briefPrompt,
+            workflowPlan: planToRun,
+            workflowAutoStart: autoStart,
+            initImageDataUrl: refUrl,
+          });
+        }
+        if (typeof window !== 'undefined' && window.innerWidth < 640) {
+          onOpenChange(false);
+        }
+      } finally {
+        setIsDispatchingWorkflow(false);
+      }
+    },
+    [
+      activeWorkflowPlan,
+      attachments,
+      isDispatchingWorkflow,
+      onExecuteAppAction,
+      onNotify,
+      onOpenChange,
+      onSendPromptToImageGen,
+      wfReferenceDataUrl,
+    ]
+  );
 
   const onClearSeededRef = useRef(onClearSeeded);
   useEffect(() => {
@@ -752,11 +918,42 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
             )
           );
 
+          let stepAction = initialSteps[i].action;
+          let stepCompiledWorkflow: AiGalleryWorkflowPlan | undefined;
           try {
-            const outcome = await onExecuteAppAction(initialSteps[i].action, {
-              attachmentDataUrl,
-              signal: controller.signal,
-            });
+            if (stepAction.type === 'generate_workflow') {
+              stepCompiledWorkflow =
+                stepAction.workflowPlan ||
+                (await planGalleryWorkflowWithLlm(llmSettings, stepAction.brief, {
+                  hasReferenceImage: Boolean(attachmentDataUrl),
+                  consistencyMode: attachmentDataUrl ? 'reference-edit' : undefined,
+                  signal: controller.signal,
+                }));
+              setWfBriefPrompt(stepCompiledWorkflow.briefPrompt || stepAction.brief);
+              setWfConsistencyMode(stepCompiledWorkflow.consistencyMode);
+              setActiveWorkflowPlan(stepCompiledWorkflow);
+              if (attachmentDataUrl && !wfReferenceDataUrl) {
+                setWfReferenceDataUrl(attachmentDataUrl);
+              }
+              stepAction = {
+                ...stepAction,
+                workflowPlan: stepCompiledWorkflow,
+              };
+            }
+
+            const outcome: AssistantActionExecutionOutcome =
+              stepAction.type === 'generate_workflow' &&
+              stepAction.autoStart === false &&
+              stepCompiledWorkflow
+                ? {
+                    ok: true,
+                    detail: `Planned ${stepCompiledWorkflow.totalTargetImages} images across ${stepCompiledWorkflow.stages.length} stages — manage, save, or run below`,
+                  }
+                : await onExecuteAppAction(stepAction, {
+                    attachmentDataUrl,
+                    signal: controller.signal,
+                  });
+
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === messageId
@@ -766,10 +963,12 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                         idx === i
                           ? {
                               ...s,
+                              action: stepAction,
                               status: outcome.ok ? 'done' : 'error',
                               detail: outcome.detail,
                               error: outcome.error,
                               artifact: outcome.artifact,
+                              workflowPlan: stepCompiledWorkflow,
                               searchHits: outcome.searchHits,
                             }
                           : s
@@ -790,6 +989,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                               ...s,
                               status: 'error',
                               error: err?.message || 'Task step failed.',
+                              ...(stepCompiledWorkflow ? { workflowPlan: stepCompiledWorkflow } : {}),
                             }
                           : s
                       ),
@@ -1349,6 +1549,51 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               </div>
             </div>
 
+            {/* Chat | Workflows View Switcher */}
+            <div className="px-3.5 py-2 border-b border-[#E2E2DF] dark:border-white/[0.08] bg-[#F6F6F4]/60 dark:bg-[#141418]/80">
+              <div
+                role="tablist"
+                aria-label="Assistant Workspace View"
+                className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#EEEEEC] dark:bg-[#0D0D10] border border-[#E2E2DF] dark:border-white/[0.08]"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="assistant-tab-chat"
+                  aria-selected={assistantView === 'chat'}
+                  onClick={() => setAssistantView('chat')}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    assistantView === 'chat'
+                      ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-white shadow-xs'
+                      : 'text-[#64646D] dark:text-[#8E909C] hover:text-[#111113] dark:hover:text-slate-200'
+                  }`}
+                >
+                  <MessageSquare className="w-3 h-3 shrink-0" />
+                  <span>Chat</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="assistant-tab-workflows"
+                  aria-selected={assistantView === 'workflows'}
+                  onClick={() => setAssistantView('workflows')}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    assistantView === 'workflows'
+                      ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-white shadow-xs'
+                      : 'text-[#64646D] dark:text-[#8E909C] hover:text-[#111113] dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Layers className="w-3 h-3 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>Workflows</span>
+                  {(activeWorkflowPlan || savedWorkflows.length > 0) && (
+                    <span className="font-mono text-[9.5px] opacity-75 tabular-nums">
+                      ({activeWorkflowPlan ? `${activeWorkflowPlan.totalTargetImages}` : savedWorkflows.length})
+                    </span>
+                  )}
+                </button>
+              </div>
+            </div>
+
             {/* Optional Quick Studio Directory Drawer */}
             {showDirectory && (
               <div className="p-3 border-b border-[#E2E2DF] dark:border-white/[0.08] bg-[#F6F6F4] dark:bg-[#0C0C0F] max-h-56 overflow-y-auto space-y-1.5">
@@ -1384,6 +1629,69 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               </div>
             )}
 
+            {assistantView === 'workflows' ? (
+              <AssistantWorkflowManager
+                briefPrompt={wfBriefPrompt}
+                onBriefPromptChange={setWfBriefPrompt}
+                consistencyMode={wfConsistencyMode}
+                onConsistencyModeChange={(nextMode) => {
+                  setWfConsistencyMode(nextMode);
+                  setActiveWorkflowPlan((prev) =>
+                    prev ? updateWorkflowPlanConsistency(prev, nextMode) : prev
+                  );
+                }}
+                referenceDataUrl={wfReferenceDataUrl}
+                onReferenceDataUrlChange={setWfReferenceDataUrl}
+                attachedChatImageUrl={attachments[0]?.dataUrl}
+                activePlan={activeWorkflowPlan}
+                savedWorkflows={savedWorkflows}
+                isPlanning={isPlanningWorkflow}
+                planningStatus={wfPlanningStatus}
+                planError={wfPlanError}
+                isAutomating={isDispatchingWorkflow}
+                onCompileBrief={() => void handleCompileWorkflowBrief()}
+                onApplyTemplate={handleApplyWorkflowTemplate}
+                onUpdatePlanTitle={(title) =>
+                  setActiveWorkflowPlan((prev) =>
+                    prev ? updateWorkflowPlanTitle(prev, title) : prev
+                  )
+                }
+                onUpdateStage={(stageId, patch) =>
+                  setActiveWorkflowPlan((prev) =>
+                    prev ? updateStageInWorkflowPlan(prev, stageId, patch) : prev
+                  )
+                }
+                onAddStage={() =>
+                  setActiveWorkflowPlan((prev) =>
+                    prev ? addStageToWorkflowPlan(prev) : prev
+                  )
+                }
+                onRemoveStage={(stageId) =>
+                  setActiveWorkflowPlan((prev) =>
+                    prev ? removeStageFromWorkflowPlan(prev, stageId) : prev
+                  )
+                }
+                onSaveWorkflow={(name) => handleSaveWorkflowEntry(name)}
+                onLoadSavedWorkflow={(entry) => {
+                  setActiveWorkflowPlan(entry.plan);
+                  setWfBriefPrompt(entry.plan.briefPrompt);
+                  setWfConsistencyMode(entry.plan.consistencyMode);
+                  if (entry.referenceDataUrl) {
+                    setWfReferenceDataUrl(entry.referenceDataUrl);
+                  }
+                  onNotify?.(`Loaded "${entry.name}" into workflow manager`);
+                }}
+                onDeleteSavedWorkflow={handleDeleteSavedWorkflowEntry}
+                onDispatchWorkflow={(autoStart, overridePlan, overrideRef) =>
+                  void handleDispatchWorkflowPlan(autoStart, overridePlan, overrideRef)
+                }
+                onClearPlan={() => {
+                  setActiveWorkflowPlan(null);
+                  setWfPlanError(null);
+                }}
+              />
+            ) : (
+            <>
             {/* Messages / Empty Welcome */}
             <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3.5">
               {messages.length === 0 ? (
@@ -1416,6 +1724,17 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                             <span className="inline-flex items-center gap-1.5 truncate">
                               <Zap className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                               <span className="truncate">Generate image &amp; open in Editor</span>
+                            </span>
+                            <ArrowUpRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAssistantView('workflows')}
+                            className="w-full px-3 py-2 rounded-xl border border-blue-500/25 bg-blue-500/5 hover:bg-blue-500/12 text-left text-xs font-medium text-[#111113] dark:text-slate-100 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-1.5 truncate">
+                              <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                              <span className="truncate">Open Brief Planner &amp; Workflows</span>
                             </span>
                             <ArrowUpRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                           </button>
@@ -1537,6 +1856,18 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                             }
                           }}
                           onOpenSearchTarget={(tab) => handleStudioJump(tab)}
+                          onManageWorkflow={(plan) => {
+                            setActiveWorkflowPlan(plan);
+                            setWfBriefPrompt(plan.briefPrompt);
+                            setWfConsistencyMode(plan.consistencyMode);
+                            setAssistantView('workflows');
+                          }}
+                          onSaveWorkflow={(plan) =>
+                            handleSaveWorkflowEntry(plan.galleryTitle, plan)
+                          }
+                          onAutomateWorkflow={(plan) =>
+                            void handleDispatchWorkflowPlan(true, plan)
+                          }
                         />
                       )}
 
@@ -1837,6 +2168,8 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 </div>
               </div>
             </div>
+            </>
+            )}
           </motion.section>
         )}
       </AnimatePresence>

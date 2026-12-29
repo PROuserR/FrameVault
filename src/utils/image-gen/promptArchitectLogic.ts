@@ -11,6 +11,7 @@ import {
   MAX_ACTIVE_IMAGE_STYLES,
 } from '@/utils/image-gen/imageGenStyles';
 import type { ImageGenGenerationMode } from '@/utils/image-gen/localImageGenConfig';
+import type { AiGalleryWorkflowPlan } from '@/utils/image-gen/aiWorkflowPlanner';
 
 export type PromptArchitectAction = 'expand' | 'variations' | 'img2img-brief';
 export type PromptAspectRatio = '1:1' | '4:3' | '3:4' | '16:9' | '9:16';
@@ -62,6 +63,7 @@ export interface ImageGenPromptDraft {
   sourceLabel: string;
   autoRun?: boolean;
   workflowBrief?: string;
+  workflowPlan?: AiGalleryWorkflowPlan;
   workflowAutoStart?: boolean;
   onAutomationComplete?: (result: ImageGenAutomationResult) => void;
   onWorkflowComplete?: (result: {

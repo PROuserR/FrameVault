@@ -23,12 +23,8 @@ import {
   type AiGalleryWorkflowPlan,
   type AiWorkflowAspectRatio,
   type AiWorkflowConsistencyMode,
-  type AiWorkflowStage,
   type AiWorkflowStepItem,
-  type AiWorkflowTemplate,
   buildWorkflowStepRequestParams,
-  expandWorkflowPlanToItems,
-  planGalleryWorkflowWithLlm,
   summarizeWorkflowItems,
 } from '@/utils/image-gen/aiWorkflowPlanner';
 import {
@@ -40,7 +36,6 @@ import {
 } from '@/utils/image-gen/promptScriptLogic';
 import { saveWorkspaceSettingToSqlite } from '@/utils/core/workspaceSqliteClient';
 import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
-import type { AiWorkflowInputMode } from '@/components/image-gen/AiWorkflowPanel';
 
 interface UseImageGenWorkflowParams {
   settings: ImageGenEndpointSettings;
@@ -63,7 +58,6 @@ interface UseImageGenWorkflowParams {
 export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
   const {
     settings,
-    llmSettings,
     comfyCapabilities,
     extraReferences,
     steps,
@@ -79,7 +73,6 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
     onNotify,
   } = params;
 
-  const [wfInputMode, setWfInputMode] = useState<AiWorkflowInputMode>('script');
   const [wfScriptText, setWfScriptText] = useState<string>('');
   const [wfScriptPrefix, setWfScriptPrefix] = useState<string>('');
   const [wfScriptSuffix, setWfScriptSuffix] = useState<string>('');
@@ -88,15 +81,12 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
   );
   const [wfScriptRatio, setWfScriptRatio] = useState<AiWorkflowAspectRatio>('3:4');
   const [wfSavedScripts, setWfSavedScripts] = useState<SavedPromptScript[]>([]);
-  const [wfBriefPrompt, setWfBriefPrompt] = useState<string>('');
   const [wfConsistencyMode, setWfConsistencyMode] =
     useState<AiWorkflowConsistencyMode>('prompt-only');
   const [wfReferenceDataUrl, setWfReferenceDataUrl] = useState<string>('');
   const [wfAnchorOutputDataUrl, setWfAnchorOutputDataUrl] = useState<string>('');
   const [wfPlan, setWfPlan] = useState<AiGalleryWorkflowPlan | null>(null);
   const [wfItems, setWfItems] = useState<AiWorkflowStepItem[]>([]);
-  const [wfIsPlanning, setWfIsPlanning] = useState<boolean>(false);
-  const [wfPlanningStatus, setWfPlanningStatus] = useState<string>('');
   const [wfIsRunning, setWfIsRunning] = useState<boolean>(false);
   const [wfProgressText, setWfProgressText] = useState<string>('');
   const [wfError, setWfError] = useState<string | null>(null);
@@ -104,43 +94,6 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
   const workflowAbortRef = useRef<AbortController | null>(null);
 
   const workflowSummary = summarizeWorkflowItems(wfItems);
-
-  const compileWorkflowBrief = async (
-    briefText: string,
-    modeOverride?: AiWorkflowConsistencyMode
-  ) => {
-    const cleanText = briefText.trim();
-    if (!cleanText || wfIsPlanning || wfIsRunning) return;
-    setWfIsPlanning(true);
-    setWfError(null);
-    setWfPlanningStatus('Compiling workflow stages...');
-    try {
-      const effectiveConsistency = modeOverride ?? wfConsistencyMode;
-      const nextPlan = await planGalleryWorkflowWithLlm(llmSettings, cleanText, {
-        consistencyMode: effectiveConsistency,
-        hasReferenceImage: Boolean(wfReferenceDataUrl),
-        onStatus: setWfPlanningStatus,
-      });
-      setWfConsistencyMode(nextPlan.consistencyMode);
-      setWfPlan(nextPlan);
-      setWfAnchorOutputDataUrl('');
-      setWfItems(expandWorkflowPlanToItems(nextPlan));
-      onNotify?.(
-        `Compiled ${nextPlan.totalTargetImages}-image workflow across ${nextPlan.stages.length} stages`
-      );
-    } catch (err: any) {
-      setWfError(err?.message || 'Failed to compile workflow brief.');
-    } finally {
-      setWfIsPlanning(false);
-      setWfPlanningStatus('');
-    }
-  };
-
-  const handleApplyWorkflowTemplate = (tpl: AiWorkflowTemplate) => {
-    setWfBriefPrompt(tpl.prompt);
-    setWfConsistencyMode(tpl.consistencyMode);
-    void compileWorkflowBrief(tpl.prompt, tpl.consistencyMode);
-  };
 
   const buildCompiledScriptWorkflow = () => {
     const parsed = parsePromptScript(wfScriptText, {
@@ -445,67 +398,6 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
     saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.imageGenPromptScripts, next, 0);
   };
 
-  const handleUpdateWorkflowStage = (stageId: string, patch: Partial<AiWorkflowStage>) => {
-    setWfPlan((prev) => {
-      if (!prev) return prev;
-      const nextStages = prev.stages.map((st) => (st.id === stageId ? { ...st, ...patch } : st));
-      const nextTotal = nextStages.reduce((sum, st) => sum + st.count, 0);
-      const nextPlan: AiGalleryWorkflowPlan = {
-        ...prev,
-        stages: nextStages,
-        totalTargetImages: nextTotal,
-      };
-      setWfItems((prevItems) => expandWorkflowPlanToItems(nextPlan, prevItems));
-      return nextPlan;
-    });
-  };
-
-  const handleAddWorkflowStage = () => {
-    setWfPlan((prev) => {
-      if (!prev) return prev;
-      const idx = prev.stages.length + 1;
-      const newStage: AiWorkflowStage = {
-        id: `wf-stage-custom-${Date.now().toString(36)}`,
-        title: `Custom Stage ${idx}`,
-        folderSlug: `${String(idx).padStart(2, '0')}-custom-stage-${idx}`,
-        count: 5,
-        operation: wfConsistencyMode === 'reference-edit' ? 'edit' : 'generate',
-        promptTemplate: `${prev.subjectAnchor}, additional curated angle and moody studio lighting`,
-        negativePrompt: 'lowres, deformed, blurry, watermark, text',
-        aspectRatio: prev.stages[0]?.aspectRatio || '3:4',
-        variationHints: [
-          'clean three-quarter camera angle',
-          'dramatic soft rim illumination',
-          'editorial candid pose',
-          'close detail portrait study',
-          'balanced daylight backdrop',
-        ],
-      };
-      const nextStages = [...prev.stages, newStage];
-      const nextPlan: AiGalleryWorkflowPlan = {
-        ...prev,
-        stages: nextStages,
-        totalTargetImages: nextStages.reduce((sum, st) => sum + st.count, 0),
-      };
-      setWfItems((prevItems) => expandWorkflowPlanToItems(nextPlan, prevItems));
-      return nextPlan;
-    });
-  };
-
-  const handleRemoveWorkflowStage = (stageId: string) => {
-    setWfPlan((prev) => {
-      if (!prev || prev.stages.length <= 1) return prev;
-      const nextStages = prev.stages.filter((st) => st.id !== stageId);
-      const nextPlan: AiGalleryWorkflowPlan = {
-        ...prev,
-        stages: nextStages,
-        totalTargetImages: nextStages.reduce((sum, st) => sum + st.count, 0),
-      };
-      setWfItems((prevItems) => expandWorkflowPlanToItems(nextPlan, prevItems));
-      return nextPlan;
-    });
-  };
-
   const handlePasteWorkflowRefFromClipboard = async () => {
     try {
       if (navigator.clipboard && 'read' in navigator.clipboard) {
@@ -605,8 +497,6 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
   };
 
   return {
-    wfInputMode,
-    setWfInputMode,
     wfScriptText,
     setWfScriptText,
     wfScriptPrefix,
@@ -619,8 +509,6 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
     setWfScriptRatio,
     wfSavedScripts,
     setWfSavedScripts,
-    wfBriefPrompt,
-    setWfBriefPrompt,
     wfConsistencyMode,
     setWfConsistencyMode,
     wfReferenceDataUrl,
@@ -631,27 +519,18 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
     setWfPlan,
     wfItems,
     setWfItems,
-    wfIsPlanning,
-    setWfIsPlanning,
-    wfPlanningStatus,
-    setWfPlanningStatus,
     wfIsRunning,
     wfProgressText,
     wfError,
     setWfError,
     wfIsExportingZip,
     workflowSummary,
-    compileWorkflowBrief,
-    handleApplyWorkflowTemplate,
     handleLoadScriptQueue,
     handleRunPromptScript,
     handleApplyScriptTemplate,
     handleSavePromptScript,
     handleLoadSavedPromptScript,
     handleDeleteSavedPromptScript,
-    handleUpdateWorkflowStage,
-    handleAddWorkflowStage,
-    handleRemoveWorkflowStage,
     handlePasteWorkflowRefFromClipboard,
     executeWorkflowQueue,
     handleRunSingleWorkflowItem,
