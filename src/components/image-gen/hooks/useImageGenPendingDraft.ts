@@ -188,7 +188,7 @@ export function useImageGenPendingDraft({
           if (draft.initImageDataUrl) {
             setWfReferenceDataUrl(draft.initImageDataUrl);
           }
-          const expandedItems = expandWorkflowPlanToItems(nextPlan);
+          const expandedItems = expandWorkflowPlanToItems(nextPlan, undefined, width, height);
           setWfConsistencyMode(nextPlan.consistencyMode);
           setWfPlan(nextPlan);
           setWfAnchorOutputDataUrl('');

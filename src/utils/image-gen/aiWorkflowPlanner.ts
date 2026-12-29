@@ -1005,7 +1005,9 @@ export async function planGalleryWorkflowWithLlm(
 
 export function expandWorkflowPlanToItems(
   plan: AiGalleryWorkflowPlan,
-  previousItems?: AiWorkflowStepItem[]
+  previousItems?: AiWorkflowStepItem[],
+  overrideWidth?: number,
+  overrideHeight?: number
 ): AiWorkflowStepItem[] {
   const prevByKey = new Map<string, AiWorkflowStepItem>();
   if (previousItems) {
@@ -1018,7 +1020,10 @@ export function expandWorkflowPlanToItems(
   let globalIdx = 0;
 
   plan.stages.forEach((stage, stageIdx) => {
-    const dims = getDimensionsForAspectRatio(stage.aspectRatio);
+    const dims =
+      overrideWidth && overrideHeight
+        ? { width: overrideWidth, height: overrideHeight }
+        : getDimensionsForAspectRatio(stage.aspectRatio);
     const folderSlug = `${String(stageIdx + 1).padStart(2, '0')}-${slugifySegment(
       stage.title,
       `stage-${stageIdx + 1}`

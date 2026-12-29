@@ -48,6 +48,8 @@ interface UseImageGenWorkflowParams {
   scheduler: string;
   denoisingStrength: number;
   seed: number;
+  width: number;
+  height: number;
   isGenerating: boolean;
   isRunningBatch: boolean;
   setHistory: Dispatch<SetStateAction<GeneratedImageArtifact[]>>;
@@ -66,6 +68,8 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
     scheduler,
     denoisingStrength,
     seed,
+    width,
+    height,
     isGenerating,
     isRunningBatch,
     setHistory,
@@ -112,7 +116,9 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
       ...compilePromptScriptToWorkflow(
         parsed,
         wfConsistencyMode,
-        wfPlan?.plannerSource.startsWith('Prompt Script') ? wfItems : undefined
+        wfPlan?.plannerSource.startsWith('Prompt Script') ? wfItems : undefined,
+        width,
+        height
       ),
     };
   };
@@ -341,7 +347,7 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
       aspectRatio: tpl.aspectRatio,
       operation: tpl.consistencyMode === 'reference-edit' ? 'edit' : 'generate',
     });
-    const compiled = compilePromptScriptToWorkflow(parsed, tpl.consistencyMode);
+    const compiled = compilePromptScriptToWorkflow(parsed, tpl.consistencyMode, undefined, width, height);
     setWfPlan(compiled.plan);
     setWfItems(compiled.items);
     setWfAnchorOutputDataUrl('');
@@ -386,7 +392,7 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
       aspectRatio: saved.aspectRatio,
       operation: saved.consistencyMode === 'reference-edit' ? 'edit' : 'generate',
     });
-    const compiled = compilePromptScriptToWorkflow(parsed, saved.consistencyMode);
+    const compiled = compilePromptScriptToWorkflow(parsed, saved.consistencyMode, undefined, width, height);
     setWfPlan(compiled.plan);
     setWfItems(compiled.items);
     onNotify?.(`Loaded saved script "${saved.name}" (${compiled.items.length} images).`);

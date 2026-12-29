@@ -489,6 +489,8 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     scheduler,
     denoisingStrength,
     seed,
+    width,
+    height,
     isGenerating,
     isRunningBatch,
     setHistory,

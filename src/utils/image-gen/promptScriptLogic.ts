@@ -287,7 +287,9 @@ export function parsePromptScript(
 export function compilePromptScriptToWorkflow(
   parsed: ParsedPromptScript,
   consistencyMode: AiWorkflowConsistencyMode,
-  previousItems?: AiWorkflowStepItem[]
+  previousItems?: AiWorkflowStepItem[],
+  overrideWidth?: number,
+  overrideHeight?: number
 ): { plan: AiGalleryWorkflowPlan; items: AiWorkflowStepItem[] } {
   const prevByKey = new Map<string, AiWorkflowStepItem>();
   if (previousItems) {
@@ -303,7 +305,10 @@ export function compilePromptScriptToWorkflow(
     const stageId = `ps-stage-${stageIdx + 1}`;
     const labelSlug = slugify(step.label, `prompt-${stageIdx + 1}`);
     const folderSlug = `${String(stageIdx + 1).padStart(2, '0')}-${labelSlug}`;
-    const dims = getDimensionsForAspectRatio(step.aspectRatio);
+    const dims =
+      overrideWidth && overrideHeight
+        ? { width: overrideWidth, height: overrideHeight }
+        : getDimensionsForAspectRatio(step.aspectRatio);
     const globalNumber = stageIdx + 1;
     const filename = `${String(globalNumber).padStart(3, '0')}_${labelSlug}.png`;
 
