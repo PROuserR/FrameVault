@@ -451,7 +451,7 @@ export const SamplingParametersSection: React.FC<SamplingParametersSectionProps>
                 type="range"
                 min={1}
                 max={20}
-                step={0.5}
+                step={0.1}
                 value={cfgScale}
                 onChange={(e) => {
                   setCfgScale(Number(e.target.value));

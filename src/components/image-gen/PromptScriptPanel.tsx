@@ -44,8 +44,8 @@ interface PromptScriptPanelProps {
   onPrefixChange: (value: string) => void;
   suffix: string;
   onSuffixChange: (value: string) => void;
-  negativePrompt: string;
-  onNegativePromptChange: (value: string) => void;
+  negativePrompt?: string;
+  onNegativePromptChange?: (value: string) => void;
   defaultAspectRatio: AiWorkflowAspectRatio;
   onDefaultAspectRatioChange: (ratio: AiWorkflowAspectRatio) => void;
   savedScripts: SavedPromptScript[];
@@ -398,19 +398,7 @@ Macro close-up on worn brass saxophone keys, shallow depth of field`}
                   />
                 </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                  Negative Prompt
-                </label>
-                <input
-                  type="text"
-                  disabled={isRunningWorkflow}
-                  value={negativePrompt}
-                  onChange={(e) => onNegativePromptChange(e.target.value)}
-                  placeholder="lowres, blurry, watermark"
-                  className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-[#18181D] border border-[#E2E2DF] dark:border-white/[0.1] text-[11px] text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-1 focus:ring-blue-600"
-                />
-              </div>
+
             </div>
           )}
         </div>
