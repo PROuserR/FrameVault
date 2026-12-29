@@ -499,22 +499,20 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   useEffect(() => {
     if (studioWorkMode === 'workflow') {
       const derivedRatio = mapDimensionsToGeminiAspectRatio(width, height);
-      setWfScriptRatio(derivedRatio);
-      if (wfPlan) {
-        setWfPlan((prev) =>
-          prev
-            ? {
-                ...prev,
-                stages: prev.stages.map((st) => ({
-                  ...st,
-                  aspectRatio: derivedRatio,
-                })),
-              }
-            : null
-        );
-      }
+      setWfScriptRatio((prevRatio) => (prevRatio !== derivedRatio ? derivedRatio : prevRatio));
+      setWfPlan((prevPlan) => {
+        if (!prevPlan) return null;
+        if (prevPlan.stages.every((st) => st.aspectRatio === derivedRatio)) return prevPlan;
+        return {
+          ...prevPlan,
+          stages: prevPlan.stages.map((st) => ({
+            ...st,
+            aspectRatio: derivedRatio,
+          })),
+        };
+      });
     }
-  }, [width, height, studioWorkMode, setWfScriptRatio, setWfPlan, wfPlan]);
+  }, [width, height, studioWorkMode]);
   const resolvePersistableUrl = useCallback(
     (rawUrl: string | undefined, filename: string, idHint?: string): string => {
       if (!rawUrl || typeof rawUrl !== 'string') return '';
