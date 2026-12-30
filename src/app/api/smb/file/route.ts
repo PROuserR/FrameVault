@@ -7,6 +7,7 @@ import {
 } from '@/server/smbService';
 import { sanitizeContentDispositionFallback } from '@/utils/smb/smbDownloadLogic';
 import { SANDBOX_MEDIA_CSP, resolveSafeServedMediaType } from '@/server/networkSecurity';
+import { parseThumbRequest } from '@/server/imageThumbOptimizer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,12 +25,15 @@ export async function GET(req: NextRequest) {
 
     const ifNoneMatch = req.headers.get('if-none-match');
 
-    // Fast cached WebP thumbnails (<=640px)
+    // Fast cached WebP/AVIF thumbnails (allowlisted buckets <=960px)
+    const thumbReq = parseThumbRequest(req.nextUrl.searchParams, req.headers.get('accept'));
     if (thumb && !download) {
       const result = await readSmbShareImage({
         sessionId,
         relativePath: relPath,
         thumbnail: true,
+        thumbWidth: thumbReq.width,
+        thumbFormat: thumbReq.format,
       });
 
       if (ifNoneMatch && ifNoneMatch === result.etag) {
@@ -37,6 +41,7 @@ export async function GET(req: NextRequest) {
           status: 304,
           headers: {
             ETag: result.etag,
+            Vary: 'Accept',
             'Cache-Control': 'private, max-age=300',
           },
         });
@@ -48,6 +53,7 @@ export async function GET(req: NextRequest) {
           'Content-Type': result.contentType,
           'Content-Length': result.buffer.byteLength.toString(),
           ETag: result.etag,
+          Vary: 'Accept',
           'Cache-Control': 'private, max-age=300',
           'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': SANDBOX_MEDIA_CSP,

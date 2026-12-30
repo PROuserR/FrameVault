@@ -3,7 +3,13 @@
  */
 import crypto from 'crypto';
 import path from 'path';
-import sharp from 'sharp';
+import {
+  buildThumbCacheKey,
+  getCachedOptimizedThumb,
+  getOrCreateOptimizedThumb,
+  type NegotiatedThumbFormat,
+} from '@/server/imageThumbOptimizer';
+import type { AllowedThumbWidth } from '@/utils/gallery/mediaThumbUrl';
 import {
   isHiddenOrSystemSmbPath,
   normalizeSmbSubPath,
@@ -35,7 +41,6 @@ import {
 import {
   formatFriendlySmbError,
   getSmbSession,
-  getThumbnailCache,
   disposePooledSmbConnection,
   getOrCreatePooledSmbConnection,
   isRetryableSmbConnectionError,
@@ -194,6 +199,8 @@ export async function readSmbShareImage(params: {
   sessionId: string;
   relativePath: string;
   thumbnail?: boolean;
+  thumbWidth?: AllowedThumbWidth;
+  thumbFormat?: NegotiatedThumbFormat;
 }): Promise<{ buffer: Buffer; contentType: string; etag: string }> {
   const session = getSmbSession(params.sessionId);
   if (!session) {
@@ -212,7 +219,8 @@ export async function readSmbShareImage(params: {
   const ext = path.extname(safePath).toLowerCase();
   const rawMime = MIME_BY_EXT[ext] || 'application/octet-stream';
   const isVectorOrAnimated = ext === '.svg' || ext === '.gif' || ext === '.ico';
-  const thumbCache = getThumbnailCache();
+  const thumbWidth: AllowedThumbWidth = params.thumbWidth ?? 640;
+  const thumbFormat: NegotiatedThumbFormat = params.thumbFormat ?? 'webp';
 
   return withPooledSmbTree(session, async (tree) => {
     const smbFilePath = safePath.replace(/\//g, '\\');
@@ -227,9 +235,16 @@ export async function readSmbShareImage(params: {
         throw err;
       }
 
-      const thumbCacheKey = `${session.id}|${safePath}|${meta.fileSize}|${meta.lastModified}`;
+      const thumbCacheKey = buildThumbCacheKey({
+        namespace: 'smb',
+        id: `${session.id}:${safePath}`,
+        width: thumbWidth,
+        format: thumbFormat,
+        sourceByteLength: meta.fileSize,
+        versionHint: meta.lastModified,
+      });
       if (params.thumbnail && !isVectorOrAnimated) {
-        const cached = thumbCache.get(thumbCacheKey);
+        const cached = getCachedOptimizedThumb(thumbCacheKey);
         if (cached) {
           return {
             buffer: cached.buffer,
@@ -242,34 +257,18 @@ export async function readSmbShareImage(params: {
       const rawBuf = await readFullSmbBufferPipelined(tree, meta.fileId, meta.fileSize);
 
       if (params.thumbnail && !isVectorOrAnimated) {
-        try {
-          const thumbBuf = await sharp(rawBuf, {
-            animated: false,
-            sequentialRead: true,
-            failOn: 'none',
-            limitInputPixels: 268_402_689,
-          })
-            .rotate()
-            .resize({
-              width: 640,
-              height: 640,
-              fit: 'inside',
-              withoutEnlargement: true,
-            })
-            .webp({ quality: 80 })
-            .toBuffer();
-
-          const etag = `"smb-t-${crypto.createHash('sha1').update(thumbBuf).digest('hex').slice(0, 16)}"`;
-          thumbCache.set(thumbCacheKey, {
-            buffer: thumbBuf,
-            contentType: 'image/webp',
-            etag,
-            byteLength: thumbBuf.byteLength,
-          });
-          return { buffer: thumbBuf, contentType: 'image/webp', etag };
-        } catch {
-          // Fallback cleanly to original bytes if sharp cannot decode this exotic image variant
-        }
+        const thumbRes = await getOrCreateOptimizedThumb({
+          cacheKey: thumbCacheKey,
+          sourceBuffer: rawBuf,
+          sourceMime: rawMime,
+          width: thumbWidth,
+          format: thumbFormat,
+        });
+        return {
+          buffer: thumbRes.buffer,
+          contentType: thumbRes.contentType,
+          etag: thumbRes.etag,
+        };
       }
 
       const etag = `"smb-f-${crypto

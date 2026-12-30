@@ -13,7 +13,10 @@ export type BackgroundJobStatus =
 export type BackgroundJobKind =
   | 'batch-image-process'
   | 'gallery-batch-export'
-  | 'workspace-task';
+  | 'workspace-task'
+  | 'ai-image-gen'
+  | 'ai-workflow-run'
+  | 'gif-encode';
 
 export interface BackgroundJobProcessedItemSummary {
   index: number;
@@ -34,6 +37,7 @@ export interface BackgroundJobResultSummary {
   downloadFilename?: string;
   downloadSizeBytes?: number;
   items?: BackgroundJobProcessedItemSummary[];
+  resultData?: Record<string, unknown>;
 }
 
 export interface BackgroundJobSnapshot {

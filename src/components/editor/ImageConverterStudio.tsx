@@ -43,6 +43,11 @@ import {
 } from '@/utils/editor/browserImageConverter';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
 import { triggerBlobDownload } from '@/utils/scraper/downloader';
+import {
+  isAbortError,
+  revokeObjectUrlBatch,
+  revokeObjectUrlSafely,
+} from '@/utils/media/mediaMemoryManager';
 import { ScrapedImage, classifyResolution } from '@/utils/scraper/scraperLogic';
 import type { PhotoEditorConvertDraft } from '@/utils/core/creativeStudioPersistence';
 
@@ -165,6 +170,8 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const queueRef = useRef<ConverterQueueItem[]>([]);
   const revokableUrlsRef = useRef<string[]>([]);
+  const stagedTrayUrlsRef = useRef<Set<string>>(new Set());
+  const batchAbortRef = useRef<AbortController | null>(null);
   const onClearSeededRef = useRef(onClearSeeded);
   const onDraftStateChangeRef = useRef(onDraftStateChange);
   const initialDraftRef = useRef<PhotoEditorConvertDraft | null>(initialDraftState);
@@ -217,14 +224,11 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
 
   useEffect(() => {
     const revokableUrls = revokableUrlsRef.current;
+    const stagedUrls = stagedTrayUrlsRef.current;
     return () => {
-      for (const u of revokableUrls) {
-        try {
-          URL.revokeObjectURL(u);
-        } catch {
-          // ignore
-        }
-      }
+      batchAbortRef.current?.abort();
+      batchAbortRef.current = null;
+      revokeObjectUrlBatch(revokableUrls, { exclude: stagedUrls });
     };
   }, []);
 
@@ -412,10 +416,23 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
       });
       revokableUrlsRef.current.push(converted.previewUrl);
 
-      setResultsById((prev) => ({
-        ...prev,
-        [activeItem.id]: converted,
-      }));
+      setResultsById((prev) => {
+        const previous = prev[activeItem.id];
+        if (
+          previous?.previewUrl &&
+          previous.previewUrl !== converted.previewUrl &&
+          !stagedTrayUrlsRef.current.has(previous.previewUrl)
+        ) {
+          revokeObjectUrlSafely(previous.previewUrl);
+          revokableUrlsRef.current = revokableUrlsRef.current.filter(
+            (u) => u !== previous.previewUrl
+          );
+        }
+        return {
+          ...prev,
+          [activeItem.id]: converted,
+        };
+      });
       if (converted.originalSizeBytes > 0 && activeItem.sizeBytes === 0) {
         setQueue((prev) =>
           prev.map((it) =>
@@ -445,6 +462,9 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
 
   const handleBatchConvertAndZip = async () => {
     if (queue.length === 0 || isConverting || isBatchZipping) return;
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
     setIsBatchZipping(true);
     setErrorMsg(null);
 
@@ -454,6 +474,7 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
       const newResults: Record<string, ConvertedImageResult> = {};
 
       for (let i = 0; i < queue.length; i++) {
+        if (controller.signal.aborted) break;
         const item = queue[i];
         setProgressLabel(
           `Converting ${i + 1} of ${queue.length}: ${item.filename} → ${selectedMeta.label}`
@@ -480,6 +501,10 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
             resolutionMode === 'custom' && customMethod === 'pixels' ? customHeight : undefined,
           suffix: filenameSuffix,
         });
+        if (controller.signal.aborted) {
+          revokeObjectUrlSafely(converted.previewUrl);
+          break;
+        }
         revokableUrlsRef.current.push(converted.previewUrl);
         newResults[item.id] = converted;
 
@@ -496,18 +521,41 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
         zip.file(outName, converted.blob);
       }
 
-      setResultsById((prev) => ({ ...prev, ...newResults }));
+      if (controller.signal.aborted) return;
+
+      setResultsById((prev) => {
+        for (const [itemId, nextRes] of Object.entries(newResults)) {
+          const previous = prev[itemId];
+          if (
+            previous?.previewUrl &&
+            previous.previewUrl !== nextRes.previewUrl &&
+            !stagedTrayUrlsRef.current.has(previous.previewUrl)
+          ) {
+            revokeObjectUrlSafely(previous.previewUrl);
+            revokableUrlsRef.current = revokableUrlsRef.current.filter(
+              (u) => u !== previous.previewUrl
+            );
+          }
+        }
+        return { ...prev, ...newResults };
+      });
       setProgressLabel('Packaging ZIP archive...');
       const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      if (controller.signal.aborted) return;
       const archiveName = `converted_${selectedMeta.extension}_${Date.now()}.zip`;
       triggerBlobDownload(zipBlob, archiveName);
       onNotify?.(
         `Converted ${queue.length} image${queue.length === 1 ? '' : 's'} to ${selectedMeta.label} and downloaded ${archiveName}.`
       );
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Batch format conversion failed.';
-      setErrorMsg(message);
+      if (!controller.signal.aborted && !isAbortError(err)) {
+        const message = err instanceof Error ? err.message : 'Batch format conversion failed.';
+        setErrorMsg(message);
+      }
     } finally {
+      if (batchAbortRef.current === controller) {
+        batchAbortRef.current = null;
+      }
       setIsBatchZipping(false);
       setProgressLabel(null);
     }
@@ -521,6 +569,7 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
 
   const handleStageConvertedInTray = () => {
     if (!activeResult || !onStageInTray) return;
+    stagedTrayUrlsRef.current.add(activeResult.previewUrl);
     onStageInTray([
       {
         id: `conv_tray_${Date.now()}`,
@@ -539,20 +588,48 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
   };
 
   const handleRemoveItem = (id: string) => {
+    const removed = queueRef.current.find((it) => it.id === id);
     const next = queueRef.current.filter((it) => it.id !== id);
     queueRef.current = next;
     setQueue(next);
     if (activeId === id) {
       setActiveId(next[0]?.id ?? null);
     }
+    const urlsToRevoke: string[] = [];
+    if (removed?.isObjectUrl && removed.sourceUrl) {
+      urlsToRevoke.push(removed.sourceUrl);
+    }
     setResultsById((prev) => {
+      const removedRes = prev[id];
+      if (removedRes?.previewUrl && !stagedTrayUrlsRef.current.has(removedRes.previewUrl)) {
+        revokeObjectUrlSafely(removedRes.previewUrl);
+        revokableUrlsRef.current = revokableUrlsRef.current.filter(
+          (u) => u !== removedRes.previewUrl
+        );
+      }
       const updated = { ...prev };
       delete updated[id];
       return updated;
     });
+    if (urlsToRevoke.length > 0) {
+      const remainingUrls = new Set(next.map((it) => it.sourceUrl));
+      const safeToRevoke = urlsToRevoke.filter(
+        (u) => !remainingUrls.has(u) && !stagedTrayUrlsRef.current.has(u)
+      );
+      revokeObjectUrlBatch(safeToRevoke);
+      revokableUrlsRef.current = revokableUrlsRef.current.filter(
+        (u) => !safeToRevoke.includes(u)
+      );
+    }
   };
 
   const handleClearQueue = () => {
+    batchAbortRef.current?.abort();
+    batchAbortRef.current = null;
+    revokeObjectUrlBatch(revokableUrlsRef.current, { exclude: stagedTrayUrlsRef.current });
+    revokableUrlsRef.current = revokableUrlsRef.current.filter((u) =>
+      stagedTrayUrlsRef.current.has(u)
+    );
     queueRef.current = [];
     setQueue([]);
     setActiveId(null);

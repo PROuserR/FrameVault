@@ -94,9 +94,6 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
         : sanitizeGalleryActiveSource(getCachedSqliteSetting(SQLITE_KV_KEYS.galleryActiveSource)) ||
           'local';
   const [activeSource, setActiveSource] = useState<GallerySourceId>(initialSource);
-  const [visitedSources, setVisitedSources] = useState<Set<GallerySourceId>>(
-    () => new Set<GallerySourceId>([initialSource])
-  );
   const userChangedSourceRef = useRef(Boolean(requestedSource));
   const setGalleryActiveSource = useWorkspaceStore((s) => s.setGalleryActiveSource);
 
@@ -106,12 +103,6 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
 
   const selectSource = useCallback((source: GallerySourceId, persist = true) => {
     setActiveSource(source);
-    setVisitedSources((prev) => {
-      if (prev.has(source)) return prev;
-      const next = new Set(prev);
-      next.add(source);
-      return next;
-    });
     if (persist) {
       userChangedSourceRef.current = true;
       saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.galleryActiveSource, source, 60);
@@ -200,14 +191,13 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
       </div>
 
       {/* Local Folder Source Panel */}
-      <div
-        id="gallery-source-panel-local"
-        role="tabpanel"
-        aria-labelledby="gallery-source-tab-local"
-        hidden={activeSource !== 'local'}
-        className={activeSource === 'local' ? 'block animate-panel-enter' : 'hidden'}
-      >
-        {visitedSources.has('local') && (
+      {activeSource === 'local' && (
+        <div
+          id="gallery-source-panel-local"
+          role="tabpanel"
+          aria-labelledby="gallery-source-tab-local"
+          className="block animate-panel-enter"
+        >
           <FolderGalleryStudio
             embedded
             onNotify={onNotify}
@@ -220,18 +210,17 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
             onSendToPixelBlast={onSendToPixelBlast}
             onStageInTray={onStageInTray}
           />
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Online SMB Source Panel */}
-      <div
-        id="gallery-source-panel-smb"
-        role="tabpanel"
-        aria-labelledby="gallery-source-tab-smb"
-        hidden={activeSource !== 'smb'}
-        className={activeSource === 'smb' ? 'block animate-panel-enter' : 'hidden'}
-      >
-        {visitedSources.has('smb') && (
+      {activeSource === 'smb' && (
+        <div
+          id="gallery-source-panel-smb"
+          role="tabpanel"
+          aria-labelledby="gallery-source-tab-smb"
+          className="block animate-panel-enter"
+        >
           <SmbGalleryStudio
             embedded
             onNotify={onNotify}
@@ -244,8 +233,8 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
             onSendToPixelBlast={onSendToPixelBlast}
             onStageInTray={onStageInTray}
           />
-        )}
-      </div>
+        </div>
+      )}
     </section>
   );
 };

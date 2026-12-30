@@ -2,9 +2,13 @@ import fs from 'fs';
 import path from 'path';
 import JSZip from 'jszip';
 import { NextRequest, NextResponse } from 'next/server';
-import { sanitizeArchiveRelativePath } from '@/server/archiveBuilder';
+import {
+  sanitizeArchiveRelativePath,
+  streamZipObjectToWebStream,
+} from '@/server/archiveBuilder';
 import { isNonSymlinkWithinRoot, processSingleServerImage } from '@/server/directoryImageService';
 import { buildOutputFilename } from '@/utils/editor/imageTransformLogic';
+import { toWorkloadOverloadResponse } from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,6 +35,7 @@ export async function POST(req: NextRequest) {
     let addedCount = 0;
 
     for (const item of items) {
+      if (req.signal.aborted) break;
       if (!item || typeof item.relativePath !== 'string' || !item.relativePath.trim()) {
         continue;
       }
@@ -56,7 +61,7 @@ export async function POST(req: NextRequest) {
         output,
       });
       const outRel = sanitizeArchiveRelativePath(buildOutputFilename(item.relativePath, output));
-      zip.file(outRel, result.buffer);
+      zip.file(outRel, result.buffer, { compression: 'STORE' });
       addedCount++;
     }
 
@@ -64,18 +69,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No valid images found to package.' }, { status: 400 });
     }
 
-    const zipBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
-    return new Response(new Uint8Array(zipBuf), {
+    const zipStream = await streamZipObjectToWebStream(zip, {
+      compression: 'STORE',
+      signal: req.signal,
+    });
+    return new Response(zipStream, {
       status: 200,
       headers: {
         'Content-Type': 'application/zip',
-        'Content-Length': zipBuf.length.toString(),
         'Content-Disposition': `attachment; filename="cropped_resized_${Date.now()}.zip"`,
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-store',
       },
     });
   } catch (err: any) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     return NextResponse.json(
       { error: err?.message || 'Failed to build ZIP archive.' },
       { status: 500 }

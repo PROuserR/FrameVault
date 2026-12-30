@@ -36,15 +36,14 @@ import { triggerBlobDownload, triggerTextDownload } from '@/utils/scraper/downlo
 import { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import { resolveSeededPreviewUrl } from '@/utils/gallery/folderGalleryLogic';
 import {
-  CUSTOM_LLM_SETTINGS_EVENT,
   CustomLlmSettings,
   DEFAULT_CUSTOM_LLM_SETTINGS,
   getActiveEngineDisplayName,
   isOnlineLlmProvider,
   loadCustomLlmSettings,
-  saveCustomLlmSettings,
   usesCustomEndpointLlm,
 } from '@/utils/assistant/customLlmConfig';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 import {
   captionSingleImageWithCustomLlm,
   ensureImageDataUrlInBrowser,
@@ -64,7 +63,6 @@ import {
   uploadStudioAssetsToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
 import { ChatGeneratedImageCard } from '@/components/assistant/ChatGeneratedImageCard';
-import { ChatComfyPopover } from '@/components/assistant/ChatComfyPopover';
 import { useComfyChatImageGenerator } from '@/hooks/useComfyChatImageGenerator';
 import {
   CHAT_ASPECT_RATIO_OPTIONS,
@@ -208,20 +206,14 @@ export const GemmaStudio: React.FC<GemmaStudioProps> = ({
     }
   }, []);
 
+  const storeLlmSettings = useAiSettingsStore((s) => s.customLlmSettings);
+
   useEffect(() => {
-    setLlmSettings(loadCustomLlmSettings());
-    const handleSync = (e: Event) => {
-      const customEvent = e as CustomEvent<CustomLlmSettings>;
-      if (customEvent.detail) {
-        setLlmSettings(customEvent.detail);
-      }
-    };
-    window.addEventListener(CUSTOM_LLM_SETTINGS_EVENT, handleSync);
-    return () => window.removeEventListener(CUSTOM_LLM_SETTINGS_EVENT, handleSync);
-  }, []);
+    setLlmSettings(storeLlmSettings);
+  }, [storeLlmSettings]);
 
   const handleUpdateLlmSettings = useCallback((next: CustomLlmSettings) => {
-    const saved = saveCustomLlmSettings(next);
+    const saved = useAiSettingsStore.getState().setCustomLlmSettings(next);
     setLlmSettings(saved);
   }, []);
 

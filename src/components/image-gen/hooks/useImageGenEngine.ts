@@ -18,13 +18,13 @@ import {
   normalizeImageGenBaseUrl,
   ONLINE_GEMINI_IMAGE_MODELS,
   sanitizeCustomEndpointPath,
-  saveImageGenSettings,
   type DiscoveredImageGenModel,
   type ImageGenBackendType,
   type ImageGenEndpointSettings,
   type ImageGenGenerationMode,
   type ImageGenResolutionMode,
 } from '@/utils/image-gen/localImageGenConfig';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 import {
   detectComfyPipelineFromModel,
   pickBestClipForPipeline,
@@ -102,7 +102,7 @@ export function useImageGenEngine(params: UseImageGenEngineParams) {
 
   const updateSettings = useCallback(
     (next: ImageGenEndpointSettings) => {
-      const saved = saveImageGenSettings(next);
+      const saved = useAiSettingsStore.getState().setImageGenSettings(next);
       setSettings(saved);
     },
     [setSettings]

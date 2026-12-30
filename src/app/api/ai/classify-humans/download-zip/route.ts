@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { buildClassifiedDiskZip } from '@/server/humanClassifierService';
+import { buildClassifiedDiskZipStream } from '@/server/humanClassifierService';
+import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
+import { toWorkloadOverloadResponse } from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,22 +18,29 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const zipBuf = await buildClassifiedDiskZip({
-      sourceDir,
-      clusters,
-      profiles,
-      imageRelativePaths: imageRelativePaths || {},
-    });
+    const zipStream = await buildClassifiedDiskZipStream(
+      {
+        sourceDir,
+        clusters,
+        profiles,
+        imageRelativePaths: imageRelativePaths || {},
+      },
+      req.signal
+    );
 
-    return new Response(new Uint8Array(zipBuf), {
+    return new Response(zipStream, {
       status: 200,
       headers: {
         'Content-Type': 'application/zip',
-        'Content-Length': zipBuf.length.toString(),
         'Content-Disposition': `attachment; filename="classified_humans_${Date.now()}.zip"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': SANDBOX_MEDIA_CSP,
+        'Cache-Control': 'no-store',
       },
     });
   } catch (err: unknown) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     const msg = err instanceof Error ? err.message : 'Failed to build classified ZIP archive.';
     return NextResponse.json({ error: msg }, { status: 500 });
   }

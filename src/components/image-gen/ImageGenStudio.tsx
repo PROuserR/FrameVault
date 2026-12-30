@@ -6,235 +6,69 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
-import JSZip from 'jszip';
 import {
-  AlertCircle,
-  ArrowRightLeft,
-  Bookmark,
-  BookOpen,
-  Brush,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  ClipboardPaste,
-  Cloud,
-  Code2,
-  Dices,
-  Download,
-  Expand,
-  FileArchive,
-  FileJson,
-  FolderOpen,
-  Globe,
-  History,
-  ImagePlus,
-  Loader2,
-  Lock,
-  MessageCircle,
-  Palette,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  SlidersHorizontal,
-  Sparkles,
-  Square,
-  Undo2,
-  Upload,
-  Wand2,
-  WifiOff,
-  X,
-} from 'lucide-react';
-import {
-  buildDefaultExtraReferenceRole,
-  clampDimension,
-  DEFAULT_IMAGE_GEN_SETTINGS,
   DEFAULT_ONLINE_GEMINI_IMAGE_MODEL,
   DEFAULT_SAMPLERS_BY_BACKEND,
   DEFAULT_SCHEDULERS_BY_BACKEND,
-  DiscoveredImageGenModel,
-  EXTRA_REFERENCE_ROLE_OPTIONS,
-  GeminiImageSize,
-  GeneratedImageArtifact,
-  generatedArtifactToScrapedImage,
-  GEMINI_REST_SUB_PROTOCOLS,
-  getDefaultBaseUrlForBackend,
-  getImageGenStudioTabForBackend,
-  IMAGE_GEN_ASPECT_PRESETS,
-  IMAGE_GEN_BACKEND_PRESETS,
-  IMAGE_GEN_STUDIO_TABS,
-  ImageGenBackendType,
-  ImageGenEndpointSettings,
-  ImageGenGenerationMode,
-  ImageGenRequestParams,
-  ImageGenResolutionMode,
-  ImageGenTransportMode,
+  type DiscoveredImageGenModel,
+  type GeneratedImageArtifact,
+  type ImageGenEndpointSettings,
+  type ImageGenGenerationMode,
   isOnlineImageGenBackend,
-  LOCAL_IMAGE_GEN_SETTINGS_EVENT,
-  loadImageGenSettings,
   mapDimensionsToGeminiAspectRatio,
-  MAX_EXTRA_REFERENCE_IMAGES,
-  normalizeImageGenBaseUrl,
   ONLINE_GEMINI_IMAGE_MODELS,
-  type ReferenceImageSlot,
-  resolveBackendForStudioTab,
-  resolveImageGenTargetDimensions,
-  resolveImageGenTransport,
-  sanitizeCustomEndpointPath,
-  saveImageGenSettings,
-  selectGeminiTierForDimensions,
-  STARTER_IMAGE_PROMPTS,
 } from '@/utils/image-gen/localImageGenConfig';
 import {
   buildQuickEditPresetPromptUpdate,
-  COMFY_PIPELINE_OPTIONS,
-  type ComfyAutoBindOptions,
   type ComfyPipelinePreset,
   type ComfyServerCapabilities,
-  computeMatchedAspectDimensions,
-  DEFAULT_COMFY_AUTO_BIND,
-  deleteComfyWorkflowPreset,
   detectComfyPipelineFromModel,
   filterQuickEditPresets,
-  inspectComfyWorkflow,
-  loadCachedComfyCapabilities,
-  loadSavedComfyWorkflows,
-  pickBestClipForPipeline,
-  pickBestVaeForPipeline,
-  QUICK_EDIT_CATEGORIES,
   QUICK_EDIT_PRESETS,
   type QuickEditCategory,
   type QuickEditPreset,
-  resolveComfyModelAndLoader,
-  saveComfyWorkflowPreset,
-  type SavedComfyWorkflowPreset,
 } from '@/utils/image-gen/comfyWorkflowUtils';
-import {
-  discoverImageGenModels,
-  generateImagesWithLocalBackend,
-} from '@/utils/image-gen/localImageGenClient';
 import {
   composeStyledNegativePrompt,
   composeStyledPrompt,
   filterImageGenStyles,
   getSelectedStylePresets,
-  IMAGE_GEN_STYLE_CATEGORIES,
-  IMAGE_GEN_STYLE_INTENSITIES,
-  IMAGE_GEN_STYLES,
   type ImageGenStyleCategory,
   type ImageGenStyleIntensity,
   MAX_ACTIVE_IMAGE_STYLES,
   rollSurprisePromptAndStyles,
   toggleStyleSelection,
 } from '@/utils/image-gen/imageGenStyles';
-import { triggerBlobDownload } from '@/utils/scraper/downloader';
-import {
-  ensureImageDataUrlInBrowser,
-  runPromptArchitectWithLlm,
-} from '@/utils/assistant/customLlmClient';
-import {
-  CUSTOM_LLM_SETTINGS_EVENT,
-  CustomLlmSettings,
-  getActiveEngineDisplayName,
-  loadCustomLlmSettings,
-} from '@/utils/assistant/customLlmConfig';
-import {
-  getDimensionsForAspectRatio,
-  type ImageGenPromptDraft,
-  type PromptVariationItem,
+import { getActiveEngineDisplayName } from '@/utils/assistant/customLlmConfig';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
+import type {
+  ImageGenPromptDraft,
+  PromptVariationItem,
 } from '@/utils/image-gen/promptArchitectLogic';
-import { resolveSeededPreviewUrl } from '@/utils/gallery/folderGalleryLogic';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
-import {
-  appendBatchQueueItems,
-  type BatchQueueItem,
-  type BatchResolutionMode,
-  buildBatchItemRequestParams,
-  buildBatchOutputFilename,
-  clearCompletedBatchItems,
-  MAX_BATCH_QUEUE_ITEMS,
-  removeBatchQueueItem,
-  resetAllBatchItemsToPending,
-  retryFailedBatchItems,
-  runBatchImageProcessing,
-  summarizeBatchQueue,
-} from '@/utils/image-gen/batchImageGenLogic';
 import type { InpaintOutpaintCanvasHandle } from '@/components/image-gen/InpaintOutpaintCanvas';
-import { ImageGenOutputStage } from '@/components/image-gen/ImageGenOutputStage';
 import { PromptScriptPanel } from '@/components/image-gen/PromptScriptPanel';
-import { AiWorkflowOutputStage } from '@/components/image-gen/AiWorkflowOutputStage';
-import { FamousAspectPresetPicker } from '@/components/image-gen/FamousAspectPresetPicker';
-import { SAMPLE_QWEN_EDIT_COMFY_WORKFLOW } from '@/components/image-gen/sampleQwenWorkflow';
-import { EngineConnectorPanel } from '@/components/image-gen/EngineConnectorPanel';
 import { Img2ImgControlsSection } from '@/components/image-gen/Img2ImgControlsSection';
 import { PromptStylesAndDirectorSection } from '@/components/image-gen/PromptStylesAndDirectorSection';
 import { SamplingParametersSection } from '@/components/image-gen/SamplingParametersSection';
 import { ImageGenRightStage } from '@/components/image-gen/ImageGenRightStage';
 import { ImageGenPrimaryCta } from '@/components/image-gen/ImageGenPrimaryCta';
 import { AiMetadataInspectorCard } from '@/components/image-gen/AiMetadataInspectorCard';
-import {
-  parseAiImageMetadata,
-  type ParsedAiImageMetadata,
-} from '@/utils/image-gen/aiMetadataParser';
 import { useImageGenWorkflow } from '@/components/image-gen/hooks/useImageGenWorkflow';
 import { useImageGenEngine } from '@/components/image-gen/hooks/useImageGenEngine';
 import { useImageGenBatchAndFiles } from '@/components/image-gen/hooks/useImageGenBatchAndFiles';
 import { useImageGenSessionPersistence } from '@/components/image-gen/hooks/useImageGenSessionPersistence';
 import { useImageGenPromptDirector } from '@/components/image-gen/hooks/useImageGenPromptDirector';
 import { useImageGenPendingDraft } from '@/components/image-gen/hooks/useImageGenPendingDraft';
-import { buildSingleGenerateRequestPayload } from '@/utils/image-gen/buildSingleGenRequest';
-import type { FamousAspectPreset } from '@/utils/image-gen/famousAspectPresets';
-import {
-  IMAGE_GEN_UI_MODE_EVENT,
-  type ImageGenQuickRecipe,
-  type ImageGenUiMode,
-  type PromptHistoryEntry,
-  pushPromptHistoryEntry,
-  type QueuedGenJob,
-  readImageGenUiMode,
-  readPromptHistory,
-  writeImageGenUiMode,
-  writePromptHistory,
+import { useImageGenCanvasState } from '@/components/image-gen/hooks/useImageGenCanvasState';
+import { useImageGenMetadataInspector } from '@/components/image-gen/hooks/useImageGenMetadataInspector';
+import { useImageGenRunner } from '@/components/image-gen/hooks/useImageGenRunner';
+import { useImageGenSeededInputs } from '@/components/image-gen/hooks/useImageGenSeededInputs';
+import type {
+  ImageGenQuickRecipe,
+  ImageGenUiMode,
 } from '@/utils/image-gen/imageGenUxLogic';
-import {
-  formatAutoTunedSummary,
-  QUICK_LOCAL_MODEL_SUGGESTIONS,
-  resolveRecommendedModelSettings,
-} from '@/utils/image-gen/imageGenModelPresets';
-import {
-  clearStudioAssetsFromSqlite,
-  fetchWorkspaceStateFromSqlite,
-  persistDataUrlAsStudioAsset,
-  saveWorkspaceSettingToSqlite,
-} from '@/utils/core/workspaceSqliteClient';
-import {
-  SQLITE_KV_KEYS,
-  sanitizeImageGenDraftSnapshot,
-} from '@/utils/core/workspacePersistenceLogic';
-import { sanitizeImageGenSessionSnapshot } from '@/utils/core/creativeStudioPersistence';
-
-const InpaintOutpaintCanvas = dynamic(
-  () => import('@/components/image-gen/InpaintOutpaintCanvas').then((m) => m.InpaintOutpaintCanvas),
-  { ssr: false }
-);
-import {
-  clampMaskBlur,
-  clampOutpaintPad,
-  computeOutpaintPresetPadding,
-  DEFAULT_INPAINT_SETTINGS,
-  DEFAULT_OUTPAINT_SETTINGS,
-  INPAINT_FILL_MODE_OPTIONS,
-  OUTPAINT_PRESET_BUTTONS,
-  type Img2ImgEditSubMode,
-  type InpaintFillMode,
-  type InpaintSettings,
-  type InpaintTool,
-  type MaskCoverageStats,
-  type OutpaintEdgeFill,
-  type OutpaintGeometry,
-  type OutpaintSettings,
-} from '@/utils/image-gen/inpaintOutpaintLogic';
+import { resolveRecommendedModelSettings } from '@/utils/image-gen/imageGenModelPresets';
 
 interface ImageGenStudioProps {
   seededInitImage?: ScrapedImage | null;
@@ -260,22 +94,27 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   pendingPromptDraft = null,
   onClearPendingPromptDraft,
   onOpenChatForPrompt,
-  onOpenSetupDocs,
   onNotify,
   onStageInTray,
   onSendToImageEditor,
   onSendToGifMaker,
   onSendToGemmaCaptioner,
 }) => {
-  const [settings, setSettings] = useState<ImageGenEndpointSettings>(() =>
-    loadImageGenSettings()
-  );
-  const [comfyCapabilities, setComfyCapabilities] = useState<ComfyServerCapabilities | null>(() => {
-    const initial = loadImageGenSettings();
-    return initial.backend === 'comfyui'
-      ? loadCachedComfyCapabilities(initial.baseUrl)
-      : null;
-  });
+  const settings = useAiSettingsStore((s) => s.imageGenSettings);
+  const comfyCapabilities = useAiSettingsStore((s) => s.comfyCapabilities);
+  const uiMode = useAiSettingsStore((s) => s.imageGenUiMode);
+  const llmSettings = useAiSettingsStore((s) => s.customLlmSettings);
+
+  const setSettings = useCallback((next: ImageGenEndpointSettings) => {
+    useAiSettingsStore.getState().setImageGenSettings(next, { persist: false });
+  }, []);
+  const setComfyCapabilities = useCallback((caps: ComfyServerCapabilities | null) => {
+    useAiSettingsStore.getState().setComfyCapabilities(caps);
+  }, []);
+  const setUiMode = useCallback((next: ImageGenUiMode) => {
+    useAiSettingsStore.getState().setImageGenUiMode(next, { persist: false });
+  }, []);
+
   const initialSchedulersForInit =
     settings.backend === 'comfyui' && comfyCapabilities?.schedulers?.length
       ? comfyCapabilities.schedulers
@@ -287,20 +126,10 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     availableSchedulers: initialSchedulersForInit,
     comfyCapabilities,
   });
-  const [uiMode, setUiMode] = useState<ImageGenUiMode>('simple');
-  const [isAutoTuned, setIsAutoTuned] = useState<boolean>(true);
-  const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
-  const [promptHistory, setPromptHistory] = useState<PromptHistoryEntry[]>([]);
-  const [queuedJobs, setQueuedJobs] = useState<QueuedGenJob[]>([]);
-  const queuedJobsRef = useRef<QueuedGenJob[]>([]);
-  const [isConnectorOpen, setIsConnectorOpen] = useState<boolean>(false);
-  const [showComfyWorkflowEditor, setShowComfyWorkflowEditor] = useState<boolean>(false);
 
-  const [discoveredModels, setDiscoveredModels] = useState<DiscoveredImageGenModel[]>([]);
-  const [savedWorkflows, setSavedWorkflows] = useState<SavedComfyWorkflowPreset[]>(() =>
-    loadSavedComfyWorkflows()
-  );
-  const [workflowSaveName, setWorkflowSaveName] = useState<string>('');
+  const [isAutoTuned, setIsAutoTuned] = useState<boolean>(true);
+  const [, setShowComfyWorkflowEditor] = useState<boolean>(false);
+  const [, setDiscoveredModels] = useState<DiscoveredImageGenModel[]>([]);
   const [matchedInputLabel, setMatchedInputLabel] = useState<string>('');
   const [availableSamplers, setAvailableSamplers] = useState<string[]>(
     DEFAULT_SAMPLERS_BY_BACKEND[settings.backend]
@@ -308,19 +137,16 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [availableSchedulers, setAvailableSchedulers] = useState<string[]>(
     initialSchedulersForInit
   );
-
-  const [onlineConfigured, setOnlineConfigured] = useState<boolean | null>(null);
+  const [, setOnlineConfigured] = useState<boolean | null>(null);
   const [connectionState, setConnectionState] = useState<{
     status: 'idle' | 'ok' | 'error';
     message: string;
     transport?: 'browser-direct' | 'server-proxy';
   }>({ status: 'idle', message: '' });
 
-  // Generation parameters (seeded from active model's optimal defaults)
+  // Core prompt & sampling parameters
   const [studioWorkMode, setStudioWorkMode] = useState<'single' | 'workflow'>('single');
   const [mode, setMode] = useState<ImageGenGenerationMode>('txt2img');
-
-
   const [prompt, setPrompt] = useState<string>('');
   const [negativePrompt, setNegativePrompt] = useState<string>(
     'blurry, low quality, distorted anatomy, artifacts, watermark'
@@ -334,8 +160,6 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [width, setWidth] = useState<number>(initialModelProfile.recommendedWidth || 1024);
   const [height, setHeight] = useState<number>(initialModelProfile.recommendedHeight || 1024);
   const [activeFamousPresetId, setActiveFamousPresetId] = useState<string | null>(null);
-  const [img2imgResolutionMode, setImg2imgResolutionMode] =
-    useState<ImageGenResolutionMode>('original');
   const [enforceCustomExactPixels, setEnforceCustomExactPixels] = useState<boolean>(true);
   const [steps, setSteps] = useState<number>(initialModelProfile.steps);
   const [cfgScale, setCfgScale] = useState<number>(initialModelProfile.cfgScale);
@@ -346,60 +170,8 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   const [denoisingStrength, setDenoisingStrength] = useState<number>(
     initialModelProfile.denoisingStrength
   );
-  const [initImageDataUrl, setInitImageDataUrl] = useState<string>('');
-  const [extraReferences, setExtraReferences] = useState<ReferenceImageSlot[]>([]);
-  const [img2imgInputMode, setImg2imgInputMode] = useState<'single' | 'batch'>('single');
-  const [img2imgSubMode, setImg2imgSubMode] = useState<Img2ImgEditSubMode>('standard');
-  const [inpaintTool, setInpaintTool] = useState<InpaintTool>('brush');
-  const [inpaintBrushSize, setInpaintBrushSize] = useState<number>(42);
-  const [inpaintSettings, setInpaintSettings] = useState<InpaintSettings>(() => ({
-    ...DEFAULT_INPAINT_SETTINGS,
-  }));
-  const [inpaintMaskDataUrl, setInpaintMaskDataUrl] = useState<string>('');
-  const [inpaintMaskStats, setInpaintMaskStats] = useState<MaskCoverageStats | null>(null);
-  const [sourceNaturalSize, setSourceNaturalSize] = useState<{ width: number; height: number }>({
-    width: 1024,
-    height: 1024,
-  });
-  const [outpaintSettings, setOutpaintSettings] = useState<OutpaintSettings>(() => ({
-    padding: { ...DEFAULT_OUTPAINT_SETTINGS.padding },
-    feather: DEFAULT_OUTPAINT_SETTINGS.feather,
-    edgeFill: DEFAULT_OUTPAINT_SETTINGS.edgeFill,
-  }));
-  const [outpaintCompositeDataUrl, setOutpaintCompositeDataUrl] = useState<string>('');
-  const [outpaintMaskDataUrl, setOutpaintMaskDataUrl] = useState<string>('');
-  const [outpaintGeo, setOutpaintGeo] = useState<OutpaintGeometry | null>(null);
-  const [stageViewMode, setStageViewMode] = useState<'editor' | 'output'>('editor');
-
-  const [batchQueue, setBatchQueue] = useState<BatchQueueItem[]>([]);
-  const [batchResolutionMode, setBatchResolutionMode] =
-    useState<BatchResolutionMode>('original');
-  const [isRunningBatch, setIsRunningBatch] = useState<boolean>(false);
-  const [batchProgressText, setBatchProgressText] = useState<string>('');
-  const [isExportingBatchZip, setIsExportingBatchZip] = useState<boolean>(false);
-
-  // Generation runtime & outputs
-  const [isGenerating, setIsGenerating] = useState<boolean>(false);
-  const [genStatus, setGenStatus] = useState<string>('');
-  const [genProgress, setGenProgress] = useState<number>(0);
-  const [genError, setGenError] = useState<string | null>(null);
-  const [history, setHistory] = useState<GeneratedImageArtifact[]>([]);
-  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
-  const [isExportingZip, setIsExportingZip] = useState<boolean>(false);
-  const [isDragOverImg2Img, setIsDragOverImg2Img] = useState<boolean>(false);
-  const [isDragOverExtraRefs, setIsDragOverExtraRefs] = useState<boolean>(false);
-  const [isDragOverMetadataStudio, setIsDragOverMetadataStudio] = useState<boolean>(false);
-  const metadataDragDepthRef = useRef<number>(0);
-  const [inspectedMetadata, setInspectedMetadata] =
-    useState<ParsedAiImageMetadata | null>(null);
-  const [inspectedImageDataUrl, setInspectedImageDataUrl] = useState<string>('');
-  const [isReadingMetadata, setIsReadingMetadata] = useState<boolean>(false);
-  const [compareMode, setCompareMode] = useState<boolean>(false);
 
   // Linked Chat LLM Prompt Director state
-  const [llmSettings, setLlmSettings] = useState<CustomLlmSettings>(() =>
-    loadCustomLlmSettings()
-  );
   const [isEnhancingPrompt, setIsEnhancingPrompt] = useState<boolean>(false);
   const [promptEnhanceStatus, setPromptEnhanceStatus] = useState<string>('');
   const [promptDirectorError, setPromptDirectorError] = useState<string | null>(null);
@@ -417,72 +189,60 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     height: number;
   } | null>(null);
 
-  const abortRef = useRef<AbortController | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
   const promptAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const extraRefsFileInputRef = useRef<HTMLInputElement | null>(null);
   const batchFilesInputRef = useRef<HTMLInputElement | null>(null);
   const batchFolderInputRef = useRef<HTMLInputElement | null>(null);
-  const workflowFileInputRef = useRef<HTMLInputElement | null>(null);
   const inpaintCanvasRef = useRef<InpaintOutpaintCanvasHandle | null>(null);
-
-  const activeArtifact =
-    history.find((item) => item.id === selectedArtifactId) ?? history[0] ?? null;
-
-  const isOnlineBackend = isOnlineImageGenBackend(settings.backend);
-  const effectiveTransport = resolveImageGenTransport(settings);
   const hasHydratedDraftRef = useRef(false);
-  const persistedAssetCacheRef = useRef<Map<string, string>>(new Map());
-  const persistedAssetPendingRef = useRef<Set<string>>(new Set());
-  const [sessionPersistVersion, setSessionPersistVersion] = useState(0);
-  const {
-    wfScriptText,
-    setWfScriptText,
-    wfScriptPrefix,
-    setWfScriptPrefix,
-    wfScriptSuffix,
-    setWfScriptSuffix,
-    wfScriptNeg,
-    setWfScriptNeg,
-    wfScriptRatio,
-    setWfScriptRatio,
-    wfSavedScripts,
-    setWfSavedScripts,
-    wfConsistencyMode,
-    setWfConsistencyMode,
-    wfReferenceDataUrl,
-    setWfReferenceDataUrl,
-    wfAnchorOutputDataUrl,
-    setWfAnchorOutputDataUrl,
-    wfPlan,
-    setWfPlan,
-    wfItems,
-    setWfItems,
-    wfIsRunning,
-    wfProgressText,
-    wfError,
-    setWfError,
-    wfIsExportingZip,
-    workflowSummary,
-    handleLoadScriptQueue,
-    handleRunPromptScript,
-    handleApplyScriptTemplate,
-    handleSavePromptScript,
-    handleLoadSavedPromptScript,
-    handleDeleteSavedPromptScript,
-    handlePasteWorkflowRefFromClipboard,
-    executeWorkflowQueue,
-    handleRunSingleWorkflowItem,
-    handleStopWorkflow,
-    handleResetWorkflowQueue,
-    handleRetryFailedWorkflow,
-    handleExportWorkflowZip,
-  } = useImageGenWorkflow({
+
+  const canvas = useImageGenCanvasState();
+  const isOnlineBackend = isOnlineImageGenBackend(settings.backend);
+
+  const activeModelProfile = resolveRecommendedModelSettings({
+    backend: settings.backend,
+    model: settings.model,
+    comfyPipeline: settings.comfyPipeline,
+    availableSamplers,
+    availableSchedulers,
+    comfyCapabilities,
+  });
+
+  const selectedStylePresets = getSelectedStylePresets(selectedStyleIds);
+  const compiledPrompt = composeStyledPrompt(prompt, selectedStyleIds, styleIntensity);
+  const compiledNegativePrompt = composeStyledNegativePrompt(negativePrompt, selectedStyleIds);
+  const visibleStylePresets = filterImageGenStyles(activeStyleCategory, styleSearchQuery);
+  const visibleQuickEditPresets = filterQuickEditPresets(quickEditCategory);
+  const activeQuickEditPreset =
+    QUICK_EDIT_PRESETS.find((preset) => preset.id === activeQuickEditId) ?? null;
+
+  // Ref proxy for workflow hook's history/selection callbacks before runner mounts
+  const runnerHistoryProxyRef = useRef<{
+    setHistory: React.Dispatch<React.SetStateAction<GeneratedImageArtifact[]>>;
+    setSelectedArtifactId: React.Dispatch<React.SetStateAction<string | null>>;
+    setGenError: (msg: string | null) => void;
+  }>({
+    setHistory: () => {},
+    setSelectedArtifactId: () => {},
+    setGenError: () => {},
+  });
+  const stableSetHistory: React.Dispatch<React.SetStateAction<GeneratedImageArtifact[]>> =
+    useCallback((action) => runnerHistoryProxyRef.current.setHistory(action), []);
+  const stableSetSelectedArtifactId: React.Dispatch<React.SetStateAction<string | null>> =
+    useCallback((action) => runnerHistoryProxyRef.current.setSelectedArtifactId(action), []);
+  const stableSetGenError = useCallback(
+    (msg: string | null) => runnerHistoryProxyRef.current.setGenError(msg),
+    []
+  );
+
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const wf = useImageGenWorkflow({
     settings,
     llmSettings,
     comfyCapabilities,
-    extraReferences,
+    extraReferences: canvas.extraReferences,
     steps,
     cfgScale,
     sampler,
@@ -492,78 +252,114 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     width,
     height,
     isGenerating,
-    isRunningBatch,
-    setHistory,
-    setSelectedArtifactId,
+    isRunningBatch: canvas.isRunningBatch,
+    setHistory: stableSetHistory,
+    setSelectedArtifactId: stableSetSelectedArtifactId,
     onNotify,
   });
 
+  const runner = useImageGenRunner({
+    settings,
+    comfyCapabilities,
+    isOnlineBackend,
+    defaultScheduler: activeModelProfile.scheduler,
+    uiMode,
+    mode,
+    img2imgInputMode: canvas.img2imgInputMode,
+    img2imgSubMode: canvas.img2imgSubMode,
+    img2imgResolutionMode: canvas.img2imgResolutionMode,
+    initImageDataUrl: canvas.initImageDataUrl,
+    inpaintMaskDataUrl: canvas.inpaintMaskDataUrl,
+    outpaintCompositeDataUrl: canvas.outpaintCompositeDataUrl,
+    outpaintMaskDataUrl: canvas.outpaintMaskDataUrl,
+    outpaintGeo: canvas.outpaintGeo,
+    inpaintSettings: canvas.inpaintSettings,
+    outpaintFeather: canvas.outpaintSettings.feather,
+    sourceNaturalSize: canvas.sourceNaturalSize,
+    prompt,
+    negativePrompt,
+    compiledPrompt,
+    compiledNegativePrompt,
+    selectedStyleIds,
+    styleIntensity,
+    width,
+    height,
+    enforceCustomExactPixels,
+    steps,
+    cfgScale,
+    sampler,
+    scheduler,
+    seed,
+    batchCount,
+    denoisingStrength,
+    extraReferences: canvas.extraReferences,
+    batchQueueLength: canvas.batchQueue.length,
+    wfReferenceDataUrl: wf.wfReferenceDataUrl,
+    setStageViewMode: canvas.setStageViewMode,
+    setPrompt,
+    setNegativePrompt,
+    setSelectedStyleIds,
+    setStyleIntensity,
+    setSeed,
+    setMode,
+    isGenerating,
+    setIsGenerating,
+    onNotify,
+  });
+
+  runnerHistoryProxyRef.current = {
+    setHistory: runner.setHistory,
+    setSelectedArtifactId: runner.setSelectedArtifactId,
+    setGenError: runner.setGenError,
+  };
+
+  // Sync resolution selector into AI Workflow without causing update loops
   useEffect(() => {
-    if (studioWorkMode === 'workflow') {
-      const derivedRatio = mapDimensionsToGeminiAspectRatio(width, height);
-      setWfScriptRatio((prevRatio) => (prevRatio !== derivedRatio ? derivedRatio : prevRatio));
-      setWfPlan((prevPlan) => {
-        if (!prevPlan) return null;
-        if (prevPlan.stages.every((st) => st.aspectRatio === derivedRatio)) return prevPlan;
-        return {
-          ...prevPlan,
-          stages: prevPlan.stages.map((st) => ({
-            ...st,
-            aspectRatio: derivedRatio,
-          })),
-        };
-      });
-    }
+    if (studioWorkMode !== 'workflow') return;
+    const derivedRatio = mapDimensionsToGeminiAspectRatio(width, height);
+    wf.setWfScriptRatio((prevRatio) => (prevRatio !== derivedRatio ? derivedRatio : prevRatio));
+    wf.setWfPlan((prevPlan) => {
+      if (!prevPlan) return null;
+      if (prevPlan.stages.every((st) => st.aspectRatio === derivedRatio)) return prevPlan;
+      return {
+        ...prevPlan,
+        stages: prevPlan.stages.map((st) => ({
+          ...st,
+          aspectRatio: derivedRatio,
+        })),
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [width, height, studioWorkMode]);
-  const resolvePersistableUrl = useCallback(
-    (rawUrl: string | undefined, filename: string, idHint?: string): string => {
-      if (!rawUrl || typeof rawUrl !== 'string') return '';
-      const trimmed = rawUrl.trim();
-      if (!trimmed || trimmed.startsWith('blob:')) return '';
-      if (!trimmed.startsWith('data:')) return trimmed;
-      if (trimmed.length <= 28_000) return trimmed;
-      const cacheKey = `${trimmed.length}:${trimmed.slice(0, 48)}:${trimmed.slice(-32)}`;
-      const cached = persistedAssetCacheRef.current.get(cacheKey);
-      if (cached) return cached;
 
-      if (!persistedAssetPendingRef.current.has(cacheKey)) {
-        persistedAssetPendingRef.current.add(cacheKey);
-        void persistDataUrlAsStudioAsset('imagegen', trimmed, filename, idHint)
-          .then((meta) => {
-            persistedAssetPendingRef.current.delete(cacheKey);
-            if (meta?.url) {
-              persistedAssetCacheRef.current.set(cacheKey, meta.url);
-              setSessionPersistVersion((v) => v + 1);
-            }
-          })
-          .catch(() => {
-            persistedAssetPendingRef.current.delete(cacheKey);
-          });
-      }
-      return '';
-    },
-    []
-  );
+  useEffect(() => {
+    setAvailableSamplers(DEFAULT_SAMPLERS_BY_BACKEND[settings.backend]);
+    setAvailableSchedulers(
+      settings.backend === 'comfyui' && comfyCapabilities?.schedulers?.length
+        ? comfyCapabilities.schedulers
+        : DEFAULT_SCHEDULERS_BY_BACKEND[settings.backend]
+    );
+  }, [settings.backend, comfyCapabilities]);
 
-  const measureDataUrlDimensions = useCallback(
-    (dataUrl: string): Promise<{ width?: number; height?: number }> => {
-      if (!dataUrl || typeof window === 'undefined') {
-        return Promise.resolve({});
-      }
-      return new Promise((resolve) => {
-        const img = new window.Image();
-        img.onload = () => {
-          resolve({
-            width: img.naturalWidth > 0 ? img.naturalWidth : undefined,
-            height: img.naturalHeight > 0 ? img.naturalHeight : undefined,
-          });
-        };
-        img.onerror = () => resolve({});
-        img.src = dataUrl;
-      });
-    },
-    []
-  );
+  const seeded = useImageGenSeededInputs({
+    settings,
+    setOnlineConfigured,
+    setUiMode,
+    seededInitImage,
+    onClearSeededInit,
+    seededBatchImages,
+    onClearSeededBatch,
+    setMode,
+    setImg2imgInputMode: canvas.setImg2imgInputMode,
+    setInitImageDataUrl: canvas.setInitImageDataUrl,
+    setSourceNaturalSize: canvas.setSourceNaturalSize,
+    setWidth,
+    setHeight,
+    setMatchedInputLabel,
+    setBatchQueue: canvas.setBatchQueue,
+    setGenError: runner.setGenError,
+    onNotify,
+  });
 
   useImageGenSessionPersistence({
     settings,
@@ -572,8 +368,8 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     seededBatchImages,
     studioWorkMode,
     mode,
-    img2imgSubMode,
-    img2imgInputMode,
+    img2imgSubMode: canvas.img2imgSubMode,
+    img2imgInputMode: canvas.img2imgInputMode,
     prompt,
     negativePrompt,
     selectedStyleIds,
@@ -582,6 +378,9 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     activeFamousPresetId,
     width,
     height,
+    enforceCustomExactPixels,
+    img2imgResolutionMode: canvas.img2imgResolutionMode,
+    batchResolutionMode: canvas.batchResolutionMode,
     steps,
     cfgScale,
     sampler,
@@ -589,21 +388,28 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     seed,
     denoisingStrength,
     batchCount,
-    initImageDataUrl,
-    extraReferences,
-    batchQueue,
-    wfBriefPrompt: wfPlan?.briefPrompt || '',
-    wfConsistencyMode,
-    wfReferenceDataUrl,
-    history,
-    selectedArtifactId,
-    sessionPersistVersion,
+    initImageDataUrl: canvas.initImageDataUrl,
+    extraReferences: canvas.extraReferences,
+    batchQueue: canvas.batchQueue,
+    wfBriefPrompt: wf.wfPlan?.briefPrompt || '',
+    wfScriptText: wf.wfScriptText,
+    wfScriptPrefix: wf.wfScriptPrefix,
+    wfScriptSuffix: wf.wfScriptSuffix,
+    wfScriptNeg: wf.wfScriptNeg,
+    wfScriptRatio: wf.wfScriptRatio,
+    wfConsistencyMode: wf.wfConsistencyMode,
+    wfReferenceDataUrl: wf.wfReferenceDataUrl,
+    inpaintSettings: canvas.inpaintSettings,
+    outpaintSettings: canvas.outpaintSettings,
+    history: runner.history,
+    selectedArtifactId: runner.selectedArtifactId,
+    sessionPersistVersion: seeded.sessionPersistVersion,
     hasHydratedDraftRef,
-    resolvePersistableUrl,
-    measureDataUrlDimensions,
+    resolvePersistableUrl: seeded.resolvePersistableUrl,
+    measureDataUrlDimensions: seeded.measureDataUrlDimensions,
     setUiMode,
-    setPromptHistory,
-    setWfSavedScripts,
+    setPromptHistory: runner.setPromptHistory,
+    setWfSavedScripts: wf.setWfSavedScripts,
     setPrompt,
     setNegativePrompt,
     setSelectedStyleIds,
@@ -612,6 +418,9 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setActiveFamousPresetId,
     setWidth,
     setHeight,
+    setEnforceCustomExactPixels,
+    setImg2imgResolutionMode: canvas.setImg2imgResolutionMode,
+    setBatchResolutionMode: canvas.setBatchResolutionMode,
     setSteps,
     setCfgScale,
     setSampler,
@@ -621,104 +430,25 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setBatchCount,
     setStudioWorkMode,
     setMode,
-    setImg2imgSubMode,
-    setImg2imgInputMode,
-    setInitImageDataUrl,
-    setSourceNaturalSize,
+    setImg2imgSubMode: canvas.setImg2imgSubMode,
+    setImg2imgInputMode: canvas.setImg2imgInputMode,
+    setInitImageDataUrl: canvas.setInitImageDataUrl,
+    setSourceNaturalSize: canvas.setSourceNaturalSize,
     setMatchedInputLabel,
-    setWfConsistencyMode,
-    setWfReferenceDataUrl,
-    setExtraReferences,
-    setBatchQueue,
-    setHistory,
-    setSelectedArtifactId,
+    setWfScriptText: wf.setWfScriptText,
+    setWfScriptPrefix: wf.setWfScriptPrefix,
+    setWfScriptSuffix: wf.setWfScriptSuffix,
+    setWfScriptNeg: wf.setWfScriptNeg,
+    setWfScriptRatio: wf.setWfScriptRatio,
+    setWfConsistencyMode: wf.setWfConsistencyMode,
+    setWfReferenceDataUrl: wf.setWfReferenceDataUrl,
+    setInpaintSettings: canvas.setInpaintSettings,
+    setOutpaintSettings: canvas.setOutpaintSettings,
+    setExtraReferences: canvas.setExtraReferences,
+    setBatchQueue: canvas.setBatchQueue,
+    setHistory: runner.setHistory,
+    setSelectedArtifactId: runner.setSelectedArtifactId,
   });
-
-  useEffect(() => {
-    queuedJobsRef.current = queuedJobs;
-  }, [queuedJobs]);
-
-  useEffect(() => {
-    const onSettingsChanged = (event: Event) => {
-      const detail = (event as CustomEvent<ImageGenEndpointSettings>).detail;
-      if (detail) {
-        setSettings(detail);
-        setAvailableSamplers(DEFAULT_SAMPLERS_BY_BACKEND[detail.backend]);
-        setAvailableSchedulers(DEFAULT_SCHEDULERS_BY_BACKEND[detail.backend]);
-      }
-    };
-    window.addEventListener(LOCAL_IMAGE_GEN_SETTINGS_EVENT, onSettingsChanged);
-    return () => {
-      window.removeEventListener(LOCAL_IMAGE_GEN_SETTINGS_EVENT, onSettingsChanged);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isOnlineImageGenBackend(settings.backend)) return;
-    let cancelled = false;
-    void discoverImageGenModels(settings).then((res) => {
-      if (cancelled) return;
-      setOnlineConfigured(res.ok);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [settings.backend]);
-
-  useEffect(() => {
-    if (!activeArtifact?.sourceInitDataUrl) {
-      setCompareMode(false);
-    }
-  }, [activeArtifact?.id, activeArtifact?.sourceInitDataUrl]);
-
-  const onClearSeededInitRef = useRef(onClearSeededInit);
-  useEffect(() => {
-    onClearSeededInitRef.current = onClearSeededInit;
-  }, [onClearSeededInit]);
-
-  const onClearSeededBatchRef = useRef(onClearSeededBatch);
-  useEffect(() => {
-    onClearSeededBatchRef.current = onClearSeededBatch;
-  }, [onClearSeededBatch]);
-
-
-
-  const autoMatchImageDimensions = useCallback((dataUrl: string) => {
-    if (!dataUrl || typeof window === 'undefined') return;
-    const img = new window.Image();
-    img.onload = () => {
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        const natW = img.naturalWidth;
-        const natH = img.naturalHeight;
-        setSourceNaturalSize({ width: natW, height: natH });
-        const matched = computeMatchedAspectDimensions(natW, natH);
-        setWidth(matched.width);
-        setHeight(matched.height);
-        const ratioLabel = mapDimensionsToGeminiAspectRatio(natW, natH);
-        setMatchedInputLabel(`${natW}×${natH} (${ratioLabel})`);
-      }
-    };
-    img.src = dataUrl;
-  }, []);
-
-  useEffect(() => {
-    const onLlmChanged = (ev: Event) => {
-      const detail = (ev as CustomEvent<CustomLlmSettings>).detail;
-      if (detail) setLlmSettings(detail);
-    };
-    const onUiModeChanged = (ev: Event) => {
-      const detail = (ev as CustomEvent<ImageGenUiMode>).detail;
-      if (detail === 'simple' || detail === 'pro') {
-        setUiMode(detail);
-      }
-    };
-    window.addEventListener(CUSTOM_LLM_SETTINGS_EVENT, onLlmChanged);
-    window.addEventListener(IMAGE_GEN_UI_MODE_EVENT, onUiModeChanged);
-    return () => {
-      window.removeEventListener(CUSTOM_LLM_SETTINGS_EVENT, onLlmChanged);
-      window.removeEventListener(IMAGE_GEN_UI_MODE_EVENT, onUiModeChanged);
-    };
-  }, []);
 
   useImageGenPendingDraft({
     pendingPromptDraft,
@@ -727,8 +457,8 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     settings,
     comfyCapabilities,
     connectionStatus: connectionState.status,
-    wfConsistencyMode,
-    wfReferenceDataUrl,
+    wfConsistencyMode: wf.wfConsistencyMode,
+    wfReferenceDataUrl: wf.wfReferenceDataUrl,
     prompt,
     negativePrompt,
     selectedStyleIds,
@@ -741,137 +471,44 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     sampler,
     scheduler,
     denoisingStrength,
-    initImageDataUrl,
-    isGenerating,
+    initImageDataUrl: canvas.initImageDataUrl,
+    isGenerating: runner.isGenerating,
     promptUndoSnapshotRef,
-    abortRef,
+    abortRef: runner.abortRef,
     setStudioWorkMode,
-    setWfScriptText,
-    setWfScriptPrefix,
-    setWfScriptSuffix,
-    setWfScriptRatio,
-    setWfError,
-    setWfReferenceDataUrl,
-    setWfConsistencyMode,
-    setWfPlan,
-    setWfAnchorOutputDataUrl,
-    setWfItems,
-    executeWorkflowQueue,
+    setWfScriptText: wf.setWfScriptText,
+    setWfScriptPrefix: wf.setWfScriptPrefix,
+    setWfScriptSuffix: wf.setWfScriptSuffix,
+    setWfScriptRatio: wf.setWfScriptRatio,
+    setWfError: wf.setWfError,
+    setWfReferenceDataUrl: wf.setWfReferenceDataUrl,
+    setWfConsistencyMode: wf.setWfConsistencyMode,
+    setWfPlan: wf.setWfPlan,
+    setWfAnchorOutputDataUrl: wf.setWfAnchorOutputDataUrl,
+    setWfItems: wf.setWfItems,
+    executeWorkflowQueue: wf.executeWorkflowQueue,
     setPrompt,
     setNegativePrompt,
     setSelectedStyleIds,
     setStyleIntensity,
     setWidth,
     setHeight,
-    setInitImageDataUrl,
+    setInitImageDataUrl: canvas.setInitImageDataUrl,
     setMode,
     setPromptDirectorError,
     setPromptDirectorNotice,
-    setGenError,
-    setIsGenerating,
-    setGenStatus,
-    setGenProgress,
-    setHistory,
-    setSelectedArtifactId,
-    setStageViewMode,
-    recordPromptHistory: (...args) => recordPromptHistory(...args),
+    setGenError: runner.setGenError,
+    setIsGenerating: runner.setIsGenerating,
+    setGenStatus: runner.setGenStatus,
+    setGenProgress: runner.setGenProgress,
+    setHistory: runner.setHistory,
+    setSelectedArtifactId: runner.setSelectedArtifactId,
+    setStageViewMode: canvas.setStageViewMode,
+    recordPromptHistory: (...args) => runner.recordPromptHistory(...args),
     onNotify,
   });
 
-  useEffect(() => {
-    if (!seededInitImage) return;
-    let cancelled = false;
-    const rawUrl = seededInitImage.fullUrl || seededInitImage.thumbnailUrl || '';
-    const resolvedUrl = resolveSeededPreviewUrl(rawUrl, seededInitImage.galleryUrl);
-    if (!resolvedUrl) {
-      onClearSeededInitRef.current?.();
-      return;
-    }
-
-    setMode('img2img');
-    setImg2imgInputMode('single');
-    setGenError(null);
-
-    void (async () => {
-      try {
-        const dataUrl = await ensureImageDataUrlInBrowser(resolvedUrl, 4096);
-        if (cancelled) return;
-        setInitImageDataUrl(dataUrl);
-        autoMatchImageDimensions(dataUrl);
-        onNotify?.(`Loaded "${seededInitImage.filename || 'reference image'}" into AI Edit.`);
-      } catch {
-        if (!cancelled) {
-          setGenError('Could not load selected reference image for AI Edit.');
-        }
-      } finally {
-        if (!cancelled) {
-          onClearSeededInitRef.current?.();
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [seededInitImage, onNotify, autoMatchImageDimensions]);
-
-  useEffect(() => {
-    if (!seededBatchImages || seededBatchImages.length === 0) return;
-    let cancelled = false;
-    setMode('img2img');
-    setImg2imgInputMode('batch');
-    setUiMode('pro');
-    setGenError(null);
-
-    void (async () => {
-      const candidates = seededBatchImages.slice(0, MAX_BATCH_QUEUE_ITEMS);
-      const settled = await Promise.allSettled(
-        candidates.map(async (item, index) => {
-          const rawUrl = item.fullUrl || item.thumbnailUrl || '';
-          const resolvedUrl = resolveSeededPreviewUrl(rawUrl, item.galleryUrl);
-          if (!resolvedUrl) return null;
-          const dataUrl = await ensureImageDataUrlInBrowser(resolvedUrl, 4096);
-          const dims = await measureDataUrlDimensions(dataUrl);
-          return {
-            filename: item.filename || `image-${index + 1}.png`,
-            sourceDataUrl: dataUrl,
-            sourceWidth: dims.width ?? item.width,
-            sourceHeight: dims.height ?? item.height,
-          };
-        })
-      );
-
-      if (cancelled) return;
-      const valid = settled
-        .map((r) => (r.status === 'fulfilled' ? r.value : null))
-        .filter((v): v is NonNullable<typeof v> => v !== null);
-
-      if (valid.length > 0) {
-        setBatchQueue((prev) => appendBatchQueueItems(prev, valid, MAX_BATCH_QUEUE_ITEMS));
-        onNotify?.(`Loaded ${valid.length} image(s) into Batch Edit Queue.`);
-      } else {
-        setGenError('Could not load any of the selected images into the Batch Queue.');
-      }
-      onClearSeededBatchRef.current?.();
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [seededBatchImages, measureDataUrlDimensions, onNotify]);
-
-  const {
-    isProbing,
-    updateSettings,
-    applyRecommendedSettings,
-    applyModelSelectionWithAutoTuning,
-    handleSelectBackend,
-    handleConnectAndLoadModels,
-    handleResetEndpointDefaults,
-    handleSelectAspectPreset,
-    handleSelectFamousAspectPreset,
-    handleSwapDimensions,
-  } = useImageGenEngine({
+  const engine = useImageGenEngine({
     settings,
     setSettings,
     comfyCapabilities,
@@ -888,7 +525,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     setDenoisingStrength,
     setIsAutoTuned,
     setActiveFamousPresetId,
-    setImg2imgResolutionMode,
+    setImg2imgResolutionMode: canvas.setImg2imgResolutionMode,
     availableSamplers,
     setAvailableSamplers,
     availableSchedulers,
@@ -899,69 +536,46 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     onNotify,
   });
 
-  const selectedStylePresets = getSelectedStylePresets(selectedStyleIds);
-  const compiledPrompt = composeStyledPrompt(prompt, selectedStyleIds, styleIntensity);
-  const compiledNegativePrompt = composeStyledNegativePrompt(negativePrompt, selectedStyleIds);
-  const visibleStylePresets = filterImageGenStyles(activeStyleCategory, styleSearchQuery);
-  const visibleQuickEditPresets = filterQuickEditPresets(quickEditCategory);
-  const activeQuickEditPreset =
-    QUICK_EDIT_PRESETS.find((preset) => preset.id === activeQuickEditId) ?? null;
-
-  const handleApplyQuickEditPreset = (preset: QuickEditPreset) => {
-    const update = buildQuickEditPresetPromptUpdate(preset);
-    setPrompt(update.prompt);
-    setActiveQuickEditId(preset.id);
-    if (update.negativePrompt) {
-      setNegativePrompt(update.negativePrompt);
-    }
-    setGenError(null);
-    onNotify?.(`Loaded "${preset.label}"`);
-  };
-
-  const handleToggleStyle = (styleId: string) => {
-    setSelectedStyleIds((prev) =>
-      toggleStyleSelection(prev, styleId, MAX_ACTIVE_IMAGE_STYLES)
-    );
-  };
-
-  const handleSurpriseMix = () => {
-    const mix = rollSurprisePromptAndStyles(prompt);
-    setPrompt(mix.prompt);
-    setNegativePrompt(mix.negativePrompt);
-    setSelectedStyleIds(mix.styleIds);
-    setStyleIntensity(mix.intensity);
-    setGenError(null);
-    const names = getSelectedStylePresets(mix.styleIds)
-      .map((s) => s.name)
-      .join(' + ');
-    onNotify?.(`Loaded "${mix.label}"${names ? ` (${names})` : ''}`);
-  };
-
-  const handleApplyCompiledPromptToBox = () => {
-    if (!compiledPrompt) return;
-    setPrompt(compiledPrompt);
-    if (compiledNegativePrompt) {
-      setNegativePrompt(compiledNegativePrompt);
-    }
-    setSelectedStyleIds([]);
-    onNotify?.('Applied full stylized prompt into the Prompt editor.');
-  };
+  const metadata = useImageGenMetadataInspector({
+    settings,
+    updateSettings: engine.updateSettings,
+    autoMatchImageDimensions: seeded.autoMatchImageDimensions,
+    setStudioWorkMode,
+    setMode,
+    setImg2imgInputMode: canvas.setImg2imgInputMode,
+    setInitImageDataUrl: canvas.setInitImageDataUrl,
+    setPrompt,
+    setNegativePrompt,
+    setSelectedStyleIds,
+    setActiveQuickEditId,
+    setWidth,
+    setHeight,
+    setActiveFamousPresetId,
+    setSteps,
+    setCfgScale,
+    setSeed,
+    setDenoisingStrength,
+    setAvailableSamplers,
+    setSampler,
+    setAvailableSchedulers,
+    setScheduler,
+    setIsAutoTuned,
+    setGenError: runner.setGenError,
+    setShowComfyWorkflowEditor,
+    onNotify,
+  });
 
   const activeChatLlmLabel = getActiveEngineDisplayName(llmSettings);
 
-  const {
-    applyDirectorSuggestion,
-    handleRunPromptArchitect,
-    handleUndoPromptEnhancement,
-  } = useImageGenPromptDirector({
+  const director = useImageGenPromptDirector({
     llmSettings,
     settings,
     activeChatLlmLabel,
     mode,
-    img2imgInputMode,
-    initImageDataUrl,
-    batchQueue,
-    extraReferences,
+    img2imgInputMode: canvas.img2imgInputMode,
+    initImageDataUrl: canvas.initImageDataUrl,
+    batchQueue: canvas.batchQueue,
+    extraReferences: canvas.extraReferences,
     prompt,
     negativePrompt,
     selectedStyleIds,
@@ -969,7 +583,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     width,
     height,
     isEnhancingPrompt,
-    isGenerating,
+    isGenerating: runner.isGenerating,
     promptAbortRef,
     promptUndoSnapshotRef,
     setPrompt,
@@ -986,260 +600,27 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     onNotify,
   });
 
-  const buildSingleGenerateRequest = (): {
-    reqParams: ImageGenRequestParams;
-    rawPrompt: string;
-    styleIds: string[];
-    styleIntensityValue?: ImageGenStyleIntensity;
-    isSingleCanvasEdit: boolean;
-  } | null => {
-    const built = buildSingleGenerateRequestPayload({
-      prompt,
-      negativePrompt,
-      compiledPrompt,
-      compiledNegativePrompt,
-      selectedStyleIds,
-      styleIntensity,
-      mode,
-      uiMode,
-      img2imgInputMode,
-      img2imgSubMode,
-      img2imgResolutionMode,
-      initImageDataUrl,
-      inpaintMaskDataUrl,
-      outpaintCompositeDataUrl,
-      outpaintMaskDataUrl,
-      outpaintGeo,
-      inpaintSettings,
-      outpaintFeather: outpaintSettings.feather,
-      sourceNaturalSize,
-      width,
-      height,
-      enforceCustomExactPixels,
-      steps,
-      cfgScale,
-      sampler,
-      scheduler,
-      defaultScheduler: activeModelProfile.scheduler,
-      seed,
-      batchCount,
-      denoisingStrength,
-      extraReferences,
-      isOnlineBackend,
-      geminiImageSize: settings.geminiImageSize,
-    });
-    if (built.ok === false) {
-      setGenError(built.error);
-      if (built.focusEditor) {
-        setStageViewMode('editor');
-      }
-      return null;
-    }
-    return {
-      reqParams: built.reqParams,
-      rawPrompt: built.rawPrompt,
-      styleIds: built.styleIds,
-      styleIntensityValue: built.styleIntensityValue,
-      isSingleCanvasEdit: built.isSingleCanvasEdit,
-    };
-  };
-
-  const recordPromptHistory = (
-    rawPromptValue: string,
-    negPromptValue: string,
-    styleIdsValue: string[],
-    intensityValue: ImageGenStyleIntensity,
-    usedSeed: number,
-    usedMode: ImageGenGenerationMode
-  ) => {
-    let computedNext: PromptHistoryEntry[] = [];
-    setPromptHistory((prev) => {
-      computedNext = pushPromptHistoryEntry(prev, {
-        prompt: rawPromptValue,
-        negativePrompt: negPromptValue,
-        styleIds: styleIdsValue,
-        styleIntensity: intensityValue,
-        seed: usedSeed,
-        mode: usedMode,
-        backend: settings.backend,
-      });
-      return computedNext;
-    });
-    writePromptHistory(window.localStorage, computedNext);
-  };
-
-  const executeSingleGenRequest = async (payload: {
-    reqParams: ImageGenRequestParams;
-    rawPrompt: string;
-    styleIds: string[];
-    styleIntensityValue?: ImageGenStyleIntensity;
-    isSingleCanvasEdit?: boolean;
-  }) => {
-    setGenError(null);
-    setIsGenerating(true);
-    setGenStatus('Sending request to model API...');
-    setGenProgress(0.06);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    try {
-      const resolvedInit = payload.reqParams.initImageDataUrl
-        ? payload.reqParams.initImageDataUrl.startsWith('data:')
-          ? payload.reqParams.initImageDataUrl
-          : await ensureImageDataUrlInBrowser(payload.reqParams.initImageDataUrl, 4096)
-        : undefined;
-      const resolvedExtraRefs = payload.reqParams.extraReferences?.length
-        ? await Promise.all(
-            payload.reqParams.extraReferences.map(async (ref) => ({
-              ...ref,
-              dataUrl: ref.dataUrl.startsWith('data:')
-                ? ref.dataUrl
-                : await ensureImageDataUrlInBrowser(ref.dataUrl, 4096),
-            }))
-          )
-        : undefined;
-      const resolvedParams: ImageGenRequestParams = {
-        ...payload.reqParams,
-        ...(resolvedInit ? { initImageDataUrl: resolvedInit } : {}),
-        ...(resolvedExtraRefs ? { extraReferences: resolvedExtraRefs } : {}),
-      };
-      const results = await generateImagesWithLocalBackend(settings, resolvedParams, {
-        signal: controller.signal,
-        onStatus: setGenStatus,
-        onProgress: setGenProgress,
-        comfyCapabilities,
-      });
-
-      const decoratedResults: GeneratedImageArtifact[] = results.map((artifact) => ({
-        ...artifact,
-        rawPrompt: payload.rawPrompt,
-        appliedStyleIds: payload.styleIds.length > 0 ? [...payload.styleIds] : undefined,
-        appliedStyleIntensity: payload.styleIntensityValue,
-      }));
-
-      recordPromptHistory(
-        payload.rawPrompt,
-        payload.reqParams.negativePrompt,
-        payload.styleIds,
-        payload.styleIntensityValue || 'balanced',
-        decoratedResults[0]?.seed ?? payload.reqParams.seed,
-        payload.reqParams.mode
-      );
-
-      setHistory((prev) => [...decoratedResults, ...prev]);
-      setSelectedArtifactId(decoratedResults[0].id);
-      if (payload.isSingleCanvasEdit) {
-        setStageViewMode('output');
-      }
-      setGenStatus('');
-      setGenProgress(1);
-      onNotify?.(
-        `Generated ${decoratedResults.length} image${decoratedResults.length === 1 ? '' : 's'} (${(
-          decoratedResults[0].durationMs / 1000
-        ).toFixed(1)}s)`
-      );
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        setGenError('Generation cancelled.');
-      } else {
-        setGenError(err?.message || 'Image generation failed.');
-      }
-    } finally {
-      abortRef.current = null;
-      const nextQueued = queuedJobsRef.current[0];
-      if (nextQueued) {
-        const remaining = queuedJobsRef.current.slice(1);
-        queuedJobsRef.current = remaining;
-        setQueuedJobs(remaining);
-        void executeSingleGenRequest({
-          reqParams: nextQueued.reqParams,
-          rawPrompt: nextQueued.rawPrompt,
-          styleIds: nextQueued.selectedStyleIds,
-          styleIntensityValue: nextQueued.styleIntensity,
-        });
-      } else {
-        setIsGenerating(false);
-      }
-    }
-  };
-
-  const handleGenerate = async () => {
-    if (isGenerating) return;
-    const payload = buildSingleGenerateRequest();
-    if (!payload) return;
-    await executeSingleGenRequest(payload);
-  };
-
-  const handleEnqueueCurrentJob = () => {
-    const payload = buildSingleGenerateRequest();
-    if (!payload) return;
-    const job: QueuedGenJob = {
-      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      label: payload.rawPrompt.slice(0, 36),
-      createdAt: Date.now(),
-      reqParams: payload.reqParams,
-      rawPrompt: payload.rawPrompt,
-      selectedStyleIds: payload.styleIds,
-      styleIntensity: payload.styleIntensityValue,
-    };
-    setQueuedJobs((prev) => {
-      const next = [...prev, job];
-      queuedJobsRef.current = next;
-      return next;
-    });
-    onNotify?.('Added render job to queue');
-  };
-
-  const handleCancelQueuedJob = useCallback((jobId: string) => {
-    setQueuedJobs((prev) => {
-      const next = prev.filter((j) => j.id !== jobId);
-      queuedJobsRef.current = next;
-      return next;
-    });
-  }, []);
-
-  const handleCancelGeneration = () => {
-    if (queuedJobsRef.current.length > 0) {
-      queuedJobsRef.current = [];
-      setQueuedJobs([]);
-    }
-    abortRef.current?.abort();
-  };
-
-  const {
-    batchSummary,
-    readInitImageFile,
-    readBatchImageFiles,
-    readExtraReferenceFiles,
-    handlePasteFromClipboardButton,
-    handleWorkflowFileUpload,
-    handleStartBatchProcess,
-    handleCancelBatch,
-    handleRetryFailedBatch,
-    handleClearCompletedBatch,
-    handleExportBatchZip,
-  } = useImageGenBatchAndFiles({
+  const batchAndFiles = useImageGenBatchAndFiles({
     settings,
     comfyCapabilities,
     isOnlineBackend,
     mode,
     setMode,
-    img2imgInputMode,
-    setImg2imgInputMode,
-    setInitImageDataUrl,
-    extraReferences,
-    setExtraReferences,
-    batchQueue,
-    setBatchQueue,
-    batchResolutionMode,
+    img2imgInputMode: canvas.img2imgInputMode,
+    setImg2imgInputMode: canvas.setImg2imgInputMode,
+    setInitImageDataUrl: canvas.setInitImageDataUrl,
+    extraReferences: canvas.extraReferences,
+    setExtraReferences: canvas.setExtraReferences,
+    batchQueue: canvas.batchQueue,
+    setBatchQueue: canvas.setBatchQueue,
+    batchResolutionMode: canvas.batchResolutionMode,
     batchAbortRef,
-    isGenerating,
-    isRunningBatch,
-    setIsRunningBatch,
-    setBatchProgressText,
-    isExportingBatchZip,
-    setIsExportingBatchZip,
+    isGenerating: runner.isGenerating,
+    isRunningBatch: canvas.isRunningBatch,
+    setIsRunningBatch: canvas.setIsRunningBatch,
+    setBatchProgressText: canvas.setBatchProgressText,
+    isExportingBatchZip: canvas.isExportingBatchZip,
+    setIsExportingBatchZip: canvas.setIsExportingBatchZip,
     prompt,
     compiledPrompt,
     negativePrompt,
@@ -1255,67 +636,58 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     scheduler,
     seed,
     denoisingStrength,
-    setGenError,
-    setHistory,
-    setSelectedArtifactId,
+    setGenError: stableSetGenError,
+    setHistory: stableSetHistory,
+    setSelectedArtifactId: stableSetSelectedArtifactId,
     setShowComfyWorkflowEditor,
-    measureDataUrlDimensions,
-    autoMatchImageDimensions,
-    updateSettings,
+    measureDataUrlDimensions: seeded.measureDataUrlDimensions,
+    autoMatchImageDimensions: seeded.autoMatchImageDimensions,
+    updateSettings: engine.updateSettings,
     onNotify,
   });
 
-  const handleDownloadSingle = async (
-    artifact: GeneratedImageArtifact,
-    overrideFilename?: string
-  ) => {
-    try {
-      const resp = await fetch(artifact.dataUrl);
-      const blob = await resp.blob();
-      const slug = artifact.prompt
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 32);
-      triggerBlobDownload(
-        blob,
-        overrideFilename || `${slug || 'generated'}-${artifact.seed}.png`
-      );
-    } catch {
-      setGenError('Could not prepare PNG file for download.');
+  const handleApplyQuickEditPreset = (preset: QuickEditPreset) => {
+    const update = buildQuickEditPresetPromptUpdate(preset);
+    setPrompt(update.prompt);
+    setActiveQuickEditId(preset.id);
+    if (update.negativePrompt) {
+      setNegativePrompt(update.negativePrompt);
     }
+    runner.setGenError(null);
+    onNotify?.(`Loaded "${preset.label}"`);
   };
 
-  const handleExportSessionZip = async () => {
-    if (history.length === 0 || isExportingZip) return;
-    setIsExportingZip(true);
-    try {
-      const zip = new JSZip();
-      for (let i = 0; i < history.length; i++) {
-        const item = history[i];
-        const resp = await fetch(item.dataUrl);
-        const blob = await resp.blob();
-        const slug = item.prompt
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '')
-          .slice(0, 28);
-        zip.file(`${String(i + 1).padStart(2, '0')}-${slug || 'image'}-${item.seed}.png`, blob);
-      }
-      const archiveBlob = await zip.generateAsync({ type: 'blob' });
-      triggerBlobDownload(archiveBlob, `local-ai-renders-${history.length}.zip`);
-      onNotify?.(`Exported ${history.length} generated images as ZIP`);
-    } catch {
-      setGenError('Failed to package generated images into ZIP.');
-    } finally {
-      setIsExportingZip(false);
+  const handleToggleStyle = (styleId: string) => {
+    setSelectedStyleIds((prev) => toggleStyleSelection(prev, styleId, MAX_ACTIVE_IMAGE_STYLES));
+  };
+
+  const handleSurpriseMix = () => {
+    const mix = rollSurprisePromptAndStyles(prompt);
+    setPrompt(mix.prompt);
+    setNegativePrompt(mix.negativePrompt);
+    setSelectedStyleIds(mix.styleIds);
+    setStyleIntensity(mix.intensity);
+    runner.setGenError(null);
+    const names = getSelectedStylePresets(mix.styleIds)
+      .map((s) => s.name)
+      .join(' + ');
+    onNotify?.(`Loaded "${mix.label}"${names ? ` (${names})` : ''}`);
+  };
+
+  const handleApplyCompiledPromptToBox = () => {
+    if (!compiledPrompt) return;
+    setPrompt(compiledPrompt);
+    if (compiledNegativePrompt) {
+      setNegativePrompt(compiledNegativePrompt);
     }
+    setSelectedStyleIds([]);
+    onNotify?.('Applied full stylized prompt into the Prompt editor.');
   };
 
   const handleUseAsImg2Img = (artifact: GeneratedImageArtifact) => {
-    setInitImageDataUrl(artifact.dataUrl);
+    canvas.setInitImageDataUrl(artifact.dataUrl);
     setMode('img2img');
-    autoMatchImageDimensions(artifact.dataUrl);
+    seeded.autoMatchImageDimensions(artifact.dataUrl);
     onNotify?.('Loaded generated image into AI Edit input');
   };
 
@@ -1347,8 +719,8 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
     (recipe: ImageGenQuickRecipe) => {
       setMode(recipe.mode);
       if (recipe.mode === 'img2img') {
-        setImg2imgInputMode('single');
-        setImg2imgSubMode(recipe.subMode || 'standard');
+        canvas.setImg2imgInputMode('single');
+        canvas.setImg2imgSubMode(recipe.subMode || 'standard');
       }
       setPrompt(recipe.prompt);
       setNegativePrompt(recipe.negativePrompt);
@@ -1357,218 +729,12 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
       setSelectedStyleIds(recipe.styleIds);
       onNotify?.(`Loaded recipe "${recipe.title}"`);
     },
-    [onNotify]
+    [onNotify, canvas]
   );
-
-  const handleRestoreHistoryEntry = (entry: PromptHistoryEntry) => {
-    setPrompt(entry.prompt);
-    setNegativePrompt(entry.negativePrompt);
-    setSelectedStyleIds([...entry.styleIds]);
-    setStyleIntensity(entry.styleIntensity);
-    setSeed(entry.seed);
-    setMode(entry.mode);
-    setIsHistoryOpen(false);
-    onNotify?.('Restored prompt & seed from history');
-  };
 
   const handleToggleUiMode = (nextMode: ImageGenUiMode) => {
-    setUiMode(nextMode);
-    writeImageGenUiMode(window.localStorage, nextMode);
+    useAiSettingsStore.getState().setImageGenUiMode(nextMode);
   };
-
-  const inspectAiMetadataFile = useCallback(
-    async (file: File) => {
-      if (
-        !file.type.startsWith('image/') &&
-        !/\.(png|jpe?g|webp)$/i.test(file.name)
-      ) {
-        onNotify?.('Drop a PNG, JPEG, or WebP image to read AI metadata.');
-        return;
-      }
-
-      setIsReadingMetadata(true);
-      setGenError(null);
-      try {
-        const buffer = await file.arrayBuffer();
-        const parsed = await parseAiImageMetadata(
-          new Uint8Array(buffer),
-          file.name
-        );
-
-        const dataUrl = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () =>
-            resolve(typeof reader.result === 'string' ? reader.result : '');
-          reader.onerror = () => resolve('');
-          reader.readAsDataURL(file);
-        });
-
-        setInspectedMetadata(parsed);
-        setInspectedImageDataUrl(dataUrl);
-
-        if (parsed.hasAiMetadata) {
-          onNotify?.(`Extracted ${parsed.sourceLabel} metadata from "${file.name}".`);
-        } else {
-          onNotify?.(`No AI generation metadata found in "${file.name}".`);
-        }
-      } catch {
-        setGenError('Could not read metadata from the dropped image file.');
-      } finally {
-        setIsReadingMetadata(false);
-      }
-    },
-    [onNotify]
-  );
-
-  const applyMetadataToStudio = useCallback(
-    (
-      meta: ParsedAiImageMetadata,
-      options: { applyPrompt: boolean; applyParams: boolean }
-    ) => {
-      setGenError(null);
-      setStudioWorkMode('single');
-
-      if (options.applyPrompt) {
-        if (meta.prompt) {
-          setPrompt(meta.prompt);
-        }
-        if (meta.negativePrompt !== undefined) {
-          setNegativePrompt(meta.negativePrompt);
-        }
-        setSelectedStyleIds([]);
-        setActiveQuickEditId(null);
-      }
-
-      if (options.applyParams) {
-        if (meta.width && meta.height) {
-          setWidth(clampDimension(meta.width));
-          setHeight(clampDimension(meta.height));
-          setActiveFamousPresetId(null);
-        }
-        if (meta.steps !== undefined && Number.isFinite(meta.steps)) {
-          setSteps(Math.max(1, Math.min(150, Math.round(meta.steps))));
-        }
-        if (meta.cfgScale !== undefined && Number.isFinite(meta.cfgScale)) {
-          setCfgScale(Math.max(0, Math.min(30, Number(meta.cfgScale))));
-        }
-        if (meta.seed !== undefined && Number.isFinite(meta.seed)) {
-          setSeed(Math.trunc(meta.seed));
-        }
-        if (
-          meta.denoisingStrength !== undefined &&
-          Number.isFinite(meta.denoisingStrength)
-        ) {
-          setDenoisingStrength(
-            Math.max(0.05, Math.min(1, Number(meta.denoisingStrength)))
-          );
-        }
-        if (meta.sampler) {
-          const nextSampler = meta.sampler.trim();
-          if (nextSampler) {
-            setAvailableSamplers((prev) =>
-              prev.includes(nextSampler) ? prev : [nextSampler, ...prev]
-            );
-            setSampler(nextSampler);
-          }
-        }
-        if (meta.scheduler) {
-          const nextScheduler = meta.scheduler.trim();
-          if (nextScheduler) {
-            setAvailableSchedulers((prev) =>
-              prev.includes(nextScheduler) ? prev : [nextScheduler, ...prev]
-            );
-            setScheduler(nextScheduler);
-          }
-        }
-        setIsAutoTuned(false);
-      }
-
-      if (options.applyPrompt && options.applyParams) {
-        onNotify?.(
-          `Applied prompt and generation settings from "${meta.filename}".`
-        );
-      } else if (options.applyPrompt) {
-        onNotify?.(`Applied prompt from "${meta.filename}".`);
-      } else if (options.applyParams) {
-        onNotify?.(`Copied generation settings from "${meta.filename}".`);
-      }
-    },
-    [onNotify]
-  );
-
-  const handleUseInspectedInAiEdit = useCallback(() => {
-    if (!inspectedImageDataUrl || !inspectedMetadata) return;
-    setStudioWorkMode('single');
-    setMode('img2img');
-    setImg2imgInputMode('single');
-    setInitImageDataUrl(inspectedImageDataUrl);
-    autoMatchImageDimensions(inspectedImageDataUrl);
-    onNotify?.(`Loaded "${inspectedMetadata.filename}" into AI Edit.`);
-  }, [inspectedImageDataUrl, inspectedMetadata, autoMatchImageDimensions, onNotify]);
-
-  const handleLoadComfyWorkflowFromMetadata = useCallback(() => {
-    if (!inspectedMetadata) return;
-    const graphJson =
-      inspectedMetadata.comfyPromptJson || inspectedMetadata.comfyWorkflowJson;
-    if (!graphJson) return;
-
-    updateSettings({
-      ...settings,
-      backend: 'comfyui',
-      comfyPipeline: 'custom-json',
-      comfyWorkflowTemplate: graphJson,
-    });
-    setShowComfyWorkflowEditor(true);
-    setIsConnectorOpen(true);
-    applyMetadataToStudio(inspectedMetadata, {
-      applyPrompt: true,
-      applyParams: true,
-    });
-    onNotify?.(
-      `Loaded ComfyUI API graph & settings from "${inspectedMetadata.filename}".`
-    );
-  }, [inspectedMetadata, settings, updateSettings, applyMetadataToStudio, onNotify]);
-
-  const handleStudioMetadataDragEnter = (e: React.DragEvent<HTMLElement>) => {
-    if (!e.dataTransfer.types.includes('Files')) return;
-    e.preventDefault();
-    metadataDragDepthRef.current += 1;
-    setIsDragOverMetadataStudio(true);
-  };
-
-  const handleStudioMetadataDragOver = (e: React.DragEvent<HTMLElement>) => {
-    if (!e.dataTransfer.types.includes('Files')) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-    if (!isDragOverMetadataStudio) {
-      setIsDragOverMetadataStudio(true);
-    }
-  };
-
-  const handleStudioMetadataDragLeave = (e: React.DragEvent<HTMLElement>) => {
-    if (!e.dataTransfer.types.includes('Files')) return;
-    metadataDragDepthRef.current = Math.max(0, metadataDragDepthRef.current - 1);
-    if (metadataDragDepthRef.current === 0) {
-      setIsDragOverMetadataStudio(false);
-    }
-  };
-
-  const handleStudioMetadataDrop = (e: React.DragEvent<HTMLElement>) => {
-    metadataDragDepthRef.current = 0;
-    setIsDragOverMetadataStudio(false);
-    const file = e.dataTransfer.files?.[0];
-    if (!file) return;
-    e.preventDefault();
-    void inspectAiMetadataFile(file);
-  };
-
-  const handleClearHistory = useCallback(() => {
-    setHistory([]);
-    setSelectedArtifactId(null);
-    if (!initImageDataUrl && extraReferences.length === 0 && batchQueue.length === 0 && !wfReferenceDataUrl) {
-      void clearStudioAssetsFromSqlite('imagegen');
-    }
-  }, [initImageDataUrl, extraReferences.length, batchQueue.length, wfReferenceDataUrl]);
 
   const supportsSampler =
     settings.backend === 'a1111' ||
@@ -1592,121 +758,53 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
           ? 'custom-json'
           : detectComfyPipelineFromModel(settings.model, comfyCapabilities);
 
-  const workflowAnalysis =
-    settings.backend === 'comfyui' && settings.comfyWorkflowTemplate.trim()
-      ? inspectComfyWorkflow(settings.comfyWorkflowTemplate)
-      : null;
-
-  const autoBindConfig: ComfyAutoBindOptions = {
-    ...DEFAULT_COMFY_AUTO_BIND,
-    ...(settings.comfyAutoBind || {}),
-  };
-
-  const activeModelProfile = resolveRecommendedModelSettings({
-    backend: settings.backend,
-    model: settings.model,
-    comfyPipeline: settings.comfyPipeline,
-    availableSamplers,
-    availableSchedulers,
-    comfyCapabilities,
-  });
-
-  const quickModelPresets = QUICK_LOCAL_MODEL_SUGGESTIONS.filter((preset) =>
-    preset.backends.includes(settings.backend)
-  );
-
   return (
     <section
       aria-label="AI Image Generation Studio"
       data-testid="ai-gen-studio-root"
-      onDragEnter={handleStudioMetadataDragEnter}
-      onDragOver={handleStudioMetadataDragOver}
-      onDragLeave={handleStudioMetadataDragLeave}
-      onDrop={handleStudioMetadataDrop}
+      onDragEnter={metadata.handleStudioMetadataDragEnter}
+      onDragOver={metadata.handleStudioMetadataDragOver}
+      onDragLeave={metadata.handleStudioMetadataDragLeave}
+      onDrop={metadata.handleStudioMetadataDrop}
       className={`space-y-5 min-w-0 max-w-full transition-shadow ${
-        isDragOverMetadataStudio ? 'ring-2 ring-blue-600/35 rounded-2xl' : ''
+        metadata.isDragOverMetadataStudio ? 'ring-2 ring-blue-600/35 rounded-2xl' : ''
       }`}
     >
-      <EngineConnectorPanel
-        settings={settings}
-        isOnlineBackend={isOnlineBackend}
-        onlineConfigured={onlineConfigured}
-        activeOnlineModelLabel={activeOnlineModelLabel}
-        activeModelProfile={activeModelProfile}
-        effectiveTransport={effectiveTransport}
-        steps={steps}
-        cfgScale={cfgScale}
-        uiMode={uiMode}
-        isConnectorOpen={isConnectorOpen}
-        setIsConnectorOpen={setIsConnectorOpen}
-        connectionState={connectionState}
-        setConnectionState={setConnectionState}
-        isProbing={isProbing}
-        discoveredModels={discoveredModels}
-        quickModelPresets={quickModelPresets}
-        availableSamplers={availableSamplers}
-        availableSchedulers={availableSchedulers}
-        comfyCapabilities={comfyCapabilities}
-        activeComfyPipeline={activeComfyPipeline}
-        resolvedComfyPipeline={resolvedComfyPipeline}
-        showComfyWorkflowEditor={showComfyWorkflowEditor}
-        setShowComfyWorkflowEditor={setShowComfyWorkflowEditor}
-        workflowFileInputRef={workflowFileInputRef}
-        workflowAnalysis={workflowAnalysis}
-        autoBindConfig={autoBindConfig}
-        workflowSaveName={workflowSaveName}
-        setWorkflowSaveName={setWorkflowSaveName}
-        savedWorkflows={savedWorkflows}
-        setSavedWorkflows={setSavedWorkflows}
-        onOpenSetupDocs={onOpenSetupDocs}
-        onNotify={onNotify}
-        handleToggleUiMode={handleToggleUiMode}
-        handleSelectBackend={handleSelectBackend}
-        handleResetEndpointDefaults={handleResetEndpointDefaults}
-        handleConnectAndLoadModels={handleConnectAndLoadModels}
-        handleWorkflowFileUpload={handleWorkflowFileUpload}
-        updateSettings={updateSettings}
-        applyModelSelectionWithAutoTuning={applyModelSelectionWithAutoTuning}
-        applyRecommendedSettings={applyRecommendedSettings}
-      />
-
       <AiMetadataInspectorCard
-        inspectedMeta={inspectedMetadata}
-        previewDataUrl={inspectedImageDataUrl}
-        isReading={isReadingMetadata}
-        isStudioDragOver={isDragOverMetadataStudio}
-        onSelectFile={(file) => void inspectAiMetadataFile(file)}
+        inspectedMeta={metadata.inspectedMetadata}
+        previewDataUrl={metadata.inspectedImageDataUrl}
+        isReading={metadata.isReadingMetadata}
+        isStudioDragOver={metadata.isDragOverMetadataStudio}
+        onSelectFile={(file) => void metadata.inspectAiMetadataFile(file)}
         onApplyAll={() =>
-          inspectedMetadata &&
-          applyMetadataToStudio(inspectedMetadata, {
+          metadata.inspectedMetadata &&
+          metadata.applyMetadataToStudio(metadata.inspectedMetadata, {
             applyPrompt: true,
             applyParams: true,
           })
         }
         onApplyPromptOnly={() =>
-          inspectedMetadata &&
-          applyMetadataToStudio(inspectedMetadata, {
+          metadata.inspectedMetadata &&
+          metadata.applyMetadataToStudio(metadata.inspectedMetadata, {
             applyPrompt: true,
             applyParams: false,
           })
         }
         onApplySettingsOnly={() =>
-          inspectedMetadata &&
-          applyMetadataToStudio(inspectedMetadata, {
+          metadata.inspectedMetadata &&
+          metadata.applyMetadataToStudio(metadata.inspectedMetadata, {
             applyPrompt: false,
             applyParams: true,
           })
         }
-        onUseInAiEdit={handleUseInspectedInAiEdit}
+        onUseInAiEdit={metadata.handleUseInspectedInAiEdit}
         onLoadComfyWorkflow={
-          inspectedMetadata?.comfyPromptJson || inspectedMetadata?.comfyWorkflowJson
-            ? handleLoadComfyWorkflowFromMetadata
+          metadata.inspectedMetadata?.comfyPromptJson ||
+          metadata.inspectedMetadata?.comfyWorkflowJson
+            ? metadata.handleLoadComfyWorkflowFromMetadata
             : undefined
         }
-        onClear={() => {
-          setInspectedMetadata(null);
-          setInspectedImageDataUrl('');
-        }}
+        onClear={metadata.clearInspectedMetadata}
         onNotify={onNotify}
       />
 
@@ -1777,27 +875,27 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
 
           {studioWorkMode === 'workflow' ? (
             <PromptScriptPanel
-              scriptText={wfScriptText}
-              onScriptTextChange={setWfScriptText}
-              prefix={wfScriptPrefix}
-              onPrefixChange={setWfScriptPrefix}
-              suffix={wfScriptSuffix}
-              onSuffixChange={setWfScriptSuffix}
-              negativePrompt={wfScriptNeg}
-              onNegativePromptChange={setWfScriptNeg}
-              defaultAspectRatio={wfScriptRatio}
-              onDefaultAspectRatioChange={setWfScriptRatio}
-              savedScripts={wfSavedScripts}
-              onSaveScript={handleSavePromptScript}
-              onLoadSavedScript={handleLoadSavedPromptScript}
-              onDeleteSavedScript={handleDeleteSavedPromptScript}
-              onApplyTemplate={handleApplyScriptTemplate}
-              consistencyMode={wfConsistencyMode}
-              onConsistencyModeChange={setWfConsistencyMode}
-              referenceImageDataUrl={wfReferenceDataUrl}
-              onReferenceImageChange={setWfReferenceDataUrl}
-              onPasteReferenceFromClipboard={() => void handlePasteWorkflowRefFromClipboard()}
-              anchorOutputDataUrl={wfAnchorOutputDataUrl}
+              scriptText={wf.wfScriptText}
+              onScriptTextChange={wf.setWfScriptText}
+              prefix={wf.wfScriptPrefix}
+              onPrefixChange={wf.setWfScriptPrefix}
+              suffix={wf.wfScriptSuffix}
+              onSuffixChange={wf.setWfScriptSuffix}
+              negativePrompt={wf.wfScriptNeg}
+              onNegativePromptChange={wf.setWfScriptNeg}
+              defaultAspectRatio={wf.wfScriptRatio}
+              onDefaultAspectRatioChange={wf.setWfScriptRatio}
+              savedScripts={wf.wfSavedScripts}
+              onSaveScript={wf.handleSavePromptScript}
+              onLoadSavedScript={wf.handleLoadSavedPromptScript}
+              onDeleteSavedScript={wf.handleDeleteSavedPromptScript}
+              onApplyTemplate={wf.handleApplyScriptTemplate}
+              consistencyMode={wf.wfConsistencyMode}
+              onConsistencyModeChange={wf.setWfConsistencyMode}
+              referenceImageDataUrl={wf.wfReferenceDataUrl}
+              onReferenceImageChange={wf.setWfReferenceDataUrl}
+              onPasteReferenceFromClipboard={() => void wf.handlePasteWorkflowRefFromClipboard()}
+              anchorOutputDataUrl={wf.wfAnchorOutputDataUrl}
               activeEngineLabel={
                 isOnlineBackend
                   ? activeOnlineModelLabel
@@ -1810,126 +908,125 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
                     : `ComfyUI · ${settings.comfyPipeline || 'auto'}`
                   : undefined
               }
-              plan={wfPlan}
-              summary={workflowSummary}
-              isRunningWorkflow={wfIsRunning}
-              workflowProgressText={wfProgressText}
-              workflowError={wfError}
-              onLoadScriptQueue={handleLoadScriptQueue}
-              onRunScript={handleRunPromptScript}
-              onStopWorkflow={handleStopWorkflow}
-              onResetWorkflowQueue={handleResetWorkflowQueue}
-              onRetryFailedWorkflow={handleRetryFailedWorkflow}
+              plan={wf.wfPlan}
+              summary={wf.workflowSummary}
+              isRunningWorkflow={wf.wfIsRunning}
+              workflowProgressText={wf.wfProgressText}
+              workflowError={wf.wfError}
+              onLoadScriptQueue={wf.handleLoadScriptQueue}
+              onRunScript={wf.handleRunPromptScript}
+              onStopWorkflow={wf.handleStopWorkflow}
+              onResetWorkflowQueue={wf.handleResetWorkflowQueue}
+              onRetryFailedWorkflow={wf.handleRetryFailedWorkflow}
             />
           ) : (
             <>
+              {mode === 'img2img' && (
+                <Img2ImgControlsSection
+                  uiMode={uiMode}
+                  settings={settings}
+                  isOnlineBackend={isOnlineBackend}
+                  resolvedComfyPipeline={resolvedComfyPipeline}
+                  img2imgInputMode={canvas.img2imgInputMode}
+                  setImg2imgInputMode={canvas.setImg2imgInputMode}
+                  img2imgSubMode={canvas.img2imgSubMode}
+                  setImg2imgSubMode={canvas.setImg2imgSubMode}
+                  initImageDataUrl={canvas.initImageDataUrl}
+                  setInitImageDataUrl={canvas.setInitImageDataUrl}
+                  matchedInputLabel={matchedInputLabel}
+                  setMatchedInputLabel={setMatchedInputLabel}
+                  sourceNaturalSize={canvas.sourceNaturalSize}
+                  denoisingStrength={denoisingStrength}
+                  setDenoisingStrength={setDenoisingStrength}
+                  setIsAutoTuned={setIsAutoTuned}
+                  setGenError={runner.setGenError}
+                  setStageViewMode={canvas.setStageViewMode}
+                  inpaintTool={canvas.inpaintTool}
+                  setInpaintTool={canvas.setInpaintTool}
+                  inpaintBrushSize={canvas.inpaintBrushSize}
+                  setInpaintBrushSize={canvas.setInpaintBrushSize}
+                  inpaintSettings={canvas.inpaintSettings}
+                  setInpaintSettings={canvas.setInpaintSettings}
+                  inpaintMaskStats={canvas.inpaintMaskStats}
+                  outpaintSettings={canvas.outpaintSettings}
+                  setOutpaintSettings={canvas.setOutpaintSettings}
+                  outpaintGeo={canvas.outpaintGeo}
+                  isDragOverImg2Img={canvas.isDragOverImg2Img}
+                  setIsDragOverImg2Img={canvas.setIsDragOverImg2Img}
+                  isDragOverExtraRefs={canvas.isDragOverExtraRefs}
+                  setIsDragOverExtraRefs={canvas.setIsDragOverExtraRefs}
+                  fileInputRef={fileInputRef}
+                  batchFilesInputRef={batchFilesInputRef}
+                  batchFolderInputRef={batchFolderInputRef}
+                  extraRefsFileInputRef={extraRefsFileInputRef}
+                  batchQueue={canvas.batchQueue}
+                  setBatchQueue={canvas.setBatchQueue}
+                  batchSummary={batchAndFiles.batchSummary}
+                  batchResolutionMode={canvas.batchResolutionMode}
+                  setBatchResolutionMode={canvas.setBatchResolutionMode}
+                  isRunningBatch={canvas.isRunningBatch}
+                  isExportingBatchZip={canvas.isExportingBatchZip}
+                  extraReferences={canvas.extraReferences}
+                  setExtraReferences={canvas.setExtraReferences}
+                  quickEditCategory={quickEditCategory}
+                  setQuickEditCategory={setQuickEditCategory}
+                  visibleQuickEditPresets={visibleQuickEditPresets}
+                  activeQuickEditId={activeQuickEditId}
+                  activeQuickEditPreset={activeQuickEditPreset}
+                  setSelectedArtifactId={runner.setSelectedArtifactId}
+                  setCompareMode={runner.setCompareMode}
+                  handlePasteFromClipboardButton={batchAndFiles.handlePasteFromClipboardButton}
+                  readInitImageFile={batchAndFiles.readInitImageFile}
+                  readBatchImageFiles={batchAndFiles.readBatchImageFiles}
+                  readExtraReferenceFiles={batchAndFiles.readExtraReferenceFiles}
+                  handleRetryFailedBatch={batchAndFiles.handleRetryFailedBatch}
+                  handleClearCompletedBatch={batchAndFiles.handleClearCompletedBatch}
+                  handleExportBatchZip={batchAndFiles.handleExportBatchZip}
+                  handleApplyQuickEditPreset={handleApplyQuickEditPreset}
+                />
+              )}
 
-          {mode === 'img2img' && (
-            <Img2ImgControlsSection
-              uiMode={uiMode}
-              settings={settings}
-              isOnlineBackend={isOnlineBackend}
-              resolvedComfyPipeline={resolvedComfyPipeline}
-              img2imgInputMode={img2imgInputMode}
-              setImg2imgInputMode={setImg2imgInputMode}
-              img2imgSubMode={img2imgSubMode}
-              setImg2imgSubMode={setImg2imgSubMode}
-              initImageDataUrl={initImageDataUrl}
-              setInitImageDataUrl={setInitImageDataUrl}
-              matchedInputLabel={matchedInputLabel}
-              setMatchedInputLabel={setMatchedInputLabel}
-              sourceNaturalSize={sourceNaturalSize}
-              denoisingStrength={denoisingStrength}
-              setDenoisingStrength={setDenoisingStrength}
-              setIsAutoTuned={setIsAutoTuned}
-              setGenError={setGenError}
-              setStageViewMode={setStageViewMode}
-              inpaintTool={inpaintTool}
-              setInpaintTool={setInpaintTool}
-              inpaintBrushSize={inpaintBrushSize}
-              setInpaintBrushSize={setInpaintBrushSize}
-              inpaintSettings={inpaintSettings}
-              setInpaintSettings={setInpaintSettings}
-              inpaintMaskStats={inpaintMaskStats}
-              outpaintSettings={outpaintSettings}
-              setOutpaintSettings={setOutpaintSettings}
-              outpaintGeo={outpaintGeo}
-              isDragOverImg2Img={isDragOverImg2Img}
-              setIsDragOverImg2Img={setIsDragOverImg2Img}
-              isDragOverExtraRefs={isDragOverExtraRefs}
-              setIsDragOverExtraRefs={setIsDragOverExtraRefs}
-              fileInputRef={fileInputRef}
-              batchFilesInputRef={batchFilesInputRef}
-              batchFolderInputRef={batchFolderInputRef}
-              extraRefsFileInputRef={extraRefsFileInputRef}
-              batchQueue={batchQueue}
-              setBatchQueue={setBatchQueue}
-              batchSummary={batchSummary}
-              batchResolutionMode={batchResolutionMode}
-              setBatchResolutionMode={setBatchResolutionMode}
-              isRunningBatch={isRunningBatch}
-              isExportingBatchZip={isExportingBatchZip}
-              extraReferences={extraReferences}
-              setExtraReferences={setExtraReferences}
-              quickEditCategory={quickEditCategory}
-              setQuickEditCategory={setQuickEditCategory}
-              visibleQuickEditPresets={visibleQuickEditPresets}
-              activeQuickEditId={activeQuickEditId}
-              activeQuickEditPreset={activeQuickEditPreset}
-              setSelectedArtifactId={setSelectedArtifactId}
-              setCompareMode={setCompareMode}
-              handlePasteFromClipboardButton={handlePasteFromClipboardButton}
-              readInitImageFile={readInitImageFile}
-              readBatchImageFiles={readBatchImageFiles}
-              readExtraReferenceFiles={readExtraReferenceFiles}
-              handleRetryFailedBatch={handleRetryFailedBatch}
-              handleClearCompletedBatch={handleClearCompletedBatch}
-              handleExportBatchZip={handleExportBatchZip}
-              handleApplyQuickEditPreset={handleApplyQuickEditPreset}
-            />
-          )}
-
-          <PromptStylesAndDirectorSection
-            uiMode={uiMode}
-            mode={mode}
-            prompt={prompt}
-            setPrompt={setPrompt}
-            initImageDataUrl={initImageDataUrl}
-            isGenerating={isGenerating}
-            isHistoryOpen={isHistoryOpen}
-            setIsHistoryOpen={setIsHistoryOpen}
-            promptHistory={promptHistory}
-            handleRestoreHistoryEntry={handleRestoreHistoryEntry}
-            handleSurpriseMix={handleSurpriseMix}
-            handleGenerate={handleGenerate}
-            onOpenChatForPrompt={onOpenChatForPrompt}
-            isEnhancingPrompt={isEnhancingPrompt}
-            promptAbortRef={promptAbortRef}
-            promptEnhanceStatus={promptEnhanceStatus}
-            activeChatLlmLabel={activeChatLlmLabel}
-            handleRunPromptArchitect={handleRunPromptArchitect}
-            promptDirectorError={promptDirectorError}
-            promptDirectorNotice={promptDirectorNotice}
-            setPromptDirectorNotice={setPromptDirectorNotice}
-            hasPromptUndoSnapshot={promptUndoSnapshotRef.current !== null}
-            handleUndoPromptEnhancement={handleUndoPromptEnhancement}
-            promptVariations={promptVariations}
-            setPromptVariations={setPromptVariations}
-            applyDirectorSuggestion={applyDirectorSuggestion}
-            selectedStyleIds={selectedStyleIds}
-            setSelectedStyleIds={setSelectedStyleIds}
-            styleSearchQuery={styleSearchQuery}
-            setStyleSearchQuery={setStyleSearchQuery}
-            activeStyleCategory={activeStyleCategory}
-            setActiveStyleCategory={setActiveStyleCategory}
-            visibleStylePresets={visibleStylePresets}
-            selectedStylePresets={selectedStylePresets}
-            handleToggleStyle={handleToggleStyle}
-            styleIntensity={styleIntensity}
-            setStyleIntensity={setStyleIntensity}
-            compiledPrompt={compiledPrompt}
-            handleApplyCompiledPromptToBox={handleApplyCompiledPromptToBox}
-          />
+              <PromptStylesAndDirectorSection
+                uiMode={uiMode}
+                mode={mode}
+                prompt={prompt}
+                setPrompt={setPrompt}
+                initImageDataUrl={canvas.initImageDataUrl}
+                isGenerating={runner.isGenerating}
+                isHistoryOpen={runner.isHistoryOpen}
+                setIsHistoryOpen={runner.setIsHistoryOpen}
+                promptHistory={runner.promptHistory}
+                handleRestoreHistoryEntry={runner.handleRestoreHistoryEntry}
+                handleSurpriseMix={handleSurpriseMix}
+                handleGenerate={runner.handleGenerate}
+                onOpenChatForPrompt={onOpenChatForPrompt}
+                isEnhancingPrompt={isEnhancingPrompt}
+                promptAbortRef={promptAbortRef}
+                promptEnhanceStatus={promptEnhanceStatus}
+                activeChatLlmLabel={activeChatLlmLabel}
+                handleRunPromptArchitect={director.handleRunPromptArchitect}
+                promptDirectorError={promptDirectorError}
+                promptDirectorNotice={promptDirectorNotice}
+                setPromptDirectorNotice={setPromptDirectorNotice}
+                hasPromptUndoSnapshot={promptUndoSnapshotRef.current !== null}
+                handleUndoPromptEnhancement={director.handleUndoPromptEnhancement}
+                promptVariations={promptVariations}
+                setPromptVariations={setPromptVariations}
+                applyDirectorSuggestion={director.applyDirectorSuggestion}
+                selectedStyleIds={selectedStyleIds}
+                setSelectedStyleIds={setSelectedStyleIds}
+                styleSearchQuery={styleSearchQuery}
+                setStyleSearchQuery={setStyleSearchQuery}
+                activeStyleCategory={activeStyleCategory}
+                setActiveStyleCategory={setActiveStyleCategory}
+                visibleStylePresets={visibleStylePresets}
+                selectedStylePresets={selectedStylePresets}
+                handleToggleStyle={handleToggleStyle}
+                styleIntensity={styleIntensity}
+                setStyleIntensity={setStyleIntensity}
+                compiledPrompt={compiledPrompt}
+                handleApplyCompiledPromptToBox={handleApplyCompiledPromptToBox}
+              />
             </>
           )}
 
@@ -1941,27 +1038,27 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             isAutoTuned={isAutoTuned}
             setIsAutoTuned={setIsAutoTuned}
             activeModelProfile={activeModelProfile}
-            applyRecommendedSettings={applyRecommendedSettings}
+            applyRecommendedSettings={engine.applyRecommendedSettings}
             negativePrompt={negativePrompt}
             setNegativePrompt={setNegativePrompt}
             mode={mode}
-            img2imgInputMode={img2imgInputMode}
-            img2imgSubMode={img2imgSubMode}
-            img2imgResolutionMode={img2imgResolutionMode}
-            setImg2imgResolutionMode={setImg2imgResolutionMode}
-            batchResolutionMode={batchResolutionMode}
-            outpaintGeo={outpaintGeo}
-            sourceNaturalSize={sourceNaturalSize}
-            initImageDataUrl={initImageDataUrl}
+            img2imgInputMode={canvas.img2imgInputMode}
+            img2imgSubMode={canvas.img2imgSubMode}
+            img2imgResolutionMode={canvas.img2imgResolutionMode}
+            setImg2imgResolutionMode={canvas.setImg2imgResolutionMode}
+            batchResolutionMode={canvas.batchResolutionMode}
+            outpaintGeo={canvas.outpaintGeo}
+            sourceNaturalSize={canvas.sourceNaturalSize}
+            initImageDataUrl={canvas.initImageDataUrl}
             width={width}
             height={height}
             setWidth={setWidth}
             setHeight={setHeight}
             activeFamousPresetId={activeFamousPresetId}
             setActiveFamousPresetId={setActiveFamousPresetId}
-            handleSelectAspectPreset={handleSelectAspectPreset}
-            handleSelectFamousAspectPreset={handleSelectFamousAspectPreset}
-            handleSwapDimensions={handleSwapDimensions}
+            handleSelectAspectPreset={engine.handleSelectAspectPreset}
+            handleSelectFamousAspectPreset={engine.handleSelectFamousAspectPreset}
+            handleSwapDimensions={engine.handleSwapDimensions}
             enforceCustomExactPixels={enforceCustomExactPixels}
             setEnforceCustomExactPixels={setEnforceCustomExactPixels}
             steps={steps}
@@ -1970,7 +1067,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
             setCfgScale={setCfgScale}
             seed={seed}
             setSeed={setSeed}
-            activeArtifact={activeArtifact}
+            activeArtifact={runner.activeArtifact}
             batchCount={batchCount}
             setBatchCount={setBatchCount}
             supportsSampler={supportsSampler}
@@ -1984,24 +1081,24 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
 
           {studioWorkMode !== 'workflow' && (
             <ImageGenPrimaryCta
-              genError={genError}
-              isRunningBatch={isRunningBatch}
-              isGenerating={isGenerating}
-              batchProgressText={batchProgressText}
-              batchSummary={batchSummary}
-              batchQueueLength={batchQueue.length}
-              genStatus={genStatus}
-              genProgress={genProgress}
+              genError={runner.genError}
+              isRunningBatch={canvas.isRunningBatch}
+              isGenerating={runner.isGenerating}
+              batchProgressText={canvas.batchProgressText}
+              batchSummary={batchAndFiles.batchSummary}
+              batchQueueLength={canvas.batchQueue.length}
+              genStatus={runner.genStatus}
+              genProgress={runner.genProgress}
               uiMode={uiMode}
               mode={mode}
-              img2imgInputMode={img2imgInputMode}
-              img2imgSubMode={img2imgSubMode}
+              img2imgInputMode={canvas.img2imgInputMode}
+              img2imgSubMode={canvas.img2imgSubMode}
               batchCount={batchCount}
-              onCancelBatch={handleCancelBatch}
-              onCancelGeneration={handleCancelGeneration}
-              onEnqueueCurrentJob={handleEnqueueCurrentJob}
-              onStartBatchProcess={() => void handleStartBatchProcess()}
-              onGenerate={() => void handleGenerate()}
+              onCancelBatch={batchAndFiles.handleCancelBatch}
+              onCancelGeneration={runner.handleCancelGeneration}
+              onEnqueueCurrentJob={runner.handleEnqueueCurrentJob}
+              onStartBatchProcess={() => void batchAndFiles.handleStartBatchProcess()}
+              onGenerate={() => void runner.handleGenerate()}
             />
           )}
         </div>
@@ -2009,15 +1106,15 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         <ImageGenRightStage
           studioWorkMode={studioWorkMode}
           setStudioWorkMode={setStudioWorkMode}
-          wfPlan={wfPlan}
-          wfItems={wfItems}
-          workflowSummary={workflowSummary}
-          wfIsRunning={wfIsRunning}
-          wfIsExportingZip={wfIsExportingZip}
-          wfAnchorOutputDataUrl={wfAnchorOutputDataUrl}
-          handleRunSingleWorkflowItem={handleRunSingleWorkflowItem}
-          handleExportWorkflowZip={handleExportWorkflowZip}
-          handleDownloadSingle={handleDownloadSingle}
+          wfPlan={wf.wfPlan}
+          wfItems={wf.wfItems}
+          workflowSummary={wf.workflowSummary}
+          wfIsRunning={wf.wfIsRunning}
+          wfIsExportingZip={wf.wfIsExportingZip}
+          wfAnchorOutputDataUrl={wf.wfAnchorOutputDataUrl}
+          handleRunSingleWorkflowItem={wf.handleRunSingleWorkflowItem}
+          handleExportWorkflowZip={wf.handleExportWorkflowZip}
+          handleDownloadSingle={runner.handleDownloadSingle}
           handleUseAsImg2Img={handleUseAsImg2Img}
           onStageInTray={onStageInTray}
           onSendToImageEditor={onSendToImageEditor}
@@ -2025,42 +1122,42 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
           onSendToGemmaCaptioner={onSendToGemmaCaptioner}
           uiMode={uiMode}
           mode={mode}
-          img2imgInputMode={img2imgInputMode}
-          img2imgSubMode={img2imgSubMode}
-          initImageDataUrl={initImageDataUrl}
-          history={history}
-          stageViewMode={stageViewMode}
-          setStageViewMode={setStageViewMode}
+          img2imgInputMode={canvas.img2imgInputMode}
+          img2imgSubMode={canvas.img2imgSubMode}
+          initImageDataUrl={canvas.initImageDataUrl}
+          history={runner.history}
+          stageViewMode={canvas.stageViewMode}
+          setStageViewMode={canvas.setStageViewMode}
           inpaintCanvasRef={inpaintCanvasRef}
-          inpaintTool={inpaintTool}
-          setInpaintTool={setInpaintTool}
-          inpaintBrushSize={inpaintBrushSize}
-          setInpaintBrushSize={setInpaintBrushSize}
-          inpaintSettings={inpaintSettings}
-          setInpaintSettings={setInpaintSettings}
-          outpaintSettings={outpaintSettings}
-          setOutpaintSettings={setOutpaintSettings}
-          setSourceNaturalSize={setSourceNaturalSize}
-          setInpaintMaskDataUrl={setInpaintMaskDataUrl}
-          setInpaintMaskStats={setInpaintMaskStats}
-          setOutpaintCompositeDataUrl={setOutpaintCompositeDataUrl}
-          setOutpaintMaskDataUrl={setOutpaintMaskDataUrl}
-          setOutpaintGeo={setOutpaintGeo}
-          activeArtifact={activeArtifact}
-          compareMode={compareMode}
-          setCompareMode={setCompareMode}
-          setSelectedArtifactId={setSelectedArtifactId}
+          inpaintTool={canvas.inpaintTool}
+          setInpaintTool={canvas.setInpaintTool}
+          inpaintBrushSize={canvas.inpaintBrushSize}
+          setInpaintBrushSize={canvas.setInpaintBrushSize}
+          inpaintSettings={canvas.inpaintSettings}
+          setInpaintSettings={canvas.setInpaintSettings}
+          outpaintSettings={canvas.outpaintSettings}
+          setOutpaintSettings={canvas.setOutpaintSettings}
+          setSourceNaturalSize={canvas.setSourceNaturalSize}
+          setInpaintMaskDataUrl={canvas.setInpaintMaskDataUrl}
+          setInpaintMaskStats={canvas.setInpaintMaskStats}
+          setOutpaintCompositeDataUrl={canvas.setOutpaintCompositeDataUrl}
+          setOutpaintMaskDataUrl={canvas.setOutpaintMaskDataUrl}
+          setOutpaintGeo={canvas.setOutpaintGeo}
+          activeArtifact={runner.activeArtifact}
+          compareMode={runner.compareMode}
+          setCompareMode={runner.setCompareMode}
+          setSelectedArtifactId={runner.setSelectedArtifactId}
           handleApplyStarterPrompt={handleApplyStarterPrompt}
           handleApplyQuickRecipe={handleApplyQuickRecipe}
-          queuedJobs={queuedJobs}
-          handleCancelQueuedJob={handleCancelQueuedJob}
+          queuedJobs={runner.queuedJobs}
+          handleCancelQueuedJob={runner.handleCancelQueuedJob}
           handleReuseParameters={handleReuseParameters}
-          batchDoneCount={batchSummary.done}
-          isExportingBatchZip={isExportingBatchZip}
-          isExportingZip={isExportingZip}
-          handleExportBatchZip={handleExportBatchZip}
-          handleExportSessionZip={handleExportSessionZip}
-          handleClearHistory={handleClearHistory}
+          batchDoneCount={batchAndFiles.batchSummary.done}
+          isExportingBatchZip={canvas.isExportingBatchZip}
+          isExportingZip={runner.isExportingZip}
+          handleExportBatchZip={batchAndFiles.handleExportBatchZip}
+          handleExportSessionZip={runner.handleExportSessionZip}
+          handleClearHistory={runner.handleClearHistory}
         />
       </div>
     </section>

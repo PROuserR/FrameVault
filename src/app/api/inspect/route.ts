@@ -7,6 +7,11 @@ import {
   MAX_PROCESS_IMAGE_BYTES,
 } from '@/server/imageProcessService';
 import { FAMOUS_ASPECT_PRESETS } from '@/utils/image-gen/famousAspectPresets';
+import {
+  toWorkloadOverloadResponse,
+  withWorkloadLimit,
+  WorkloadOverloadError,
+} from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,8 +59,13 @@ export async function POST(req: NextRequest) {
 
     let meta: Metadata;
     try {
-      meta = await sharp(inputBuffer, { animated: true, limitInputPixels: 100_000_000 }).metadata();
-    } catch {
+      meta = await withWorkloadLimit(
+        'sharp',
+        () => sharp(inputBuffer, { animated: true, limitInputPixels: 100_000_000 }).metadata(),
+        { signal: req.signal }
+      );
+    } catch (sharpErr) {
+      if (sharpErr instanceof WorkloadOverloadError) throw sharpErr;
       return NextResponse.json(
         { error: 'Unsupported or corrupted image payload.' },
         { status: 422 }
@@ -101,6 +111,8 @@ export async function POST(req: NextRequest) {
       closestFamousAspectPresets: closestAspectPresets,
     });
   } catch (err: unknown) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     if (err instanceof ImageProcessError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

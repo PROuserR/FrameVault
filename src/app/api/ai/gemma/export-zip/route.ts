@@ -1,6 +1,9 @@
 import JSZip from 'jszip';
 import { NextRequest, NextResponse } from 'next/server';
-import { sanitizeArchiveRelativePath } from '@/server/archiveBuilder';
+import {
+  sanitizeArchiveRelativePath,
+  streamZipObjectToWebStream,
+} from '@/server/archiveBuilder';
 import {
   buildCaptionsCsv,
   buildCaptionsJson,
@@ -10,6 +13,7 @@ import {
   CaptionedImageResult,
   CaptionStyle,
 } from '@/utils/assistant/gemmaCaptionLogic';
+import { toWorkloadOverloadResponse } from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,8 +57,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-    return new Response(new Uint8Array(buf), {
+    const zipStream = await streamZipObjectToWebStream(zip, {
+      compression: 'DEFLATE',
+      signal: req.signal,
+    });
+    return new Response(zipStream, {
       status: 200,
       headers: {
         'Content-Type': 'application/zip',
@@ -64,6 +71,8 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err: any) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     return NextResponse.json(
       { error: err?.message || 'Failed to package captions ZIP archive.' },
       { status: 500 }

@@ -12,6 +12,9 @@ import {
   planWorkflowOnServer,
 } from '@/server/aiWorkflowService';
 import { isGeminiApiKeyConfigured } from '@/server/geminiOnlineService';
+import { createStreamingArchiveResponseStream } from '@/server/archiveBuilder';
+import { getBackgroundJobQueue, JobQueueError } from '@/server/jobQueue';
+import { toWorkloadOverloadResponse } from '@/server/workloadGovernor';
 import type { GeminiImageSize } from '@/utils/image-gen/localImageGenConfig';
 
 export const runtime = 'nodejs';
@@ -77,6 +80,22 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (body.async === true || body.backgroundJob === true) {
+      const queue = getBackgroundJobQueue();
+      const job = queue.enqueue({
+        kind: 'ai-workflow-run',
+        title: typeof body.title === 'string' ? body.title : undefined,
+        payload: body as Record<string, unknown>,
+      });
+      return NextResponse.json(
+        {
+          job,
+          streamUrl: `/api/jobs/${encodeURIComponent(job.id)}/stream`,
+        },
+        { status: 202 }
+      );
+    }
+
     const imageSize: GeminiImageSize =
       body.imageSize === '2K' || body.imageSize === '4K' ? body.imageSize : '1K';
     const responseType = body.responseType === 'zip' ? 'zip' : 'json';
@@ -91,10 +110,13 @@ export async function POST(req: NextRequest) {
       imageSize,
       maxRunImages: typeof body.maxRunImages === 'number' ? body.maxRunImages : undefined,
       responseType,
+      deferZipBuild: responseType === 'zip',
+      signal: req.signal,
     });
 
     if (responseType === 'zip') {
-      if (!executed.zipBuffer) {
+      const entries = executed.archiveEntries || [];
+      if (entries.length === 0) {
         return NextResponse.json(
           {
             error:
@@ -106,11 +128,13 @@ export async function POST(req: NextRequest) {
           { status: 502 }
         );
       }
-      return new Response(new Uint8Array(executed.zipBuffer), {
+      const { stream } = await createStreamingArchiveResponseStream(entries, 'zip', {
+        signal: req.signal,
+      });
+      return new Response(stream, {
         status: 200,
         headers: {
           'Content-Type': 'application/zip',
-          'Content-Length': String(executed.zipBuffer.byteLength),
           'Content-Disposition': 'attachment; filename="framevault_workflow_gallery.zip"',
           'X-Workflow-Generated-Count': String(executed.summary.done),
           'Cache-Control': 'no-store',
@@ -123,6 +147,11 @@ export async function POST(req: NextRequest) {
       ...executed,
     });
   } catch (err: unknown) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
+    if (err instanceof JobQueueError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     const message = err instanceof Error ? err.message : 'AI workflow execution failed.';
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -8,7 +8,9 @@ import {
   resolveGifInputFrameBuffers,
 } from '@/server/gifService';
 import { ImageProcessError, MAX_PROCESS_IMAGE_BYTES } from '@/server/imageProcessService';
+import { getBackgroundJobQueue, JobQueueError } from '@/server/jobQueue';
 import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
+import { toWorkloadOverloadResponse } from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -98,11 +100,28 @@ export async function POST(req: NextRequest) {
         );
       }
       rawParams = body;
+      if (body.async === true || body.backgroundJob === true) {
+        const queue = getBackgroundJobQueue();
+        const job = queue.enqueue({
+          kind: 'gif-encode',
+          title: typeof body.title === 'string' ? body.title : undefined,
+          payload: body as Record<string, unknown>,
+        });
+        return NextResponse.json(
+          {
+            job,
+            streamUrl: `/api/jobs/${encodeURIComponent(job.id)}/stream`,
+          },
+          { status: 202 }
+        );
+      }
       frameBuffers = await resolveGifInputFrameBuffers(body.frames);
     }
 
     const options = parseGifRequestOptions(rawParams);
-    const result = await createAnimatedGifFromBuffers(frameBuffers, options);
+    const result = await createAnimatedGifFromBuffers(frameBuffers, options, {
+      signal: req.signal,
+    });
 
     if (options.responseType === 'json') {
       const base64 = result.buffer.toString('base64');
@@ -136,6 +155,11 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err: unknown) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
+    if (err instanceof JobQueueError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     if (err instanceof ImageProcessError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

@@ -706,7 +706,7 @@ export function addDirectoryToZip(
       const nextFolder = zipFolder.folder(item);
       if (nextFolder) addDirectoryToZip(fullPath, nextFolder, excluded, excludedRelPaths, relPath);
     } else if (stat.isFile()) {
-      zipFolder.file(item, fs.readFileSync(fullPath));
+      zipFolder.file(item, fs.createReadStream(fullPath));
     }
   }
 }

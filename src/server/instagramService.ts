@@ -16,6 +16,7 @@ import {
   HTML_ACCEPT_HEADER,
   buildRelayTarget,
 } from './fetchHelpers.ts';
+import { getPlaywrightBrowserPool } from './playwrightPool.ts';
 
 export interface InstagramScrapeParams {
   profileUrl: string;
@@ -267,47 +268,33 @@ async function defaultHeadlessChromiumFallback(params: {
   const executablePath = findChromiumExecutable();
   if (!executablePath) return null;
 
-  const { chromium } = await import('playwright-core');
   const parsedCookies = parseInstagramSessionCookies(params.sessionCookie);
   const targetLimit = Math.min(Math.max(Number(params.maxPosts) || 200, 12), 1000);
   const browserDeadline = Date.now() + Math.max(5000, params.timeoutMs - 1000);
-  let browser: import('playwright-core').Browser | null = null;
 
   try {
-    browser = await chromium.launch({
-      executablePath,
-      headless: true,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-blink-features=AutomationControlled',
-      ],
-    });
+    return await getPlaywrightBrowserPool().withContext(
+      {
+        userAgent: DEFAULT_USER_AGENT,
+        viewport: { width: 1280, height: 900 },
+        locale: 'en-US',
+      },
+      async (context, page) => {
+        const cookiesMap: Record<string, string> = { ...parsedCookies.cookies };
+        if (parsedCookies.dsUserId && !cookiesMap.ds_user_id) {
+          cookiesMap.ds_user_id = parsedCookies.dsUserId;
+        }
 
-    const context = await browser.newContext({
-      userAgent: DEFAULT_USER_AGENT,
-      viewport: { width: 1280, height: 900 },
-      locale: 'en-US',
-    });
-
-    const cookiesMap: Record<string, string> = { ...parsedCookies.cookies };
-    if (parsedCookies.dsUserId && !cookiesMap.ds_user_id) {
-      cookiesMap.ds_user_id = parsedCookies.dsUserId;
-    }
-
-    const cookieEntries = Object.entries(cookiesMap).map(([name, value]) => ({
-      name,
-      value,
-      domain: '.instagram.com',
-      path: '/',
-      secure: true,
-    }));
-    if (cookieEntries.length > 0) {
-      await context.addCookies(cookieEntries);
-    }
-
-    const page = await context.newPage();
+        const cookieEntries = Object.entries(cookiesMap).map(([name, value]) => ({
+          name,
+          value,
+          domain: '.instagram.com',
+          path: '/',
+          secure: true,
+        }));
+        if (cookieEntries.length > 0) {
+          await context.addCookies(cookieEntries);
+        }
     const collectedImages: ScrapedImage[] = [];
     const seenPaths = new Set<string>();
     let userId: string | undefined;
@@ -450,23 +437,22 @@ async function defaultHeadlessChromiumFallback(params: {
       }
     }
 
-    return {
-      images: collectedImages,
-      userId,
-      fullName,
-      postsCount,
-      hitLoginGate,
-      sessionExpired,
-      hasNextPage,
-      endCursor,
-      nextMaxId,
-    };
+        return {
+          images: collectedImages,
+          userId,
+          fullName,
+          postsCount,
+          hitLoginGate,
+          sessionExpired,
+          hasNextPage,
+          endCursor,
+          nextMaxId,
+        };
+      },
+      { executablePath }
+    );
   } catch {
     return null;
-  } finally {
-    if (browser) {
-      await browser.close().catch(() => undefined);
-    }
   }
 }
 

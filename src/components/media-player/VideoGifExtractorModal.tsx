@@ -37,6 +37,7 @@ import {
   type GifExportPlaybackMode,
 } from '@/utils/media/videoGifExportLogic';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
+import { releaseCanvasBackingStore } from '@/utils/media/mediaMemoryManager';
 
 interface VideoGifExtractorModalProps {
   isOpen: boolean;
@@ -157,7 +158,10 @@ export const VideoGifExtractorModal: React.FC<VideoGifExtractorModalProps> = ({
 
   // Initialize default trim window whenever modal opens or source changes
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      cancelledRef.current = true;
+      return;
+    }
     const def = computeDefaultGifClipRange(currentTimeSec, safeDuration, loopA, loopB, 3);
     setStartSec(def.startSec);
     setEndSec(def.endSec);
@@ -282,6 +286,7 @@ export const VideoGifExtractorModal: React.FC<VideoGifExtractorModalProps> = ({
       decoder.crossOrigin = 'anonymous';
     }
 
+    let extractCanvas: HTMLCanvasElement | null = null;
     try {
       decoder.src = videoUrl;
       await waitForVideoMetadata(decoder);
@@ -297,6 +302,7 @@ export const VideoGifExtractorModal: React.FC<VideoGifExtractorModalProps> = ({
       const canvasH = isQuarterTurn ? dims.width : dims.height;
 
       const canvas = document.createElement('canvas');
+      extractCanvas = canvas;
       canvas.width = canvasW;
       canvas.height = canvasH;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -389,6 +395,8 @@ export const VideoGifExtractorModal: React.FC<VideoGifExtractorModalProps> = ({
         setErrorMsg(err instanceof Error ? err.message : 'Failed to extract GIF from clip.');
       }
     } finally {
+      releaseCanvasBackingStore(extractCanvas);
+      extractCanvas = null;
       try {
         decoder.pause();
         decoder.removeAttribute('src');

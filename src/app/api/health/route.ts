@@ -3,6 +3,10 @@ import { COLOR_PRESETS } from '@/utils/editor/imageFilterLogic';
 import { MAX_PROCESS_DIMENSION, MAX_PROCESS_IMAGE_BYTES } from '@/server/imageProcessService';
 import { MAX_GIF_EDGE_PX, MAX_GIF_INPUT_FRAMES } from '@/server/gifService';
 import { MAX_GALLERY_TASKS_PER_REQUEST } from '@/server/galleryTasksService';
+import { getBackgroundJobQueue } from '@/server/jobQueue';
+import { getPlaywrightBrowserPool } from '@/server/playwrightPool';
+import { getPythonClassifierWorker } from '@/server/pythonClassifierWorker';
+import { getServerWorkloadTelemetry } from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +29,7 @@ export async function GET(req: NextRequest) {
         health: `${origin}/api/health`,
         openapi: `${origin}/api/openapi.json`,
         presets: `${origin}/api/presets`,
+        jobs: `${origin}/api/jobs`,
         exportProject: `${origin}/api/export-full-project`,
       },
       captureAndTasks: {
@@ -83,11 +88,23 @@ export async function GET(req: NextRequest) {
     },
     capabilities: {
       sharpNative: true,
+      sharpBoundedConcurrency: true,
+      playwrightPool: true,
+      streamingZipArchives: true,
+      workerThreadGifEncoder: true,
+      persistentPythonWorker: true,
+      backgroundJobQueue: true,
       animatedGifEncoder: true,
       archiveZip: true,
       smbClient: true,
       geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
       gemmaServerUrlConfigured: Boolean((process.env.GEMMA_SERVER_URL || '').trim()),
+    },
+    workload: getServerWorkloadTelemetry(),
+    workers: {
+      playwrightPool: getPlaywrightBrowserPool().getStats(),
+      pythonWorker: getPythonClassifierWorker().getStats(),
+      backgroundJobs: getBackgroundJobQueue().getStats(),
     },
     limits: {
       maxProcessImageBytes: MAX_PROCESS_IMAGE_BYTES,

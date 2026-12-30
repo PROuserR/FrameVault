@@ -58,6 +58,7 @@ import {
   BatchExportPresetsEventDetail,
   getActiveExportPreset,
 } from '@/utils/editor/batchExportPresets';
+import { releaseCanvasBackingStore } from '@/utils/media/mediaMemoryManager';
 import { ARTISTIC_SAMPLE_COLLECTION } from '@/utils/gallery/artisticGalleryAssets';
 import type { PhotoEditorFilterDraft } from '@/utils/core/creativeStudioPersistence';
 
@@ -200,6 +201,7 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const revokableUrlsRef = useRef<string[]>([]);
+  const batchAbortRef = useRef<AbortController | null>(null);
   const onClearSeededRef = useRef(onClearSeeded);
   const onItemsReadyRef = useRef(onItemsReady);
   const onDraftStateChangeRef = useRef(onDraftStateChange);
@@ -236,8 +238,14 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
   }, [items, activeId, inspectorTab, recipe, outputConfig, compareSplit, splitPercent]);
 
   useEffect(() => {
+    const revokableUrls = revokableUrlsRef.current;
+    const previewCanvas = previewCanvasRef.current;
     return () => {
-      for (const u of revokableUrlsRef.current) {
+      batchAbortRef.current?.abort();
+      batchAbortRef.current = null;
+      loadedImageRef.current = null;
+      releaseCanvasBackingStore(previewCanvas);
+      for (const u of revokableUrls) {
         try {
           URL.revokeObjectURL(u);
         } catch {
@@ -692,6 +700,9 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
 
   const handleBatchExportZip = async () => {
     if (selectedItems.length === 0 || isExporting) return;
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
     setIsExporting(true);
     setErrorMsg(null);
 
@@ -701,6 +712,7 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
       let count = 0;
 
       for (let i = 0; i < selectedItems.length; i++) {
+        if (controller.signal.aborted) break;
         const it = selectedItems[i];
         setExportProgress(`Filtering ${i + 1} / ${selectedItems.length}: ${it.filename}`);
 
@@ -721,6 +733,7 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
           itemRecipe,
           outputConfig
         );
+        if (controller.signal.aborted) break;
 
         let name = buildOutputFilename(
           it.filename,
@@ -743,8 +756,10 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
         count++;
       }
 
+      if (controller.signal.aborted) return;
       setExportProgress('Packaging ZIP...');
       const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      if (controller.signal.aborted) return;
       triggerBlobDownload(blob, `filtered_studio_${Date.now()}.zip`);
       const msg = `Exported ${count} filtered image${count === 1 ? '' : 's'} to ZIP!`;
       if (onNotify) {
@@ -753,8 +768,13 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
         setStatusMsg(msg);
       }
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Batch ZIP export failed.');
+      if (!controller.signal.aborted) {
+        setErrorMsg(err instanceof Error ? err.message : 'Batch ZIP export failed.');
+      }
     } finally {
+      if (batchAbortRef.current === controller) {
+        batchAbortRef.current = null;
+      }
       setIsExporting(false);
       setExportProgress(null);
     }

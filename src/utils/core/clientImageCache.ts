@@ -5,6 +5,7 @@
  * Strictly preserves original untouched lossless bytes.
  */
 import { hasTruncatedContentLength, validateImageBlob } from '@/utils/scraper/downloadIntegrity';
+import { releaseCanvasBackingStore } from '@/utils/media/mediaMemoryManager';
 
 const BLOB_CACHE_MAX_ENTRIES = 80;
 const BLOB_CACHE_MAX_BYTES = 120 * 1024 * 1024; // 120 MB
@@ -453,13 +454,17 @@ export async function tryCaptureBrowserPreviewDataUrl(params: {
     const targetW = Math.max(1, Math.round(srcW * scale));
     const targetH = Math.max(1, Math.round(srcH * scale));
     const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return undefined;
-    ctx.drawImage(source, 0, 0, targetW, targetH);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
-    return dataUrl.startsWith('data:image/jpeg') ? dataUrl : undefined;
+    try {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return undefined;
+      ctx.drawImage(source, 0, 0, targetW, targetH);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+      return dataUrl.startsWith('data:image/jpeg') ? dataUrl : undefined;
+    } finally {
+      releaseCanvasBackingStore(canvas);
+    }
   };
 
   if (cachedBlob && cachedBlob.size > 0) {

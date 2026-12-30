@@ -12,6 +12,7 @@ import {
   formatMediaDuration,
   getGalleryMediaKind,
 } from '@/utils/gallery/folderGalleryLogic';
+import { buildOptimizedThumbUrl } from '@/utils/gallery/mediaThumbUrl';
 import { formatBytesCompact } from '@/utils/editor/imageTransformLogic';
 import {
   isSameOriginOrLocalImageUrl,
@@ -19,6 +20,11 @@ import {
 } from '@/utils/core/clientImageCache';
 import { useVideoPosterPreview } from '@/utils/media/videoPreviewCache';
 import { computeScrubTimeFromRatio } from '@/utils/media/videoPreviewLogic';
+import {
+  getCachedThumbnailMeta,
+  requestLocalFolderThumbnail,
+} from '@/utils/gallery/folderThumbnailCache';
+import { pauseMediaElement } from '@/utils/media/mediaMemoryManager';
 import type { FaceScanResult } from '@/utils/scraper/scraperLogic';
 import type { VisualSearchMatch } from '@/utils/gallery/visualSearchLogic';
 
@@ -67,6 +73,11 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
 
     const [isNearViewport, setIsNearViewport] = useState<boolean>(cardIndex < 12);
     const [hasError, setHasError] = useState(false);
+    const [lazyThumbMeta, setLazyThumbMeta] = useState<{
+      thumbnailUrl?: string;
+      width: number;
+      height: number;
+    } | null>(null);
 
     // Muted hover preview & bottom scrub state (videos only)
     const [isHoverPreviewActive, setIsHoverPreviewActive] = useState<boolean>(false);
@@ -75,8 +86,15 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
     const [previewTime, setPreviewTime] = useState<number>(0);
     const [previewDuration, setPreviewDuration] = useState<number>(item.durationSec || 0);
 
+    const needsLazyLocalThumb =
+      !isVideo &&
+      !isAudio &&
+      !item.thumbnailUrl &&
+      !lazyThumbMeta?.thumbnailUrl &&
+      Boolean(item.previewUrl && item.previewUrl.startsWith('blob:'));
+
     useEffect(() => {
-      if (!isVideo || isNearViewport) return;
+      if ((!isVideo && !needsLazyLocalThumb) || isNearViewport) return;
       const el = cardRef.current;
       if (!el || typeof IntersectionObserver === 'undefined') {
         setIsNearViewport(true);
@@ -93,7 +111,39 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
       );
       observer.observe(el);
       return () => observer.disconnect();
-    }, [isVideo, isNearViewport]);
+    }, [isVideo, needsLazyLocalThumb, isNearViewport]);
+
+    useEffect(() => {
+      if (!needsLazyLocalThumb || !isNearViewport) return;
+      const signature = item.fileSignature || item.relativePath || item.id;
+      const cached = getCachedThumbnailMeta(signature);
+      if (cached && cached.width > 0 && cached.height > 0) {
+        setLazyThumbMeta({
+          thumbnailUrl: cached.thumbnailUrl,
+          width: cached.width,
+          height: cached.height,
+        });
+        return;
+      }
+      const controller = new AbortController();
+      void requestLocalFolderThumbnail({
+        itemId: item.id,
+        previewUrl: item.previewUrl,
+        filename: item.filename,
+        signature,
+        signal: controller.signal,
+      }).then((meta) => {
+        if (controller.signal.aborted) return;
+        if (meta.width > 0 || meta.thumbnailUrl) {
+          setLazyThumbMeta({
+            thumbnailUrl: meta.thumbnailUrl,
+            width: meta.width,
+            height: meta.height,
+          });
+        }
+      });
+      return () => controller.abort();
+    }, [needsLazyLocalThumb, isNearViewport, item.id, item.previewUrl, item.filename, item.fileSignature, item.relativePath]);
 
     const { entry: videoPoster } = useVideoPosterPreview(
       isVideo ? item.previewUrl : undefined,
@@ -101,47 +151,62 @@ export const FolderGalleryCard = React.memo<FolderGalleryCardProps>(
       isVideo && isNearViewport
     );
 
-    const displaySrc =
-      item.thumbnailUrl || (isVideo ? videoPoster?.thumbnailUrl || '' : !isAudio ? item.previewUrl : '');
+    const rawDisplaySrc =
+      item.thumbnailUrl ||
+      lazyThumbMeta?.thumbnailUrl ||
+      (isVideo ? videoPoster?.thumbnailUrl || '' : !isAudio ? item.previewUrl : '');
+    const displaySrc = isVideo
+      ? rawDisplaySrc
+      : buildOptimizedThumbUrl(rawDisplaySrc, {
+          width: 480,
+          format: 'auto',
+          filenameHint: item.filename,
+        });
     const effectiveDuration =
       item.durationSec && item.durationSec > 0
         ? item.durationSec
         : videoPoster?.durationSec && videoPoster.durationSec > 0
           ? videoPoster.durationSec
           : previewDuration;
-    const effectiveWidth = item.width > 0 ? item.width : videoPoster?.width || 0;
-    const effectiveHeight = item.height > 0 ? item.height : videoPoster?.height || 0;
+    const effectiveWidth =
+      item.width > 0 ? item.width : lazyThumbMeta?.width || videoPoster?.width || 0;
+    const effectiveHeight =
+      item.height > 0 ? item.height : lazyThumbMeta?.height || videoPoster?.height || 0;
 
     useEffect(() => {
       setHasError(false);
     }, [displaySrc]);
-
-    useEffect(() => {
-      return () => {
-        if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-      };
-    }, []);
 
     const stopHoverPreview = useCallback(() => {
       if (hoverTimerRef.current) {
         clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = null;
       }
-      const v = previewVideoRef.current;
-      if (v) {
-        try {
-          v.pause();
-          v.removeAttribute('src');
-          v.load();
-        } catch {
-          // ignore
-        }
-      }
+      pauseMediaElement(previewVideoRef.current, true);
       setIsHoverPreviewActive(false);
       setIsPreviewPlaying(false);
       setIsScrubbing(false);
       setPreviewTime(0);
     }, []);
+
+    useEffect(() => {
+      const videoEl = previewVideoRef.current;
+      return () => {
+        if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+        pauseMediaElement(videoEl, true);
+      };
+    }, []);
+
+    useEffect(() => {
+      if (!isHoverPreviewActive || typeof document === 'undefined') return;
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === 'hidden') {
+          stopHoverPreview();
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }, [isHoverPreviewActive, stopHoverPreview]);
 
     const handleCardPointerEnter = (e: React.PointerEvent<HTMLDivElement>) => {
       if (!isVideo || e.pointerType !== 'mouse') return;

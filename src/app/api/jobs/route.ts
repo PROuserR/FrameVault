@@ -5,6 +5,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getBackgroundJobQueue, JobQueueError } from '@/server/jobQueue';
+import { getPlaywrightBrowserPool } from '@/server/playwrightPool';
+import { getPythonClassifierWorker } from '@/server/pythonClassifierWorker';
+import { getServerWorkloadTelemetry } from '@/server/workloadGovernor';
 import type { BackgroundJobKind } from '@/utils/core/backgroundJobTypes';
 
 export const runtime = 'nodejs';
@@ -15,6 +18,11 @@ export async function GET() {
   return NextResponse.json({
     jobs: queue.listJobs(),
     stats: queue.getStats(),
+    workload: getServerWorkloadTelemetry(),
+    workers: {
+      playwrightPool: getPlaywrightBrowserPool().getStats(),
+      pythonWorker: getPythonClassifierWorker().getStats(),
+    },
   });
 }
 

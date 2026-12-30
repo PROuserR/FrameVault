@@ -6,6 +6,10 @@ import {
   fetchDetailPageHtmlSmart,
 } from '@/server/fetchHelpers';
 import { resolveVirtualPresetHtml } from '@/server/galleryScraperService';
+import {
+  toWorkloadOverloadResponse,
+  withWorkloadLimit,
+} from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,10 +32,15 @@ export async function POST(req: NextRequest) {
     }
     const subResp = virtualMatch
       ? { ok: true, status: 200, statusText: 'OK', url: virtualMatch.url, html: virtualMatch.html }
-      : await fetchDetailPageHtmlSmart(linkedPageUrl, {
-          relayUrl,
-          timeoutMs: 12000,
-        });
+      : await withWorkloadLimit(
+          'scrape',
+          () =>
+            fetchDetailPageHtmlSmart(linkedPageUrl, {
+              relayUrl,
+              timeoutMs: 12000,
+            }),
+          { signal: req.signal }
+        );
 
     if (!subResp.ok) {
       return NextResponse.json(
@@ -61,6 +70,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(resolved);
   } catch (err: any) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     return NextResponse.json(
       { error: `Deep resolve failed: ${err?.message || 'Unknown error'}` },
       { status: 500 }

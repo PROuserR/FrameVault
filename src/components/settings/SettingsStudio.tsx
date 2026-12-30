@@ -5,25 +5,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SqliteBackupSection } from '@/components/settings/SqliteBackupSection';
 import {
-  AlertCircle,
   BookmarkCheck,
   Check,
-  CheckCircle2,
-  Cloud,
   Download,
   Eye,
   EyeOff,
   HardDrive,
   ImagePlus,
-  Loader2,
   Moon,
   Palette,
   Pencil,
   Plus,
-  RefreshCw,
   RotateCcw,
   Search,
   Server,
@@ -48,38 +43,45 @@ import {
   resolveEffectiveStudioTheme,
 } from '@/utils/settings/studioThemes';
 import {
-  CUSTOM_LLM_SETTINGS_EVENT,
   CustomLlmSettings,
   DEFAULT_CUSTOM_LLM_SETTINGS,
-  loadCustomLlmSettings,
-  saveCustomLlmSettings,
 } from '@/utils/assistant/customLlmConfig';
 import {
+  DEFAULT_IMAGE_GEN_SETTINGS,
   DEFAULT_ONLINE_GEMINI_IMAGE_MODEL,
+  DEFAULT_SAMPLERS_BY_BACKEND,
+  DEFAULT_SCHEDULERS_BY_BACKEND,
   DiscoveredImageGenModel,
-  GEMINI_REST_SUB_PROTOCOLS,
-  GeminiImageSize,
   IMAGE_GEN_BACKEND_PRESETS,
-  IMAGE_GEN_STUDIO_TABS,
   ImageGenBackendType,
   ImageGenEndpointSettings,
-  ImageGenTransportMode,
-  LOCAL_IMAGE_GEN_SETTINGS_EVENT,
   ONLINE_GEMINI_IMAGE_MODELS,
   getDefaultBaseUrlForBackend,
-  getImageGenStudioTabForBackend,
   isOnlineImageGenBackend,
   loadImageGenSettings,
   normalizeImageGenBaseUrl,
-  resolveBackendForStudioTab,
-  saveImageGenSettings,
+  resolveImageGenTransport,
+  sanitizeCustomEndpointPath,
 } from '@/utils/image-gen/localImageGenConfig';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 import {
-  COMFY_PIPELINE_OPTIONS,
+  type ComfyAutoBindOptions,
   ComfyPipelinePreset,
+  type ComfyServerCapabilities,
+  DEFAULT_COMFY_AUTO_BIND,
   detectComfyPipelineFromModel,
+  inspectComfyWorkflow,
+  loadCachedComfyCapabilities,
+  loadSavedComfyWorkflows,
+  pickBestClipForPipeline,
+  pickBestVaeForPipeline,
+  type SavedComfyWorkflowPreset,
 } from '@/utils/image-gen/comfyWorkflowUtils';
 import { discoverImageGenModels } from '@/utils/image-gen/localImageGenClient';
+import {
+  QUICK_LOCAL_MODEL_SUGGESTIONS,
+  resolveRecommendedModelSettings,
+} from '@/utils/image-gen/imageGenModelPresets';
 import {
   BATCH_EXPORT_PRESETS_EVENT,
   BatchExportPreset,
@@ -94,12 +96,7 @@ import {
   upsertBatchExportPreset,
 } from '@/utils/editor/batchExportPresets';
 import type { OutputFormat, ResizeFit, ResizeMode } from '@/utils/editor/imageTransformLogic';
-import {
-  IMAGE_GEN_UI_MODE_EVENT,
-  ImageGenUiMode,
-  readImageGenUiMode,
-  writeImageGenUiMode,
-} from '@/utils/image-gen/imageGenUxLogic';
+import type { ImageGenUiMode } from '@/utils/image-gen/imageGenUxLogic';
 import {
   ResetSettingsScope,
   SETTINGS_SECTIONS,
@@ -119,6 +116,7 @@ import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 import { LlmProviderPanel } from '@/components/assistant/LlmProviderPanel';
 import { LocalAccountCard } from '@/components/settings/LocalAccountCard';
 import { SettingsExportPresetsSection, emptyExportDraft, type ExportPresetDraft } from '@/components/settings/SettingsExportPresetsSection';
+import { EngineConnectorPanel } from '@/components/image-gen/EngineConnectorPanel';
 import type { WorkspaceTabId } from '@/components/layout/Header';
 
 interface SettingsStudioProps {
@@ -139,6 +137,7 @@ interface SettingsStudioProps {
   isExportingZip: boolean;
   onSelectTab: (tab: WorkspaceTabId) => void;
   onOpenSetupWizard?: () => void;
+  onOpenSetupDocs?: () => void;
   requestedSectionTarget?: {
     id: 'settings-section-account' | 'settings-section-backup';
     nonce: number;
@@ -201,35 +200,6 @@ const ACCENT_SWATCH_CLASSES: Record<Exclude<StudioAccentId, 'preset'>, string> =
   violet: 'bg-[#7C3AED]',
 };
 
-const QUICK_MODEL_PRESETS_BY_BACKEND: Record<
-  ImageGenBackendType,
-  Array<{ id: string; label: string }>
-> = {
-  gemini: [],
-  comfyui: [
-    { id: 'qwen_image_2.1_turbo.safetensors', label: 'Qwen Image 2.1 Turbo' },
-    { id: 'flux1-dev.safetensors', label: 'Flux.1 Dev' },
-    { id: 'sd_xl_base_1.0.safetensors', label: 'SDXL Base 1.0' },
-  ],
-  'custom-rest': [
-    { id: 'qwen-image-2.1-turbo', label: 'Qwen Image 2.1 Turbo' },
-    { id: 'moss-image', label: 'MOSS Image' },
-  ],
-  'openai-images': [
-    { id: 'qwen-image-2.1-turbo', label: 'Qwen Image 2.1 Turbo' },
-    { id: 'moss-image', label: 'MOSS Image' },
-    { id: 'gpt-image-1', label: 'GPT Image 1' },
-  ],
-  a1111: [
-    { id: 'sd_xl_base_1.0.safetensors', label: 'SDXL Base 1.0' },
-    { id: 'juggernautXL_v9.safetensors', label: 'Juggernaut XL' },
-  ],
-};
-
-function getQuickModelPresetsForBackend(backend: ImageGenBackendType) {
-  return QUICK_MODEL_PRESETS_BY_BACKEND[backend] || [];
-}
-
 
 export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   themeConfig,
@@ -249,26 +219,47 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   isExportingZip,
   onSelectTab,
   onOpenSetupWizard,
+  onOpenSetupDocs,
   requestedSectionTarget,
   onNotify,
 }) => {
   const [sectionFilter, setSectionFilter] = useState<SettingsFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // LLM & Image Gen endpoint states synced globally via CustomEvents
-  const [llmSettings, setLlmSettings] = useState<CustomLlmSettings>(() =>
-    loadCustomLlmSettings()
-  );
-  const [imgSettings, setImgSettings] = useState<ImageGenEndpointSettings>(() =>
-    loadImageGenSettings()
-  );
+  // LLM & Image Gen endpoint states shared globally via useAiSettingsStore
+  const llmSettings = useAiSettingsStore((s) => s.customLlmSettings);
+  const imgSettings = useAiSettingsStore((s) => s.imageGenSettings);
+  const imageGenUiMode = useAiSettingsStore((s) => s.imageGenUiMode);
+  const comfyCapabilities = useAiSettingsStore((s) => s.comfyCapabilities);
+  const settingsRevision = useAiSettingsStore((s) => s.settingsRevision);
+  const setComfyCapabilities = useCallback((caps: ComfyServerCapabilities | null) => {
+    useAiSettingsStore.getState().setComfyCapabilities(caps);
+  }, []);
   const [imgModels, setImgModels] = useState<DiscoveredImageGenModel[]>([]);
   const [imgTesting, setImgTesting] = useState(false);
   const [imgOnlineConfigured, setImgOnlineConfigured] = useState<boolean | null>(null);
-  const [imgStatus, setImgStatus] = useState<{
-    type: 'idle' | 'ok' | 'error';
-    text: string;
-  }>({ type: 'idle', text: '' });
+  const [imgConnectionState, setImgConnectionState] = useState<{
+    status: 'idle' | 'ok' | 'error';
+    message: string;
+  }>({ status: 'idle', message: '' });
+  const [isConnectorOpen, setIsConnectorOpen] = useState(true);
+  const [showComfyWorkflowEditor, setShowComfyWorkflowEditor] = useState(false);
+  const [availableSamplers, setAvailableSamplers] = useState<string[]>(() =>
+    DEFAULT_SAMPLERS_BY_BACKEND[loadImageGenSettings().backend]
+  );
+  const [availableSchedulers, setAvailableSchedulers] = useState<string[]>(() => {
+    const initial = loadImageGenSettings();
+    const cached =
+      initial.backend === 'comfyui' ? loadCachedComfyCapabilities(initial.baseUrl) : null;
+    return cached?.schedulers?.length
+      ? cached.schedulers
+      : DEFAULT_SCHEDULERS_BY_BACKEND[initial.backend];
+  });
+  const [savedWorkflows, setSavedWorkflows] = useState<SavedComfyWorkflowPreset[]>(() =>
+    loadSavedComfyWorkflows()
+  );
+  const [workflowSaveName, setWorkflowSaveName] = useState('');
+  const workflowFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Export Presets synced globally
   const [exportPresets, setExportPresets] = useState<BatchExportPreset[]>(() =>
@@ -280,11 +271,6 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   const [isEditingPreset, setIsEditingPreset] = useState(false);
   const [presetDraft, setPresetDraft] = useState<ExportPresetDraft>(() => emptyExportDraft());
   const [presetError, setPresetError] = useState<string | null>(null);
-
-  // Image Gen UI Mode preference
-  const [imageGenUiMode, setImageGenUiMode] = useState<ImageGenUiMode>(() =>
-    typeof window !== 'undefined' ? readImageGenUiMode(window.localStorage) : 'simple'
-  );
 
   // Sensitive session cookie reveal + Reset all confirmation + storage ticker
   const [showIgCookie, setShowIgCookie] = useState(false);
@@ -306,23 +292,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     return getStorageFootprintSummary(
       typeof window !== 'undefined' ? window.localStorage : null
     );
-  }, [storageVersion]);
+  }, [storageVersion, settingsRevision]);
 
   useEffect(() => {
-    const onLlmChanged = (e: Event) => {
-      const detail = (e as CustomEvent<CustomLlmSettings>).detail;
-      if (detail) {
-        setLlmSettings(detail);
-        setStorageVersion((v) => v + 1);
-      }
-    };
-    const onImgChanged = (e: Event) => {
-      const detail = (e as CustomEvent<ImageGenEndpointSettings>).detail;
-      if (detail) {
-        setImgSettings(detail);
-        setStorageVersion((v) => v + 1);
-      }
-    };
     const onPresetsChanged = (e: Event) => {
       const detail = (e as CustomEvent<BatchExportPresetsEventDetail>).detail;
       if (detail) {
@@ -331,22 +303,9 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         setStorageVersion((v) => v + 1);
       }
     };
-    const onUiModeChanged = (e: Event) => {
-      const detail = (e as CustomEvent<ImageGenUiMode>).detail;
-      if (detail === 'simple' || detail === 'pro') {
-        setImageGenUiMode(detail);
-        setStorageVersion((v) => v + 1);
-      }
-    };
-    window.addEventListener(CUSTOM_LLM_SETTINGS_EVENT, onLlmChanged);
-    window.addEventListener(LOCAL_IMAGE_GEN_SETTINGS_EVENT, onImgChanged);
     window.addEventListener(BATCH_EXPORT_PRESETS_EVENT, onPresetsChanged);
-    window.addEventListener(IMAGE_GEN_UI_MODE_EVENT, onUiModeChanged);
     return () => {
-      window.removeEventListener(CUSTOM_LLM_SETTINGS_EVENT, onLlmChanged);
-      window.removeEventListener(LOCAL_IMAGE_GEN_SETTINGS_EVENT, onImgChanged);
       window.removeEventListener(BATCH_EXPORT_PRESETS_EVENT, onPresetsChanged);
-      window.removeEventListener(IMAGE_GEN_UI_MODE_EVENT, onUiModeChanged);
     };
   }, []);
 
@@ -383,68 +342,242 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
   }, [imgSettings]);
 
   const handleUpdateLlm = useCallback((next: CustomLlmSettings) => {
-    const saved = saveCustomLlmSettings(next);
-    setLlmSettings(saved);
-    setStorageVersion((v) => v + 1);
+    useAiSettingsStore.getState().setCustomLlmSettings(next);
   }, []);
 
   const handleUpdateImg = useCallback((next: ImageGenEndpointSettings) => {
-    const saved = saveImageGenSettings(next);
-    setImgSettings(saved);
-    setStorageVersion((v) => v + 1);
+    useAiSettingsStore.getState().setImageGenSettings(next);
   }, []);
 
   const handleImgBackendSwitch = (backend: ImageGenBackendType) => {
-    setImgStatus({ type: 'idle', text: '' });
-    setImgModels([]);
-    const quick = getQuickModelPresetsForBackend(backend)[0];
-    const suggested = IMAGE_GEN_BACKEND_PRESETS.find((p) => p.backend === backend)?.suggestedModel;
+    const preset = IMAGE_GEN_BACKEND_PRESETS.find((p) => p.backend === backend);
+    const defaultUrl = getDefaultBaseUrlForBackend(backend);
+    const prevWasDefault = IMAGE_GEN_BACKEND_PRESETS.some(
+      (p) => normalizeImageGenBaseUrl(p.baseUrl, p.backend) === imgSettings.baseUrl
+    );
+
     const nextSettings: ImageGenEndpointSettings = {
       ...imgSettings,
       backend,
-      baseUrl: getDefaultBaseUrlForBackend(backend),
-      customEndpointPath: backend === 'custom-rest' ? '/generate' : imgSettings.customEndpointPath || '/generate',
+      baseUrl:
+        backend === 'gemini'
+          ? ''
+          : prevWasDefault || !imgSettings.baseUrl
+            ? defaultUrl
+            : imgSettings.baseUrl,
+      customEndpointPath:
+        preset?.customEndpointPath || imgSettings.customEndpointPath || '/generate',
       model:
-        quick?.id ||
-        suggested ||
-        (backend === 'gemini' ? DEFAULT_ONLINE_GEMINI_IMAGE_MODEL : ''),
+        backend === 'gemini'
+          ? ONLINE_GEMINI_IMAGE_MODELS.some((m) => m.id === imgSettings.model)
+            ? imgSettings.model
+            : DEFAULT_ONLINE_GEMINI_IMAGE_MODEL
+          : preset?.suggestedModel ?? imgSettings.model,
+      geminiImageSize: imgSettings.geminiImageSize || '1K',
     };
+
+    setImgConnectionState({ status: 'idle', message: '' });
+    setImgModels([]);
+    setAvailableSamplers(DEFAULT_SAMPLERS_BY_BACKEND[backend]);
+    setAvailableSchedulers(DEFAULT_SCHEDULERS_BY_BACKEND[backend]);
+    if (backend === 'comfyui') {
+      setComfyCapabilities(loadCachedComfyCapabilities(nextSettings.baseUrl));
+    } else {
+      setComfyCapabilities(null);
+    }
     handleUpdateImg(nextSettings);
+    if (backend === 'gemini') {
+      setImgOnlineConfigured(null);
+      void discoverImageGenModels(nextSettings).then((res) => {
+        setImgOnlineConfigured(res.ok);
+      });
+    }
   };
+
+  const applyImgModelSelectionWithAutoTuning = useCallback(
+    (nextModel: string) => {
+      const provisionalProfile = resolveRecommendedModelSettings({
+        backend: imgSettings.backend,
+        model: nextModel,
+        comfyPipeline: imgSettings.comfyPipeline,
+        availableSamplers,
+        availableSchedulers,
+        comfyCapabilities,
+      });
+      let nextSettings: ImageGenEndpointSettings = {
+        ...imgSettings,
+        model: nextModel,
+      };
+      if (
+        imgSettings.backend === 'comfyui' &&
+        imgSettings.comfyPipeline !== 'custom-json' &&
+        provisionalProfile.isExplicitMatch &&
+        provisionalProfile.comfyPipeline
+      ) {
+        const pipe = provisionalProfile.comfyPipeline;
+        nextSettings = {
+          ...nextSettings,
+          comfyPipeline: imgSettings.comfyPipeline === 'auto' ? 'auto' : pipe,
+          ...(comfyCapabilities && (pipe === 'qwen-image' || pipe === 'flux-unet')
+            ? {
+                comfyClipModel: pickBestClipForPipeline(
+                  pipe,
+                  comfyCapabilities.clipModels,
+                  imgSettings.comfyClipModel
+                ),
+                comfyVaeModel: pickBestVaeForPipeline(
+                  pipe,
+                  comfyCapabilities.vaeModels,
+                  imgSettings.comfyVaeModel
+                ),
+              }
+            : {}),
+        };
+      }
+      handleUpdateImg(nextSettings);
+    },
+    [imgSettings, availableSamplers, availableSchedulers, comfyCapabilities, handleUpdateImg]
+  );
+
+  const handleApplyRecommendedImgSettings = useCallback(
+    (
+      nextSettings: ImageGenEndpointSettings,
+      samplers: string[],
+      caps: ComfyServerCapabilities | null,
+      schedulers: string[]
+    ) => {
+      setAvailableSamplers(samplers);
+      setAvailableSchedulers(schedulers);
+      if (caps !== undefined) setComfyCapabilities(caps);
+      handleUpdateImg(nextSettings);
+    },
+    [handleUpdateImg]
+  );
 
   const handleTestImgEngine = async () => {
     if (imgTesting || imgSettings.backend === 'gemini') return;
     setImgTesting(true);
-    setImgStatus({ type: 'idle', text: '' });
-    const normalized: ImageGenEndpointSettings = {
+    setImgConnectionState({ status: 'idle', message: '' });
+
+    const normalizedUrl = normalizeImageGenBaseUrl(imgSettings.baseUrl, imgSettings.backend);
+    const normalizedSettings: ImageGenEndpointSettings = {
       ...imgSettings,
-      baseUrl: normalizeImageGenBaseUrl(imgSettings.baseUrl, imgSettings.backend),
+      baseUrl: normalizedUrl,
+      customEndpointPath:
+        imgSettings.backend === 'custom-rest'
+          ? sanitizeCustomEndpointPath(imgSettings.customEndpointPath)
+          : imgSettings.customEndpointPath,
     };
-    handleUpdateImg(normalized);
-    const res = await discoverImageGenModels(normalized);
+    handleUpdateImg(normalizedSettings);
+
+    const res = await discoverImageGenModels(normalizedSettings);
     setImgTesting(false);
+
     if (!res.ok) {
-      setImgStatus({ type: 'error', text: res.error || 'Unable to connect to image generation endpoint.' });
+      setImgConnectionState({
+        status: 'error',
+        message: res.error || 'Could not reach the image generation endpoint.',
+      });
       return;
     }
+
     setImgModels(res.models);
-    if (res.models[0]?.id && !res.models.some((m) => m.id === normalized.model)) {
-      handleUpdateImg({ ...normalized, model: res.models[0].id });
+    if (res.comfyCapabilities) {
+      setComfyCapabilities(res.comfyCapabilities);
     }
-    const text =
-      res.models.length > 0
-        ? `${res.models.length} model${res.models.length === 1 ? '' : 's'} discovered`
-        : 'Endpoint reachable';
-    setImgStatus({ type: 'ok', text });
-    onNotify?.(`Image engine updated (${text})`);
+    if (res.samplers.length > 0) {
+      setAvailableSamplers(res.samplers);
+    }
+    if (res.schedulers && res.schedulers.length > 0) {
+      setAvailableSchedulers(res.schedulers);
+    }
+
+    const firstModelId = res.models[0]?.id;
+    const nextModel =
+      firstModelId &&
+      (!normalizedSettings.model.trim() ||
+        !res.models.some((m) => m.id === normalizedSettings.model))
+        ? firstModelId
+        : normalizedSettings.model;
+
+    let finalSettings = normalizedSettings;
+    if (imgSettings.backend === 'comfyui' && res.comfyCapabilities) {
+      const caps = res.comfyCapabilities;
+      const effectivePipe =
+        normalizedSettings.comfyPipeline === 'qwen-image' ||
+        normalizedSettings.comfyPipeline === 'flux-unet' ||
+        normalizedSettings.comfyPipeline === 'checkpoint'
+          ? normalizedSettings.comfyPipeline
+          : detectComfyPipelineFromModel(nextModel, caps);
+      finalSettings = {
+        ...normalizedSettings,
+        model: nextModel,
+        comfyClipModel:
+          effectivePipe === 'qwen-image' || effectivePipe === 'flux-unet'
+            ? pickBestClipForPipeline(effectivePipe, caps.clipModels, normalizedSettings.comfyClipModel)
+            : normalizedSettings.comfyClipModel,
+        comfyVaeModel:
+          effectivePipe === 'qwen-image' || effectivePipe === 'flux-unet'
+            ? pickBestVaeForPipeline(effectivePipe, caps.vaeModels, normalizedSettings.comfyVaeModel)
+            : normalizedSettings.comfyVaeModel,
+      };
+      handleUpdateImg(finalSettings);
+    } else if (nextModel !== normalizedSettings.model) {
+      finalSettings = { ...normalizedSettings, model: nextModel };
+      handleUpdateImg(finalSettings);
+    }
+
+    const viaLabel =
+      res.resolvedTransport === 'browser-direct' ? 'Browser Direct (Offline)' : 'Server Proxy';
+    const capBits: string[] = [];
+    if (res.models.length > 0) {
+      capBits.push(`${res.models.length} model${res.models.length === 1 ? '' : 's'}`);
+    }
+    if (res.comfyCapabilities?.qwenEditNode) {
+      capBits.push('Qwen Edit Ready');
+    }
+    const msg =
+      capBits.length > 0
+        ? `Connected via ${viaLabel} · ${capBits.join(' · ')}`
+        : `Connected via ${viaLabel} · Ready`;
+
+    setImgConnectionState({ status: 'ok', message: msg });
+    onNotify?.(msg);
+  };
+
+  const handleResetImgEngineDefaults = () => {
+    setImgModels([]);
+    setComfyCapabilities(null);
+    setImgConnectionState({ status: 'idle', message: '' });
+    setAvailableSamplers(DEFAULT_SAMPLERS_BY_BACKEND[DEFAULT_IMAGE_GEN_SETTINGS.backend]);
+    setAvailableSchedulers(DEFAULT_SCHEDULERS_BY_BACKEND[DEFAULT_IMAGE_GEN_SETTINGS.backend]);
+    handleUpdateImg({ ...DEFAULT_IMAGE_GEN_SETTINGS });
+    onNotify?.('Reset AI Image Studio endpoint to defaults.');
+  };
+
+  const handleWorkflowFileUpload = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      const check = inspectComfyWorkflow(text);
+      if (!check.valid) {
+        onNotify?.(check.error || 'Invalid ComfyUI API workflow JSON file.');
+        return;
+      }
+      handleUpdateImg({
+        ...imgSettings,
+        backend: 'comfyui',
+        comfyPipeline: 'custom-json',
+        comfyWorkflowTemplate: text,
+      });
+      setShowComfyWorkflowEditor(true);
+      onNotify?.(`Imported ComfyUI workflow "${file.name}" (${check.nodeCount} nodes).`);
+    };
+    reader.readAsText(file);
   };
 
   const handleSelectImageGenUiMode = (mode: ImageGenUiMode) => {
-    setImageGenUiMode(mode);
-    if (typeof window !== 'undefined' && window.localStorage) {
-      writeImageGenUiMode(window.localStorage, mode);
-    }
-    setStorageVersion((v) => v + 1);
+    useAiSettingsStore.getState().setImageGenUiMode(mode);
     onNotify?.(
       mode === 'simple'
         ? 'AI Image Gen set to Prompt-Only mode.'
@@ -548,12 +681,17 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
       onChangeThemeConfig({ ...DEFAULT_STUDIO_THEME_CONFIG });
     }
     if (scope === 'ai' || scope === 'all') {
-      setLlmSettings({ ...DEFAULT_CUSTOM_LLM_SETTINGS });
+      const aiStore = useAiSettingsStore.getState();
+      aiStore.setCustomLlmSettings({ ...DEFAULT_CUSTOM_LLM_SETTINGS }, { persist: false });
+      aiStore.setImageGenSettings({ ...DEFAULT_IMAGE_GEN_SETTINGS }, { persist: false });
       setImgModels([]);
-      setImgStatus({ type: 'idle', text: '' });
+      setComfyCapabilities(null);
+      setImgConnectionState({ status: 'idle', message: '' });
+      setAvailableSamplers(DEFAULT_SAMPLERS_BY_BACKEND[DEFAULT_IMAGE_GEN_SETTINGS.backend]);
+      setAvailableSchedulers(DEFAULT_SCHEDULERS_BY_BACKEND[DEFAULT_IMAGE_GEN_SETTINGS.backend]);
     }
     if (scope === 'workspace' || scope === 'all') {
-      setImageGenUiMode('simple');
+      useAiSettingsStore.getState().setImageGenUiMode('simple', { persist: false });
       if (isSidebarCollapsed) onToggleSidebarCollapsed();
       if (!showCapturePreviews) onToggleCapturePreviews();
       onRelayUrlChange('');
@@ -581,12 +719,42 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
     onNotify?.(messages[scope]);
   };
 
-  const activeImgTab = getImageGenStudioTabForBackend(imgSettings.backend);
-  const quickImgModels = getQuickModelPresetsForBackend(imgSettings.backend);
+  const isOnlineImgBackend = isOnlineImageGenBackend(imgSettings.backend);
+  const activeOnlineImgModelLabel =
+    ONLINE_GEMINI_IMAGE_MODELS.find((m) => m.id === imgSettings.model)?.label ||
+    imgSettings.model ||
+    DEFAULT_ONLINE_GEMINI_IMAGE_MODEL;
+  const activeComfyPipeline: ComfyPipelinePreset = imgSettings.comfyPipeline || 'auto';
   const resolvedComfyPipe: ComfyPipelinePreset =
-    imgSettings.comfyPipeline && imgSettings.comfyPipeline !== 'auto'
-      ? imgSettings.comfyPipeline
-      : detectComfyPipelineFromModel(imgSettings.model);
+    activeComfyPipeline === 'qwen-image' ||
+    activeComfyPipeline === 'flux-unet' ||
+    activeComfyPipeline === 'checkpoint'
+      ? activeComfyPipeline
+      : activeComfyPipeline === 'custom-json'
+        ? 'custom-json'
+        : imgSettings.comfyWorkflowTemplate.trim()
+          ? 'custom-json'
+          : detectComfyPipelineFromModel(imgSettings.model, comfyCapabilities);
+  const imgWorkflowAnalysis =
+    imgSettings.backend === 'comfyui' && imgSettings.comfyWorkflowTemplate.trim()
+      ? inspectComfyWorkflow(imgSettings.comfyWorkflowTemplate)
+      : null;
+  const imgAutoBindConfig: ComfyAutoBindOptions = {
+    ...DEFAULT_COMFY_AUTO_BIND,
+    ...(imgSettings.comfyAutoBind || {}),
+  };
+  const activeImgModelProfile = resolveRecommendedModelSettings({
+    backend: imgSettings.backend,
+    model: imgSettings.model,
+    comfyPipeline: imgSettings.comfyPipeline,
+    availableSamplers,
+    availableSchedulers,
+    comfyCapabilities,
+  });
+  const quickImgModelPresets = QUICK_LOCAL_MODEL_SUGGESTIONS.filter((preset) =>
+    preset.backends.includes(imgSettings.backend)
+  );
+  const effectiveImgTransport = resolveImageGenTransport(imgSettings);
 
   return (
     <div className="space-y-6" data-testid="settings-studio-root">
@@ -1080,299 +1248,48 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
               </button>
             </div>
 
-            <div
-              role="tablist"
-              aria-label="Settings Image Generation Backend Tabs"
-              className="flex flex-wrap sm:flex-nowrap gap-1 p-1 rounded-xl bg-[#EEEEEC] dark:bg-[#09090B] border border-[var(--fv-border)]"
-            >
-              {IMAGE_GEN_STUDIO_TABS.map((tab) => {
-                const active = activeImgTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() =>
-                      handleImgBackendSwitch(resolveBackendForStudioTab(tab.id, imgSettings.backend))
-                    }
-                    className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-white shadow-xs'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {activeImgTab === 'gemini-rest' && (
-              <div
-                role="radiogroup"
-                aria-label="Settings Gemini or Custom REST Protocol"
-                className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)] max-w-md"
-              >
-                {GEMINI_REST_SUB_PROTOCOLS.map((proto) => {
-                  const selected = imgSettings.backend === proto.backend;
-                  return (
-                    <button
-                      key={proto.backend}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => handleImgBackendSwitch(proto.backend)}
-                      className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        selected
-                          ? 'bg-[#111113] text-white dark:bg-blue-600'
-                          : 'text-zinc-500 dark:text-zinc-400 hover:text-[#111113] dark:hover:text-white'
-                      }`}
-                    >
-                      {proto.shortLabel}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {imgSettings.backend === 'gemini' ? (
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-                <div className="md:col-span-6 space-y-1.5">
-                  <label
-                    htmlFor="settings-gemini-image-model"
-                    className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300"
-                  >
-                    Online Gemini Image Model
-                  </label>
-                  <select
-                    id="settings-gemini-image-model"
-                    value={
-                      ONLINE_GEMINI_IMAGE_MODELS.some((m) => m.id === imgSettings.model)
-                        ? imgSettings.model
-                        : DEFAULT_ONLINE_GEMINI_IMAGE_MODEL
-                    }
-                    onChange={(e) => handleUpdateImg({ ...imgSettings, model: e.target.value })}
-                    className="w-full h-9 px-3 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    {ONLINE_GEMINI_IMAGE_MODELS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="md:col-span-3 space-y-1.5">
-                  <span className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300">
-                    Output Scale
-                  </span>
-                  <div className="grid grid-cols-3 gap-1 h-9 p-1 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)]">
-                    {(['1K', '2K', '4K'] as GeminiImageSize[]).map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        onClick={() => handleUpdateImg({ ...imgSettings, geminiImageSize: sz })}
-                        className={`rounded-md text-xs font-mono font-semibold cursor-pointer ${
-                          (imgSettings.geminiImageSize || '1K') === sz
-                            ? 'bg-white dark:bg-[#27272F] text-blue-600 dark:text-blue-300 shadow-xs'
-                            : 'text-zinc-500 dark:text-zinc-400'
-                        }`}
-                      >
-                        {sz}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="md:col-span-12">
-                  <div className="px-3.5 py-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)] text-xs text-zinc-600 dark:text-zinc-300 flex items-center gap-2">
-                    <Cloud className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span>
-                      {imgOnlineConfigured === false
-                        ? 'Online Gemini Image requires a billing-enabled GEMINI_API_KEY in Settings > Secrets.'
-                        : 'Online Gemini Cloud image synthesis ready — no local GPU required.'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-3.5">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                  <div className={imgSettings.backend === 'custom-rest' ? 'md:col-span-4' : 'md:col-span-5'}>
-                    <label
-                      htmlFor="settings-img-base-url"
-                      className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1"
-                    >
-                      API Base URL
-                    </label>
-                    <input
-                      id="settings-img-base-url"
-                      type="url"
-                      value={imgSettings.baseUrl}
-                      onChange={(e) => {
-                        setImgStatus({ type: 'idle', text: '' });
-                        handleUpdateImg({ ...imgSettings, baseUrl: e.target.value });
-                      }}
-                      placeholder={getDefaultBaseUrlForBackend(imgSettings.backend)}
-                      className="w-full h-9 px-3 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                  </div>
-
-                  {imgSettings.backend === 'custom-rest' && (
-                    <div className="md:col-span-2">
-                      <label
-                        htmlFor="settings-img-custom-path"
-                        className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1"
-                      >
-                        Path
-                      </label>
-                      <input
-                        id="settings-img-custom-path"
-                        type="text"
-                        value={imgSettings.customEndpointPath}
-                        onChange={(e) =>
-                          handleUpdateImg({ ...imgSettings, customEndpointPath: e.target.value })
-                        }
-                        placeholder="/generate"
-                        className="w-full h-9 px-3 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                    </div>
-                  )}
-
-                  <div className={imgSettings.backend === 'custom-rest' ? 'md:col-span-3' : 'md:col-span-4'}>
-                    <label
-                      htmlFor="settings-img-model"
-                      className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1"
-                    >
-                      Model / Checkpoint
-                    </label>
-                    {imgModels.length > 0 ? (
-                      <select
-                        id="settings-img-model"
-                        value={
-                          imgModels.some((m) => m.id === imgSettings.model) ? imgSettings.model : ''
-                        }
-                        onChange={(e) => {
-                          if (e.target.value) handleUpdateImg({ ...imgSettings, model: e.target.value });
-                        }}
-                        className="w-full h-9 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      >
-                        {imgModels.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id="settings-img-model"
-                        type="text"
-                        value={imgSettings.model}
-                        onChange={(e) => handleUpdateImg({ ...imgSettings, model: e.target.value })}
-                        placeholder="qwen-image-2.1-turbo or checkpoint"
-                        className="w-full h-9 px-3 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)] font-mono text-xs text-[#111113] dark:text-[#F4F4F6] focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                    )}
-                  </div>
-
-                  <div className="md:col-span-3 flex items-end gap-2">
-                    <select
-                      aria-label="Image generation connection routing"
-                      value={imgSettings.transport}
-                      onChange={(e) =>
-                        handleUpdateImg({
-                          ...imgSettings,
-                          transport: e.target.value as ImageGenTransportMode,
-                        })
-                      }
-                      className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[var(--fv-border)] text-xs text-[#111113] dark:text-[#F4F4F6]"
-                    >
-                      <option value="auto">Auto</option>
-                      <option value="browser-direct">Direct</option>
-                      <option value="server-proxy">Proxy</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => void handleTestImgEngine()}
-                      disabled={imgTesting}
-                      className="h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
-                    >
-                      {imgTesting ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      )}
-                      <span>Connect</span>
-                    </button>
-                  </div>
-                </div>
-
-                {quickImgModels.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span className="text-zinc-500 dark:text-zinc-400">Quick models:</span>
-                    {quickImgModels.map((preset) => {
-                      const active = imgSettings.model.toLowerCase() === preset.id.toLowerCase();
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => handleUpdateImg({ ...imgSettings, model: preset.id })}
-                          className={`px-2 py-0.5 rounded-md border text-[11px] font-medium cursor-pointer ${
-                            active
-                              ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300 font-semibold'
-                              : 'border-[var(--fv-border)] bg-[#F6F6F4] dark:bg-[#09090B] text-zinc-600 dark:text-zinc-300 hover:border-blue-500/40'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {imgSettings.backend === 'comfyui' && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--fv-border)] text-xs">
-                    <span className="text-zinc-600 dark:text-zinc-300">
-                      ComfyUI Pipeline: <strong className="font-mono">{resolvedComfyPipe}</strong>
-                    </span>
-                    <div className="flex flex-wrap gap-1">
-                      {COMFY_PIPELINE_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleUpdateImg({ ...imgSettings, comfyPipeline: opt.id })}
-                          className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
-                            (imgSettings.comfyPipeline || 'auto') === opt.id
-                              ? 'bg-[#111113] dark:bg-blue-600 text-white'
-                              : 'bg-[#F6F6F4] dark:bg-[#09090B] text-zinc-600 dark:text-zinc-400 border border-[var(--fv-border)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {imgStatus.type !== 'idle' && (
-                  <div
-                    className={`flex items-center gap-1.5 text-xs ${
-                      imgStatus.type === 'ok'
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }`}
-                  >
-                    {imgStatus.type === 'ok' ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                    )}
-                    <span>{imgStatus.text}</span>
-                  </div>
-                )}
-              </div>
-            )}
+            <EngineConnectorPanel
+              settings={imgSettings}
+              isOnlineBackend={isOnlineImgBackend}
+              onlineConfigured={imgOnlineConfigured}
+              activeOnlineModelLabel={activeOnlineImgModelLabel}
+              activeModelProfile={activeImgModelProfile}
+              effectiveTransport={effectiveImgTransport}
+              steps={activeImgModelProfile.steps}
+              cfgScale={activeImgModelProfile.cfgScale}
+              uiMode={imageGenUiMode}
+              isConnectorOpen={isConnectorOpen}
+              setIsConnectorOpen={setIsConnectorOpen}
+              connectionState={imgConnectionState}
+              setConnectionState={setImgConnectionState}
+              isProbing={imgTesting}
+              discoveredModels={imgModels}
+              quickModelPresets={quickImgModelPresets}
+              availableSamplers={availableSamplers}
+              availableSchedulers={availableSchedulers}
+              comfyCapabilities={comfyCapabilities}
+              activeComfyPipeline={activeComfyPipeline}
+              resolvedComfyPipeline={resolvedComfyPipe}
+              showComfyWorkflowEditor={showComfyWorkflowEditor}
+              setShowComfyWorkflowEditor={setShowComfyWorkflowEditor}
+              workflowFileInputRef={workflowFileInputRef}
+              workflowAnalysis={imgWorkflowAnalysis}
+              autoBindConfig={imgAutoBindConfig}
+              workflowSaveName={workflowSaveName}
+              setWorkflowSaveName={setWorkflowSaveName}
+              savedWorkflows={savedWorkflows}
+              setSavedWorkflows={setSavedWorkflows}
+              onOpenSetupDocs={onOpenSetupDocs}
+              onNotify={onNotify}
+              handleToggleUiMode={handleSelectImageGenUiMode}
+              handleSelectBackend={handleImgBackendSwitch}
+              handleResetEndpointDefaults={handleResetImgEngineDefaults}
+              handleConnectAndLoadModels={handleTestImgEngine}
+              handleWorkflowFileUpload={handleWorkflowFileUpload}
+              updateSettings={handleUpdateImg}
+              applyModelSelectionWithAutoTuning={applyImgModelSelectionWithAutoTuning}
+              applyRecommendedSettings={handleApplyRecommendedImgSettings}
+            />
           </div>
         </section>
       )}

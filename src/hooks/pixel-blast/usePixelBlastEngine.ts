@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PixelBlastImageItem } from '@/utils/pixel-blast/pixelBlastAssets';
+import { releaseCanvasBackingStore } from '@/utils/media/mediaMemoryManager';
 import { pixelBlastAudio } from '@/utils/pixel-blast/pixelBlastAudio';
 import { pixelBlastMusic } from '@/utils/pixel-blast/pixelBlastMusic';
 import {
@@ -280,6 +281,14 @@ export function usePixelBlastEngine({
       cancelled = true;
     };
   }, [lastIncomingNonceRef]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    return () => {
+      loadedImageRef.current = null;
+      releaseCanvasBackingStore(canvas);
+    };
+  }, []);
 
   // Persist active Pixel Blast session (board, score, rival, settings, and active deck state) to SQLite
   useEffect(() => {

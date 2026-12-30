@@ -37,6 +37,7 @@ import {
   Undo2,
   Wand2,
 } from 'lucide-react';
+import { releaseCanvasBackingStore } from '@/utils/media/mediaMemoryManager';
 import {
   BRUSH_PALETTE_SWATCHES,
   BrushStroke,
@@ -241,8 +242,17 @@ export const ImageEditorStudio: React.FC<ImageEditorStudioProps> = ({
   }, [activeId, historyMap, items.length]);
 
   useEffect(() => {
+    const revokableUrls = revokableUrlsRef.current;
+    const displayCanvas = canvasRef.current;
+    const baseCache = baseImageCacheRef.current;
+    const overlayCache = overlayImageCacheRef.current;
     return () => {
-      for (const u of revokableUrlsRef.current) {
+      releaseCanvasBackingStore(displayCanvas);
+      releaseCanvasBackingStore(paintScratchRef.current);
+      paintScratchRef.current = null;
+      baseCache.clear();
+      overlayCache.clear();
+      for (const u of revokableUrls) {
         try {
           URL.revokeObjectURL(u);
         } catch {

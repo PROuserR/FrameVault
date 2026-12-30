@@ -1,11 +1,13 @@
 import JSZip from 'jszip';
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { addDirectoryToZip } from '@/server/scrapeRouteHelpers';
+import { streamZipObjectToWebStream } from '@/server/archiveBuilder';
+import { toWorkloadOverloadResponse } from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const zip = new JSZip();
     const excluded = new Set([
@@ -28,8 +30,11 @@ export async function GET() {
     const excludedRelPaths = new Set(['python/models', 'data']);
     addDirectoryToZip(process.cwd(), zip, excluded, excludedRelPaths);
 
-    const zipBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-    return new Response(new Uint8Array(zipBuf), {
+    const zipStream = await streamZipObjectToWebStream(zip, {
+      compression: 'DEFLATE',
+      signal: req.signal,
+    });
+    return new Response(zipStream, {
       status: 200,
       headers: {
         'Content-Type': 'application/zip',
@@ -39,6 +44,8 @@ export async function GET() {
       },
     });
   } catch (err: any) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     return NextResponse.json(
       { error: `Failed to package full codebase: ${err?.message || 'Unknown error'}` },
       { status: 500 }

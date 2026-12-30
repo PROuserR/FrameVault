@@ -17,6 +17,7 @@ import {
   deleteVirtualAlbum,
   type VirtualAlbum,
 } from '@/utils/core/workspaceSqliteClient';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 
 interface UseVirtualAlbumsOptions {
   source: 'local' | 'smb';
@@ -73,31 +74,22 @@ export function useVirtualAlbums({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cachedAlbums, skipInitialFetch]);
 
+  const pendingFocusFilter = useAiSettingsStore((s) => s.pendingGalleryFocusFilter);
+
   useEffect(() => {
-    const onFocusFilter = (event: Event) => {
-      const custom = event as CustomEvent<{
-        source?: 'local' | 'smb';
-        albumId?: string | null;
-        tag?: string | null;
-        query?: string;
-      }>;
-      const d = custom.detail;
-      if (!d) return;
-      if (d.source && d.source !== source) return;
-      if (d.albumId !== undefined) {
-        setActiveAlbumId(d.albumId || null);
-      }
-      onApplyFocusFilter?.({
-        albumId: d.albumId || null,
-        tag: d.tag || null,
-        query: d.query || '',
-      });
-    };
-    window.addEventListener('fv:gallery-focus-filter', onFocusFilter);
-    return () => {
-      window.removeEventListener('fv:gallery-focus-filter', onFocusFilter);
-    };
-  }, [source, onApplyFocusFilter]);
+    if (!pendingFocusFilter) return;
+    if (pendingFocusFilter.source && pendingFocusFilter.source !== source) return;
+    const consumed = useAiSettingsStore.getState().consumeGalleryFocusFilter(source);
+    if (!consumed) return;
+    if (consumed.albumId !== undefined) {
+      setActiveAlbumId(consumed.albumId || null);
+    }
+    onApplyFocusFilter?.({
+      albumId: consumed.albumId || null,
+      tag: consumed.tag || null,
+      query: consumed.query || '',
+    });
+  }, [pendingFocusFilter, source, onApplyFocusFilter]);
 
   const activeAlbum = useMemo(
     () => (activeAlbumId ? albums.find((a) => a.id === activeAlbumId) || null : null),

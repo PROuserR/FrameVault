@@ -14,6 +14,10 @@ import {
   computeScaledPreviewSize,
   isFrameLikelyBlank,
 } from '@/utils/media/videoPreviewLogic';
+import {
+  pauseMediaElement,
+  releaseCanvasBackingStore,
+} from '@/utils/media/mediaMemoryManager';
 
 export interface VideoPosterEntry {
   thumbnailUrl: string;
@@ -53,13 +57,7 @@ function notifySubscribers(url: string, entry: VideoPosterEntry | null) {
 }
 
 function cleanupVideoElement(video: HTMLVideoElement) {
-  try {
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
-  } catch {
-    // ignore cleanup errors
-  }
+  pauseMediaElement(video, true);
 }
 
 function captureVideoPosterFrame(url: string): Promise<VideoPosterEntry | null> {
@@ -106,9 +104,11 @@ function captureVideoPosterFrame(url: string): Promise<VideoPosterEntry | null> 
       const vh = video.videoHeight;
       if (!vw || !vh) return null;
 
+      let canvas: HTMLCanvasElement | null = null;
+      let sampleCanvas: HTMLCanvasElement | null = null;
       try {
         const size = computeScaledPreviewSize(vw, vh, VIDEO_POSTER_MAX_WIDTH);
-        const canvas = document.createElement('canvas');
+        canvas = document.createElement('canvas');
         canvas.width = size.width;
         canvas.height = size.height;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -117,7 +117,7 @@ function captureVideoPosterFrame(url: string): Promise<VideoPosterEntry | null> 
 
         let isBlank = false;
         try {
-          const sampleCanvas = document.createElement('canvas');
+          sampleCanvas = document.createElement('canvas');
           sampleCanvas.width = 24;
           sampleCanvas.height = 14;
           const sCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
@@ -135,6 +135,9 @@ function captureVideoPosterFrame(url: string): Promise<VideoPosterEntry | null> 
       } catch {
         // Canvas tainted by cross-origin headers or unsupported codec
         return null;
+      } finally {
+        releaseCanvasBackingStore(sampleCanvas);
+        releaseCanvasBackingStore(canvas);
       }
     };
 
@@ -245,6 +248,17 @@ export function requestVideoPoster(url: string) {
   pumpQueue();
 }
 
+export function cancelQueuedVideoPoster(url: string): boolean {
+  if (!url || !queuedSet.has(url)) return false;
+  queuedSet.delete(url);
+  const idx = queue.indexOf(url);
+  if (idx >= 0) {
+    queue.splice(idx, 1);
+    return true;
+  }
+  return false;
+}
+
 export function useVideoPosterPreview(
   previewUrl: string | undefined,
   existingThumbnailUrl: string | undefined,
@@ -300,6 +314,7 @@ export function useVideoPosterPreview(
       subs?.delete(handleResult);
       if (subs && subs.size === 0) {
         subscribers.delete(previewUrl);
+        cancelQueuedVideoPoster(previewUrl);
       }
     };
   }, [previewUrl, existingThumbnailUrl, enabled]);

@@ -19,6 +19,7 @@ import {
   IMAGE_CONVERTER_FORMATS,
 } from '@/utils/editor/imageConverterLogic';
 import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
+import { toWorkloadOverloadResponse } from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -143,6 +144,8 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err: unknown) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     if (err instanceof ImageProcessError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

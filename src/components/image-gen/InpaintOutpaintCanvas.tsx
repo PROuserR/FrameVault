@@ -44,6 +44,7 @@ import {
   type OutpaintPadding,
   type OutpaintSettings,
 } from '@/utils/image-gen/inpaintOutpaintLogic';
+import { releaseCanvasBackingStore } from '@/utils/media/mediaMemoryManager';
 
 export interface InpaintOutpaintCanvasHandle {
   undo: () => void;
@@ -185,24 +186,28 @@ export const InpaintOutpaintCanvas = forwardRef<
 
       // Build opaque binary PNG mask: pure WHITE (#FFFFFF) on painted regions, BLACK (#000000) elsewhere
       const exportCanvas = document.createElement('canvas');
-      exportCanvas.width = w;
-      exportCanvas.height = h;
-      const eCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
-      if (!eCtx) return;
-      const outData = eCtx.createImageData(w, h);
-      const src = imgData.data;
-      const dst = outData.data;
-      for (let i = 0; i < src.length; i += 4) {
-        const isPainted = src[i + 3] >= 64;
-        const val = isPainted ? 255 : 0;
-        dst[i] = val;
-        dst[i + 1] = val;
-        dst[i + 2] = val;
-        dst[i + 3] = 255;
+      try {
+        exportCanvas.width = w;
+        exportCanvas.height = h;
+        const eCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
+        if (!eCtx) return;
+        const outData = eCtx.createImageData(w, h);
+        const src = imgData.data;
+        const dst = outData.data;
+        for (let i = 0; i < src.length; i += 4) {
+          const isPainted = src[i + 3] >= 64;
+          const val = isPainted ? 255 : 0;
+          dst[i] = val;
+          dst[i + 1] = val;
+          dst[i + 2] = val;
+          dst[i + 3] = 255;
+        }
+        eCtx.putImageData(outData, 0, 0);
+        const dataUrl = exportCanvas.toDataURL('image/png');
+        onInpaintMaskChangeRef.current(dataUrl, stats, { width: w, height: h });
+      } finally {
+        releaseCanvasBackingStore(exportCanvas);
       }
-      eCtx.putImageData(outData, 0, 0);
-      const dataUrl = exportCanvas.toDataURL('image/png');
-      onInpaintMaskChangeRef.current(dataUrl, stats, { width: w, height: h });
     }, []);
 
     const renderInpaintCanvas = useCallback(() => {
@@ -232,15 +237,19 @@ export const InpaintOutpaintCanvas = forwardRef<
         ctx.globalCompositeOperation = 'destination-over';
       }
       const overlayCanvas = document.createElement('canvas');
-      overlayCanvas.width = w;
-      overlayCanvas.height = h;
-      const oCtx = overlayCanvas.getContext('2d');
-      if (oCtx) {
-        oCtx.drawImage(maskCanvas, 0, 0);
-        oCtx.globalCompositeOperation = 'source-in';
-        oCtx.fillStyle = invertMask ? 'rgba(34, 197, 94, 0.42)' : 'rgba(239, 68, 68, 0.52)';
-        oCtx.fillRect(0, 0, w, h);
-        ctx.drawImage(overlayCanvas, 0, 0);
+      try {
+        overlayCanvas.width = w;
+        overlayCanvas.height = h;
+        const oCtx = overlayCanvas.getContext('2d');
+        if (oCtx) {
+          oCtx.drawImage(maskCanvas, 0, 0);
+          oCtx.globalCompositeOperation = 'source-in';
+          oCtx.fillStyle = invertMask ? 'rgba(34, 197, 94, 0.42)' : 'rgba(239, 68, 68, 0.52)';
+          oCtx.fillRect(0, 0, w, h);
+          ctx.drawImage(overlayCanvas, 0, 0);
+        }
+      } finally {
+        releaseCanvasBackingStore(overlayCanvas);
       }
       ctx.restore();
 
@@ -276,89 +285,95 @@ export const InpaintOutpaintCanvas = forwardRef<
 
       // 1. Build clean composite canvas (used both as API init image and visual base)
       const compCanvas = document.createElement('canvas');
-      compCanvas.width = geo.targetWidth;
-      compCanvas.height = geo.targetHeight;
-      const compCtx = compCanvas.getContext('2d');
-      if (!compCtx) return;
+      let maskExport: HTMLCanvasElement | null = null;
+      try {
+        compCanvas.width = geo.targetWidth;
+        compCanvas.height = geo.targetHeight;
+        const compCtx = compCanvas.getContext('2d');
+        if (!compCtx) return;
 
-      if (outpaintSettings.edgeFill === 'neutral-light') {
-        compCtx.fillStyle = '#E5E5E2';
-        compCtx.fillRect(0, 0, geo.targetWidth, geo.targetHeight);
-      } else if (outpaintSettings.edgeFill === 'neutral-dark') {
-        compCtx.fillStyle = '#18181D';
-        compCtx.fillRect(0, 0, geo.targetWidth, geo.targetHeight);
-      } else {
-        // Edge-stretch blur fill (seamless ambient color continuity at outpaint seams)
-        compCtx.save();
-        compCtx.filter = 'blur(24px)';
-        compCtx.drawImage(img, -24, -24, geo.targetWidth + 48, geo.targetHeight + 48);
-        compCtx.restore();
-        compCtx.fillStyle = 'rgba(15, 15, 19, 0.16)';
-        compCtx.fillRect(0, 0, geo.targetWidth, geo.targetHeight);
+        if (outpaintSettings.edgeFill === 'neutral-light') {
+          compCtx.fillStyle = '#E5E5E2';
+          compCtx.fillRect(0, 0, geo.targetWidth, geo.targetHeight);
+        } else if (outpaintSettings.edgeFill === 'neutral-dark') {
+          compCtx.fillStyle = '#18181D';
+          compCtx.fillRect(0, 0, geo.targetWidth, geo.targetHeight);
+        } else {
+          // Edge-stretch blur fill (seamless ambient color continuity at outpaint seams)
+          compCtx.save();
+          compCtx.filter = 'blur(24px)';
+          compCtx.drawImage(img, -24, -24, geo.targetWidth + 48, geo.targetHeight + 48);
+          compCtx.restore();
+          compCtx.fillStyle = 'rgba(15, 15, 19, 0.16)';
+          compCtx.fillRect(0, 0, geo.targetWidth, geo.targetHeight);
+        }
+
+        // Stamp original image cleanly at exact offset
+        compCtx.drawImage(
+          img,
+          geo.sourceX,
+          geo.sourceY,
+          geo.sourceWidth,
+          geo.sourceHeight
+        );
+
+        // 2. Render interactive editor display canvas
+        ctx.clearRect(0, 0, geo.targetWidth, geo.targetHeight);
+        ctx.drawImage(compCanvas, 0, 0);
+
+        // Subtle architectural hatch overlay on expanded border regions
+        const hatchColor = 'rgba(37, 99, 235, 0.20)';
+        ctx.fillStyle = hatchColor;
+        for (const rect of geo.maskRects) {
+          ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+        }
+
+        // Dashed frame marking original image boundary
+        const lineScale = Math.max(1.5, Math.min(4, Math.max(geo.targetWidth, geo.targetHeight) / 420));
+        ctx.save();
+        ctx.lineWidth = lineScale;
+        ctx.setLineDash([lineScale * 4, lineScale * 3]);
+        ctx.strokeStyle = '#60A5FA';
+        ctx.strokeRect(geo.sourceX, geo.sourceY, geo.sourceWidth, geo.sourceHeight);
+        ctx.restore();
+
+        // 3. Export composite PNG & binary outpaint mask PNG
+        if (!geo.hasExpansion) {
+          onOutpaintCompositeChangeRef.current(sourceDataUrl, '', geo);
+          return;
+        }
+
+        maskExport = document.createElement('canvas');
+        maskExport.width = geo.targetWidth;
+        maskExport.height = geo.targetHeight;
+        const mCtx = maskExport.getContext('2d');
+        if (!mCtx) return;
+
+        // White everywhere = outpaint region; black center = keep original pixels
+        mCtx.fillStyle = '#FFFFFF';
+        mCtx.fillRect(0, 0, geo.targetWidth, geo.targetHeight);
+
+        const featherPx = Math.max(0, Math.min(48, Math.round(outpaintSettings.feather || 0)));
+        const inset = Math.min(
+          Math.floor(featherPx / 2),
+          Math.floor(geo.sourceWidth / 4),
+          Math.floor(geo.sourceHeight / 4)
+        );
+        mCtx.fillStyle = '#000000';
+        mCtx.fillRect(
+          geo.sourceX + inset,
+          geo.sourceY + inset,
+          Math.max(8, geo.sourceWidth - inset * 2),
+          Math.max(8, geo.sourceHeight - inset * 2)
+        );
+
+        const compositeDataUrl = compCanvas.toDataURL('image/png');
+        const maskDataUrl = maskExport.toDataURL('image/png');
+        onOutpaintCompositeChangeRef.current(compositeDataUrl, maskDataUrl, geo);
+      } finally {
+        releaseCanvasBackingStore(compCanvas);
+        releaseCanvasBackingStore(maskExport);
       }
-
-      // Stamp original image cleanly at exact offset
-      compCtx.drawImage(
-        img,
-        geo.sourceX,
-        geo.sourceY,
-        geo.sourceWidth,
-        geo.sourceHeight
-      );
-
-      // 2. Render interactive editor display canvas
-      ctx.clearRect(0, 0, geo.targetWidth, geo.targetHeight);
-      ctx.drawImage(compCanvas, 0, 0);
-
-      // Subtle architectural hatch overlay on expanded border regions
-      const hatchColor = 'rgba(37, 99, 235, 0.20)';
-      ctx.fillStyle = hatchColor;
-      for (const rect of geo.maskRects) {
-        ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
-      }
-
-      // Dashed frame marking original image boundary
-      const lineScale = Math.max(1.5, Math.min(4, Math.max(geo.targetWidth, geo.targetHeight) / 420));
-      ctx.save();
-      ctx.lineWidth = lineScale;
-      ctx.setLineDash([lineScale * 4, lineScale * 3]);
-      ctx.strokeStyle = '#60A5FA';
-      ctx.strokeRect(geo.sourceX, geo.sourceY, geo.sourceWidth, geo.sourceHeight);
-      ctx.restore();
-
-      // 3. Export composite PNG & binary outpaint mask PNG
-      if (!geo.hasExpansion) {
-        onOutpaintCompositeChangeRef.current(sourceDataUrl, '', geo);
-        return;
-      }
-
-      const maskExport = document.createElement('canvas');
-      maskExport.width = geo.targetWidth;
-      maskExport.height = geo.targetHeight;
-      const mCtx = maskExport.getContext('2d');
-      if (!mCtx) return;
-
-      // White everywhere = outpaint region; black center = keep original pixels
-      mCtx.fillStyle = '#FFFFFF';
-      mCtx.fillRect(0, 0, geo.targetWidth, geo.targetHeight);
-
-      const featherPx = Math.max(0, Math.min(48, Math.round(outpaintSettings.feather || 0)));
-      const inset = Math.min(
-        Math.floor(featherPx / 2),
-        Math.floor(geo.sourceWidth / 4),
-        Math.floor(geo.sourceHeight / 4)
-      );
-      mCtx.fillStyle = '#000000';
-      mCtx.fillRect(
-        geo.sourceX + inset,
-        geo.sourceY + inset,
-        Math.max(8, geo.sourceWidth - inset * 2),
-        Math.max(8, geo.sourceHeight - inset * 2)
-      );
-
-      const compositeDataUrl = compCanvas.toDataURL('image/png');
-      const maskDataUrl = maskExport.toDataURL('image/png');
-      onOutpaintCompositeChangeRef.current(compositeDataUrl, maskDataUrl, geo);
     }, [outpaintGeometry, outpaintSettings.edgeFill, outpaintSettings.feather, sourceDataUrl]);
 
     // Load source image whenever sourceDataUrl changes
@@ -405,6 +420,19 @@ export const InpaintOutpaintCanvas = forwardRef<
         cancelled = true;
       };
     }, [sourceDataUrl]);
+
+    // Release canvas backing stores & undo ImageData buffers when unmounting
+    useEffect(() => {
+      const displayCanvas = displayCanvasRef.current;
+      return () => {
+        releaseCanvasBackingStore(displayCanvas);
+        releaseCanvasBackingStore(maskCanvasRef.current);
+        maskCanvasRef.current = null;
+        loadedImgRef.current = null;
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+      };
+    }, []);
 
     // Re-render stage whenever mode/mask/outpaint geometry updates
     useEffect(() => {

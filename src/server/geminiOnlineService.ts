@@ -31,6 +31,7 @@ import {
   type OutpaintPadding,
 } from '@/utils/image-gen/inpaintOutpaintLogic';
 import { normalizeIncomingDataUrl } from './gemmaChatService';
+import { withWorkloadLimit, WorkloadOverloadError } from './workloadGovernor';
 
 export class GeminiOnlineError extends Error {
   status: number;
@@ -71,6 +72,9 @@ export function getOnlineGeminiClient(): GoogleGenAI {
 
 export function mapGeminiOnlineError(err: unknown): GeminiOnlineError {
   if (err instanceof GeminiOnlineError) return err;
+  if (err instanceof WorkloadOverloadError) {
+    return new GeminiOnlineError(err.message, 503);
+  }
   const raw = err instanceof Error ? err.message : String(err || 'Gemini AI error');
   const lower = raw.toLowerCase();
 
@@ -486,6 +490,7 @@ export async function generateImagesWithGeminiOnline(params: {
   inpaintInvertMask?: boolean;
   outpaintPadding?: Partial<OutpaintPadding>;
   extraReferences?: Array<{ label?: string; dataUrl: string }>;
+  signal?: AbortSignal;
 }): Promise<{
   images: Array<{ dataUrl: string; text?: string }>;
   model: string;
@@ -573,31 +578,40 @@ export async function generateImagesWithGeminiOnline(params: {
   };
 
   try {
-    const settled = await Promise.allSettled(
-      Array.from({ length: count }, () => generateSingle())
+    return await withWorkloadLimit(
+      'aiGen',
+      async () => {
+        const settled = await Promise.allSettled(
+          Array.from({ length: count }, () => generateSingle())
+        );
+        const succeeded: Array<{ dataUrl: string; text?: string }> = [];
+        let firstError: unknown = null;
+
+        for (const res of settled) {
+          if (res.status === 'fulfilled') {
+            succeeded.push(res.value);
+          } else if (!firstError) {
+            firstError = res.reason;
+          }
+        }
+
+        if (succeeded.length === 0) {
+          throw mapGeminiOnlineError(firstError || new Error('Image generation failed.'));
+        }
+
+        return {
+          images: succeeded,
+          model,
+          aspectRatio,
+          ...(imageSize ? { imageSize } : {}),
+        };
+      },
+      { signal: params.signal }
     );
-    const succeeded: Array<{ dataUrl: string; text?: string }> = [];
-    let firstError: unknown = null;
-
-    for (const res of settled) {
-      if (res.status === 'fulfilled') {
-        succeeded.push(res.value);
-      } else if (!firstError) {
-        firstError = res.reason;
-      }
-    }
-
-    if (succeeded.length === 0) {
-      throw mapGeminiOnlineError(firstError || new Error('Image generation failed.'));
-    }
-
-    return {
-      images: succeeded,
-      model,
-      aspectRatio,
-      ...(imageSize ? { imageSize } : {}),
-    };
   } catch (err) {
+    if (err instanceof WorkloadOverloadError) {
+      throw err;
+    }
     throw mapGeminiOnlineError(err);
   }
 }

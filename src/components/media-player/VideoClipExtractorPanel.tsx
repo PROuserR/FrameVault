@@ -39,6 +39,7 @@ import {
   extractFramesFromVideo,
   loadVideoMetadata,
 } from '@/utils/media/videoFrameExtractor';
+import { pauseMediaElement } from '@/utils/media/mediaMemoryManager';
 
 export interface ActiveVideoSource {
   url: string;
@@ -116,8 +117,10 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
   }, []);
 
   useEffect(() => {
+    const videoEl = videoRef.current;
     return () => {
       abortControllerRef.current?.abort();
+      pauseMediaElement(videoEl, true);
       revokeCurrentObjectUrl();
     };
   }, [revokeCurrentObjectUrl]);

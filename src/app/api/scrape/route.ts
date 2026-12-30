@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { parseInstagramProfileUrl } from '@/utils/scraper/instagramExtractor';
 import { scrapeInstagramProfile } from '@/server/instagramService';
 import { scrapeSingleGallery } from '@/server/galleryScraperService';
+import {
+  toWorkloadOverloadResponse,
+  withWorkloadLimit,
+} from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,16 +45,21 @@ export async function POST(req: NextRequest) {
     if (!customHtml && targetUrl) {
       const igProfile = parseInstagramProfileUrl(targetUrl);
       if (igProfile) {
-        const igResult = await scrapeInstagramProfile({
-          profileUrl: igProfile.profileUrl,
-          username: igProfile.username,
-          sessionCookie: instagramSession,
-          maxPosts,
-          relayUrl,
-          resumeUserId,
-          resumeCursor,
-          resumeMaxId,
-        });
+        const igResult = await withWorkloadLimit(
+          'scrape',
+          () =>
+            scrapeInstagramProfile({
+              profileUrl: igProfile.profileUrl,
+              username: igProfile.username,
+              sessionCookie: instagramSession,
+              maxPosts,
+              relayUrl,
+              resumeUserId,
+              resumeCursor,
+              resumeMaxId,
+            }),
+          { signal: req.signal }
+        );
         if (!igResult.ok || !igResult.data) {
           return NextResponse.json(
             {
@@ -67,12 +76,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const scrapeOutcome = await scrapeSingleGallery({
-      url: targetUrl,
-      customHtml,
-      followLinkedPages: followLinkedPages ?? true,
-      relayUrl,
-    });
+    const scrapeOutcome = await withWorkloadLimit(
+      'scrape',
+      () =>
+        scrapeSingleGallery({
+          url: targetUrl,
+          customHtml,
+          followLinkedPages: followLinkedPages ?? true,
+          relayUrl,
+        }),
+      { signal: req.signal }
+    );
 
     if (!scrapeOutcome.ok || !scrapeOutcome.result) {
       return NextResponse.json(
@@ -92,6 +106,8 @@ export async function POST(req: NextRequest) {
       suggestedNestedCount: scrapeOutcome.suggestedNestedCount || 0,
     });
   } catch (err: any) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     console.error('Scrape error:', err);
     return NextResponse.json(
       { error: `Internal scraping error: ${err?.message || 'Unknown error'}` },

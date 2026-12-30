@@ -6,9 +6,16 @@ import {
   parseProcessRequestOptions,
   processImageBuffer,
 } from '@/server/imageProcessService';
-import { buildCompressedArchive, type ArchiveEntry } from '@/server/archiveBuilder';
+import {
+  createStreamingArchiveResponseStream,
+  type ArchiveEntry,
+} from '@/server/archiveBuilder';
 import { sanitizeDownloadFilename } from '@/server/fetchHelpers';
 import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
+import {
+  toWorkloadOverloadResponse,
+  WorkloadOverloadError,
+} from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -112,6 +119,9 @@ export async function POST(req: NextRequest) {
           ...(wantZip ? {} : { dataUri: `data:${out.mimeType};base64,${out.buffer.toString('base64')}` }),
         });
       } catch (err: unknown) {
+        if (err instanceof WorkloadOverloadError) {
+          throw err;
+        }
         results.push({
           index: i,
           filename: cleanStem,
@@ -128,12 +138,13 @@ export async function POST(req: NextRequest) {
           { status: 422 }
         );
       }
-      const built = await buildCompressedArchive(archiveEntries, 'zip');
-      return new Response(new Uint8Array(built.buffer), {
+      const { stream } = await createStreamingArchiveResponseStream(archiveEntries, 'zip', {
+        signal: req.signal,
+      });
+      return new Response(stream, {
         status: 200,
         headers: {
           'Content-Type': 'application/zip',
-          'Content-Length': String(built.buffer.byteLength),
           'Content-Disposition': 'attachment; filename="framevault_processed_batch.zip"',
           'X-Processed-Count': String(archiveEntries.length),
           'X-Content-Type-Options': 'nosniff',
@@ -150,6 +161,8 @@ export async function POST(req: NextRequest) {
       results,
     });
   } catch (err: unknown) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     if (err instanceof ImageProcessError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

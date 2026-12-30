@@ -11,6 +11,10 @@ import {
   deriveClipBaseFilename,
   estimateClipExtractionPlan,
 } from '@/utils/media/videoClipLogic';
+import {
+  pauseMediaElement,
+  releaseCanvasBackingStore,
+} from '@/utils/media/mediaMemoryManager';
 
 export interface VideoMetadataResult {
   durationSec: number;
@@ -56,8 +60,7 @@ export function loadVideoMetadata(sourceUrl: string): Promise<VideoMetadataResul
       video.removeEventListener('loadeddata', onReady);
       video.removeEventListener('loadedmetadata', onMeta);
       video.removeEventListener('error', onError);
-      video.removeAttribute('src');
-      video.load();
+      pauseMediaElement(video, true);
     };
 
     const finishIfReady = () => {
@@ -203,6 +206,7 @@ export async function extractFramesFromVideo(options: {
   attachCorsIfRemote(video, sourceUrl);
 
   const createdUrls: string[] = [];
+  let extractCanvas: HTMLCanvasElement | null = null;
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -276,6 +280,7 @@ export async function extractFramesFromVideo(options: {
     const frameH = Math.max(2, Math.round((natH * scale) / 2) * 2);
 
     const canvas = document.createElement('canvas');
+    extractCanvas = canvas;
     canvas.width = frameW;
     canvas.height = frameH;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -340,8 +345,8 @@ export async function extractFramesFromVideo(options: {
     }
     throw err;
   } finally {
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+    releaseCanvasBackingStore(extractCanvas);
+    extractCanvas = null;
+    pauseMediaElement(video, true);
   }
 }

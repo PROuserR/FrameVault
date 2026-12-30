@@ -23,6 +23,7 @@ import {
   sanitizeDownloadFilename,
   triggerBrowserFileDownload,
 } from '@/utils/smb/smbDownloadLogic';
+import { releaseCanvasBackingStore } from '@/utils/media/mediaMemoryManager';
 
 interface ContactSheetModalProps {
   isOpen: boolean;
@@ -72,7 +73,12 @@ export const ContactSheetModal: React.FC<ContactSheetModalProps> = ({
   );
 
   useEffect(() => {
-    if (!isOpen || sheetItems.length === 0) return;
+    const canvas = previewCanvasRef.current;
+    if (!isOpen) {
+      releaseCanvasBackingStore(canvas);
+      return;
+    }
+    if (sheetItems.length === 0) return;
     let cancelled = false;
 
     const drawSheet = async () => {
@@ -183,6 +189,13 @@ export const ContactSheetModal: React.FC<ContactSheetModalProps> = ({
       cancelled = true;
     };
   }, [isOpen, sheetItems, config, layout]);
+
+  useEffect(() => {
+    const canvas = previewCanvasRef.current;
+    return () => {
+      releaseCanvasBackingStore(canvas);
+    };
+  }, []);
 
   if (!isOpen) return null;
 

@@ -459,27 +459,29 @@ export const AssistantWorkflowManager: React.FC<AssistantWorkflowManagerProps> =
               data-testid="chat-wf-stage-btn"
               disabled={isAutomating}
               onClick={() => onDispatchWorkflow(false)}
+              title="Open this drafted workflow inside AI Gen & Edit to tweak prompts or settings before running"
               className="h-9 px-2.5 rounded-xl border border-[#E2E2DF] dark:border-white/[0.14] bg-[#F6F6F4] hover:bg-[#EEEEEC] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Send className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span>Stage Queue</span>
+              <span>Edit in AI Workflow</span>
             </button>
             <button
               type="button"
               data-testid="chat-wf-run-btn"
               disabled={isAutomating}
               onClick={() => onDispatchWorkflow(true)}
+              title="Send this plan to AI Workflow and start generating immediately"
               className="h-9 px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               {isAutomating ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  <span>Automating...</span>
+                  <span>Starting...</span>
                 </>
               ) : (
                 <>
                   <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-                  <span>Automate &amp; Run</span>
+                  <span>Run in AI Workflow</span>
                 </>
               )}
             </button>

@@ -1,13 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import JSZip from 'jszip';
 import {
   buildCompressedArchive,
+  createStreamingArchiveResponseStream,
   saveStagedArchive,
+  saveStagedArchiveFromEntries,
+  openStagedArchiveReadStream,
   readStagedArchive,
   deleteStagedArchive,
   consumeStagedArchive,
 } from './archiveBuilder.ts';
+
+async function collectWebStream(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
+  const reader = stream.getReader();
+  const chunks: Buffer[] = [];
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
 
 test('buildCompressedArchive creates valid multi-folder .zip archive, sanitizes traversal paths, and emits progress up to 100%', async () => {
   const entries = [
@@ -37,6 +52,22 @@ test('buildCompressedArchive creates valid multi-folder .zip archive, sanitizes 
   assert.equal(await loaded.file('Gallery_One/photo_01.jpg')!.async('string'), 'JPEG_BYTES');
 });
 
+test('createStreamingArchiveResponseStream streams valid ZIP output without blocking', async () => {
+  const entries = [
+    { path: 'folder/a.jpg', data: Buffer.from('STREAM_JPEG_A') },
+    { path: 'folder/b.txt', data: Buffer.from('STREAM_TEXT_B') },
+  ];
+  const { stream, format, contentType } = await createStreamingArchiveResponseStream(entries, 'zip');
+  assert.equal(format, 'zip');
+  assert.equal(contentType, 'application/zip');
+
+  const buf = await collectWebStream(stream);
+  assert.equal(buf.subarray(0, 4).toString('hex'), '504b0304');
+  const loaded = await JSZip.loadAsync(buf);
+  assert.equal(await loaded.file('folder/a.jpg')!.async('string'), 'STREAM_JPEG_A');
+  assert.equal(await loaded.file('folder/b.txt')!.async('string'), 'STREAM_TEXT_B');
+});
+
 test('saveStagedArchive and consumeStagedArchive transfer buffer once and reject invalid tokens', async () => {
   const payload = Buffer.from('ZIP_STAGED_BINARY_CONTENT');
   const meta = await saveStagedArchive(payload, {
@@ -56,6 +87,47 @@ test('saveStagedArchive and consumeStagedArchive transfer buffer once and reject
   assert.equal(await consumeStagedArchive(meta.token), null);
   // Path traversal token must be rejected
   assert.equal(await consumeStagedArchive('../../etc/passwd'), null);
+});
+
+test('saveStagedArchiveFromEntries streams ZIP directly to disk with accurate SHA-256 and supports Range + consumeOnComplete', async () => {
+  const staged = await saveStagedArchiveFromEntries(
+    [
+      { path: '001.jpg', data: Buffer.from('IMAGE_ONE_DATA') },
+      { path: '002.txt', data: Buffer.from('TEXT_TWO_DATA') },
+    ],
+    {
+      filename: 'DiskStreamed.zip',
+      format: 'zip',
+      contentType: 'application/zip',
+      fileCount: 2,
+    }
+  );
+
+  assert.ok(staged.totalBytes > 40);
+  assert.match(staged.archiveSha256 || '', /^[0-9a-f]{64}$/);
+
+  const part1 = await openStagedArchiveReadStream(staged.token, {
+    start: 0,
+    end: 15,
+    consumeOnComplete: false,
+  });
+  assert.ok(part1);
+  assert.equal(part1.byteLength, 16);
+  const part1Buf = await collectWebStream(part1.stream);
+  assert.equal(part1Buf.subarray(0, 4).toString('hex'), '504b0304');
+
+  const fullConsume = await openStagedArchiveReadStream(staged.token, {
+    consumeOnComplete: true,
+  });
+  assert.ok(fullConsume);
+  const fullBuf = await collectWebStream(fullConsume.stream);
+  assert.equal(fullBuf.byteLength, staged.totalBytes);
+  const actualSha = crypto.createHash('sha256').update(fullBuf).digest('hex');
+  assert.equal(actualSha, staged.archiveSha256);
+
+  // Give async unlink on close a brief tick to finish
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(await readStagedArchive(staged.token), null);
 });
 
 test('readStagedArchive allows repeated non-destructive reads for Range resume until deleteStagedArchive', async () => {

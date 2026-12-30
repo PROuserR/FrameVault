@@ -6,11 +6,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  LOCAL_IMAGE_GEN_SETTINGS_EVENT,
-  loadImageGenSettings,
-  type ImageGenEndpointSettings,
-} from '@/utils/image-gen/localImageGenConfig';
+import type { ImageGenEndpointSettings } from '@/utils/image-gen/localImageGenConfig';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 import { generateImagesWithLocalBackend } from '@/utils/image-gen/localImageGenClient';
 import { ensureImageDataUrlInBrowser } from '@/utils/assistant/customLlmClient';
 import {
@@ -24,22 +21,14 @@ import {
 import type { PromptAspectRatio } from '@/utils/image-gen/promptArchitectLogic';
 
 export function useComfyChatImageGenerator() {
-  const [rawImageSettings, setRawImageSettings] = useState<ImageGenEndpointSettings>(() =>
-    loadImageGenSettings()
-  );
+  const rawImageSettings = useAiSettingsStore((s) => s.imageGenSettings);
+  const setRawImageSettings = useCallback((next: ImageGenEndpointSettings) => {
+    useAiSettingsStore.getState().setImageGenSettings(next);
+  }, []);
   const [aspectRatio, setAspectRatioState] = useState<PromptAspectRatio>(() =>
     loadChatImageAspectRatio()
   );
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
-
-  useEffect(() => {
-    const syncSettings = (ev: Event) => {
-      const detail = (ev as CustomEvent<ImageGenEndpointSettings>).detail;
-      setRawImageSettings(detail ?? loadImageGenSettings());
-    };
-    window.addEventListener(LOCAL_IMAGE_GEN_SETTINGS_EVENT, syncSettings);
-    return () => window.removeEventListener(LOCAL_IMAGE_GEN_SETTINGS_EVENT, syncSettings);
-  }, []);
 
   useEffect(() => {
     const controllers = abortControllersRef.current;

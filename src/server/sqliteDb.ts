@@ -102,7 +102,7 @@ let singletonStore: SqliteStore | null = null;
 export function getDefaultSqlitePath(): string {
   const override = (process.env.FRAMEVAULT_SQLITE_PATH || '').trim();
   if (override) return override;
-  return resolve(process.cwd(), 'data', 'framevault.sqlite');
+  return resolve(/*turbopackIgnore: true*/ process.cwd(), 'data', 'framevault.sqlite');
 }
 
 /** Lazily initializes the process-wide local SQLite store on first API request. */

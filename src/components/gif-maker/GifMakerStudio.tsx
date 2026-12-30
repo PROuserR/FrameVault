@@ -58,6 +58,10 @@ import { triggerBlobDownload } from '@/utils/scraper/downloader';
 import { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import { GIF_MAKER_RECIPES } from '@/utils/image-gen/imageGenUxLogic';
 import { ARTISTIC_SAMPLE_COLLECTION } from '@/utils/gallery/artisticGalleryAssets';
+import {
+  releaseCanvasBackingStore,
+  revokeObjectUrlSafely,
+} from '@/utils/media/mediaMemoryManager';
 import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 import { sanitizeGifMakerSessionSnapshot } from '@/utils/core/creativeStudioPersistence';
 import {
@@ -238,8 +242,13 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
   }, [onClearSeeded]);
 
   useEffect(() => {
+    const previewCanvas = previewCanvasRef.current;
+    const decodedCache = decodedCacheRef.current;
+    const revokableUrls = revokableUrlsRef.current;
     return () => {
-      for (const u of revokableUrlsRef.current) {
+      releaseCanvasBackingStore(previewCanvas);
+      decodedCache.clear();
+      for (const u of revokableUrls) {
         try {
           URL.revokeObjectURL(u);
         } catch {
@@ -649,7 +658,26 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
 
   const removeItem = (id: string) => {
     clearGeneratedOutput();
-    setItems((prev) => prev.filter((it) => it.id !== id));
+    setItems((prev) => {
+      const target = prev.find((it) => it.id === id);
+      const next = prev.filter((it) => it.id !== id);
+      if (target) {
+        const stillUsesPreview = next.some((it) => it.previewUrl === target.previewUrl);
+        if (!stillUsesPreview) {
+          decodedCacheRef.current.delete(target.previewUrl);
+        }
+        if (
+          target.objectUrlToRevoke &&
+          !next.some((it) => it.objectUrlToRevoke === target.objectUrlToRevoke)
+        ) {
+          revokeObjectUrlSafely(target.objectUrlToRevoke);
+          revokableUrlsRef.current = revokableUrlsRef.current.filter(
+            (u) => u !== target.objectUrlToRevoke
+          );
+        }
+      }
+      return next;
+    });
     setCurrentStepIndex(0);
   };
 
@@ -671,6 +699,8 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
     userTouchedRef.current = true;
     clearObjectUrls();
     clearGeneratedOutput();
+    decodedCacheRef.current.clear();
+    releaseCanvasBackingStore(previewCanvasRef.current);
     setItems([]);
     setCurrentStepIndex(0);
     setStatusMsg(null);
@@ -716,39 +746,43 @@ export const GifMakerStudio: React.FC<GifMakerStudioProps> = ({
 
         const { width, height } = targetDims;
         const renderCanvas = document.createElement('canvas');
-        renderCanvas.width = width;
-        renderCanvas.height = height;
-        const ctx = renderCanvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) throw new Error('Canvas 2D context is unavailable in this browser.');
-
         const rgbaFrames: GifFrameRgbaInput[] = [];
-        for (let i = 0; i < targetSteps.length; i++) {
-          const step = targetSteps[i];
-          const primaryItem = targetIncludedItems[step.primaryIndex];
-          const secondaryItem =
-            step.secondaryIndex !== null ? targetIncludedItems[step.secondaryIndex] : null;
-          const primaryImg = decodedCacheRef.current.get(primaryItem.previewUrl);
-          if (!primaryImg) continue;
-          const secondaryImg = secondaryItem
-            ? decodedCacheRef.current.get(secondaryItem.previewUrl) || null
-            : null;
+        try {
+          renderCanvas.width = width;
+          renderCanvas.height = height;
+          const ctx = renderCanvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) throw new Error('Canvas 2D context is unavailable in this browser.');
 
-          renderSequenceStepToCanvas(
-            ctx,
-            width,
-            height,
-            targetConfig,
-            primaryImg,
-            secondaryImg,
-            step.blendFactor
-          );
-          const imageData = ctx.getImageData(0, 0, width, height);
-          rgbaFrames.push({
-            rgba: imageData.data,
-            width,
-            height,
-            delayMs: step.delayMs,
-          });
+          for (let i = 0; i < targetSteps.length; i++) {
+            const step = targetSteps[i];
+            const primaryItem = targetIncludedItems[step.primaryIndex];
+            const secondaryItem =
+              step.secondaryIndex !== null ? targetIncludedItems[step.secondaryIndex] : null;
+            const primaryImg = decodedCacheRef.current.get(primaryItem.previewUrl);
+            if (!primaryImg) continue;
+            const secondaryImg = secondaryItem
+              ? decodedCacheRef.current.get(secondaryItem.previewUrl) || null
+              : null;
+
+            renderSequenceStepToCanvas(
+              ctx,
+              width,
+              height,
+              targetConfig,
+              primaryImg,
+              secondaryImg,
+              step.blendFactor
+            );
+            const imageData = ctx.getImageData(0, 0, width, height);
+            rgbaFrames.push({
+              rgba: imageData.data,
+              width,
+              height,
+              delayMs: step.delayMs,
+            });
+          }
+        } finally {
+          releaseCanvasBackingStore(renderCanvas);
         }
 
         if (rgbaFrames.length === 0) {

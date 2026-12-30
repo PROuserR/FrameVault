@@ -16,6 +16,13 @@ import {
   setCachedImageBlob,
 } from '@/utils/core/clientImageCache';
 import { computeThumbnailDimensions } from '@/utils/gallery/folderGalleryLogic';
+import {
+  createBoundedAsyncQueue,
+  disposeImageBitmap,
+  isAbortError,
+  releaseCanvasBackingStore,
+  revokeObjectUrlSafely,
+} from '@/utils/media/mediaMemoryManager';
 
 export interface CachedThumbnailMeta {
   width: number;
@@ -28,6 +35,10 @@ export interface CachedThumbnailMeta {
 const THUMB_CACHE_MAX_ENTRIES = 500;
 const THUMB_CACHE_MAX_BYTES = 48 * 1024 * 1024; // 48 MB total compact thumbnails
 const THUMB_MAX_EDGE = 480;
+const MAX_CONCURRENT_IMAGE_DECODES = 3;
+
+const IMAGE_DECODE_QUEUE = createBoundedAsyncQueue(MAX_CONCURRENT_IMAGE_DECODES);
+const INFLIGHT_THUMB_REQUESTS = new Map<string, Promise<CachedThumbnailMeta>>();
 
 const THUMBNAIL_LRU_CACHE = new Map<string, CachedThumbnailMeta>();
 const LOCAL_FOLDER_BLOB_MAP = new Map<string, Blob>();
@@ -35,13 +46,7 @@ let thumbnailCacheTotalBytes = 0;
 
 function revokeThumbIfOwned(entry?: CachedThumbnailMeta): void {
   if (!entry || !entry.isObjectUrl || !entry.thumbnailUrl) return;
-  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-    try {
-      URL.revokeObjectURL(entry.thumbnailUrl);
-    } catch {
-      // ignore
-    }
-  }
+  revokeObjectUrlSafely(entry.thumbnailUrl);
 }
 
 export function registerLocalFolderBlob(itemId: string, blob: Blob): void {
@@ -117,11 +122,15 @@ export function getThumbnailCacheStats(): {
   entries: number;
   bytes: number;
   localBlobs: number;
+  queuedDecodes: number;
+  activeDecodes: number;
 } {
   return {
     entries: THUMBNAIL_LRU_CACHE.size,
     bytes: thumbnailCacheTotalBytes,
     localBlobs: LOCAL_FOLDER_BLOB_MAP.size,
+    queuedDecodes: IMAGE_DECODE_QUEUE.pendingCount(),
+    activeDecodes: IMAGE_DECODE_QUEUE.activeCount(),
   };
 }
 
@@ -149,25 +158,32 @@ function encodeCanvasThumbnail(
   canvas.width = target.width;
   canvas.height = target.height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return Promise.resolve({ blob: null });
+  if (!ctx) {
+    releaseCanvasBackingStore(canvas);
+    return Promise.resolve({ blob: null });
+  }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(source, 0, 0, target.width, target.height);
 
   return new Promise((resolve) => {
+    const finish = (blob: Blob | null) => {
+      releaseCanvasBackingStore(canvas);
+      resolve({ blob });
+    };
     const tryFormat = (mime: string, fallbackMime?: string) => {
       try {
         canvas.toBlob(
           (blob) => {
             if (blob && blob.size > 0 && (originalBytes <= 0 || blob.size < originalBytes * 0.9)) {
-              resolve({ blob });
+              finish(blob);
               return;
             }
             if (fallbackMime) {
               tryFormat(fallbackMime);
               return;
             }
-            resolve({ blob: null });
+            finish(null);
           },
           mime,
           0.82
@@ -176,7 +192,7 @@ function encodeCanvasThumbnail(
         if (fallbackMime) {
           tryFormat(fallbackMime);
         } else {
-          resolve({ blob: null });
+          finish(null);
         }
       }
     };
@@ -184,47 +200,75 @@ function encodeCanvasThumbnail(
   });
 }
 
-function probeDimensionsViaHtmlImage(src: string): Promise<HTMLImageElement | null> {
-  if (typeof Image === 'undefined' || !src) return Promise.resolve(null);
+function probeDimensionsViaHtmlImage(
+  src: string,
+  signal?: AbortSignal
+): Promise<HTMLImageElement | null> {
+  if (typeof Image === 'undefined' || !src || signal?.aborted) {
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
     const img = new Image();
-    const timer = setTimeout(() => resolve(null), 6000);
-    img.onload = () => {
+    let settled = false;
+    const cleanup = () => {
       clearTimeout(timer);
-      resolve(img);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      img.onload = null;
+      img.onerror = null;
     };
-    img.onerror = () => {
-      clearTimeout(timer);
-      resolve(null);
+    const finish = (result: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (!result) {
+        try {
+          img.src = '';
+        } catch {
+          // ignore
+        }
+      }
+      resolve(result);
     };
+    const onAbort = () => finish(null);
+    const timer = setTimeout(() => finish(null), 6000);
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
     img.src = src;
   });
 }
 
-/**
- * Decodes a local image File/Blob once to read `{ width, height }` and generate a compact
- * <=480px thumbnail `blob:` URL (preserving GIF animations & SVGs without rasterizing).
- */
-export async function extractDimensionsAndThumbnail(params: {
+async function decodeAndBuildThumbnailMeta(params: {
   file?: Blob;
   previewUrl: string;
   filename: string;
   signature: string;
+  signal?: AbortSignal;
 }): Promise<CachedThumbnailMeta> {
-  const { file, previewUrl, filename, signature } = params;
-
-  const cached = getCachedThumbnailMeta(signature);
-  if (cached && cached.width > 0 && cached.height > 0) {
-    return cached;
+  const { file, previewUrl, filename, signature, signal } = params;
+  const cachedAfterWait = getCachedThumbnailMeta(signature);
+  if (cachedAfterWait && cachedAfterWait.width > 0 && cachedAfterWait.height > 0) {
+    return cachedAfterWait;
   }
 
-  const isAnimatedOrVector = /\.(?:gif|svg)(?:[?#]|$)/i.test(filename || '') ||
-    (file?.type && /image\/(gif|svg)/i.test(file.type));
+  if (signal?.aborted) {
+    return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
+  }
+
+  const isAnimatedOrVector =
+    /\.(?:gif|svg)(?:[?#]|$)/i.test(filename || '') ||
+    Boolean(file?.type && /image\/(gif|svg)/i.test(file.type));
 
   // Fast path: off-thread createImageBitmap when decoding local File/Blob
   if (file && typeof createImageBitmap === 'function' && !isAnimatedOrVector) {
+    let bitmap: ImageBitmap | null = null;
     try {
-      const bitmap = await createImageBitmap(file);
+      bitmap = await createImageBitmap(file);
+      if (signal?.aborted) {
+        return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
+      }
       const width = bitmap.width || 0;
       const height = bitmap.height || 0;
       let thumbnailUrl: string | undefined;
@@ -237,13 +281,16 @@ export async function extractDimensionsAndThumbnail(params: {
           height,
           file.size || 0
         );
-        if (thumbBlob && thumbBlob.size > 0) {
+        if (!signal?.aborted && thumbBlob && thumbBlob.size > 0) {
           thumbnailUrl = URL.createObjectURL(thumbBlob);
           thumbBytes = thumbBlob.size;
         }
       }
 
-      bitmap.close?.();
+      if (signal?.aborted) {
+        revokeObjectUrlSafely(thumbnailUrl);
+        return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
+      }
 
       if (width > 0 && height > 0) {
         const meta: CachedThumbnailMeta = {
@@ -258,11 +305,18 @@ export async function extractDimensionsAndThumbnail(params: {
       }
     } catch {
       // Fallback to HTMLImageElement below
+    } finally {
+      disposeImageBitmap(bitmap);
+      bitmap = null;
     }
   }
 
-  const imgEl = await probeDimensionsViaHtmlImage(previewUrl);
-  if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) {
+  if (signal?.aborted) {
+    return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
+  }
+
+  const imgEl = await probeDimensionsViaHtmlImage(previewUrl, signal);
+  if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight || signal?.aborted) {
     return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
   }
 
@@ -279,13 +333,24 @@ export async function extractDimensionsAndThumbnail(params: {
         height,
         file?.size || 0
       );
-      if (thumbBlob && thumbBlob.size > 0) {
+      if (!signal?.aborted && thumbBlob && thumbBlob.size > 0) {
         thumbnailUrl = URL.createObjectURL(thumbBlob);
         thumbBytes = thumbBlob.size;
       }
     } catch {
       // Cross-origin or canvas error — fall back cleanly to original previewUrl
     }
+  }
+
+  try {
+    imgEl.src = '';
+  } catch {
+    // ignore
+  }
+
+  if (signal?.aborted) {
+    revokeObjectUrlSafely(thumbnailUrl);
+    return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
   }
 
   const meta: CachedThumbnailMeta = {
@@ -300,120 +365,202 @@ export async function extractDimensionsAndThumbnail(params: {
 }
 
 /**
- * Decodes a local image Blob once to extract natural `{ width, height }` and generate
- * a compact <=maxEdge WebP/JPEG Blob suitable for durable SQLite caching of large folders.
- * Also warms the in-memory LRU thumbnail cache so grid rendering avoids decoding twice.
+ * Decodes a local image File/Blob through a bounded 3-worker queue to read `{ width, height }`
+ * and generate a compact <=480px thumbnail `blob:` URL (preserving GIF animations & SVGs without rasterizing).
+ */
+export async function extractDimensionsAndThumbnail(params: {
+  file?: Blob;
+  previewUrl: string;
+  filename: string;
+  signature: string;
+  signal?: AbortSignal;
+}): Promise<CachedThumbnailMeta> {
+  const { file, previewUrl, filename, signature, signal } = params;
+
+  const cached = getCachedThumbnailMeta(signature);
+  if (cached && cached.width > 0 && cached.height > 0) {
+    return cached;
+  }
+
+  if (signal?.aborted) {
+    return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
+  }
+
+  if (!signal) {
+    const existingInflight = INFLIGHT_THUMB_REQUESTS.get(signature);
+    if (existingInflight) {
+      return existingInflight;
+    }
+  }
+
+  const task = IMAGE_DECODE_QUEUE.run(
+    () =>
+      decodeAndBuildThumbnailMeta({
+        file,
+        previewUrl,
+        filename,
+        signature,
+        signal,
+      }),
+    signal
+  )
+    .catch((err) => {
+      if (isAbortError(err)) {
+        return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
+      }
+      return { width: 0, height: 0, thumbBytes: 0, isObjectUrl: false };
+    })
+    .finally(() => {
+      if (!signal && INFLIGHT_THUMB_REQUESTS.get(signature) === task) {
+        INFLIGHT_THUMB_REQUESTS.delete(signature);
+      }
+    });
+
+  if (!signal) {
+    INFLIGHT_THUMB_REQUESTS.set(signature, task);
+  }
+  return task;
+}
+
+/**
+ * On-demand lazy thumbnail loader for visible cards in large local folders.
+ */
+export async function requestLocalFolderThumbnail(params: {
+  itemId: string;
+  previewUrl: string;
+  filename: string;
+  signature: string;
+  signal?: AbortSignal;
+}): Promise<CachedThumbnailMeta> {
+  const cached = getCachedThumbnailMeta(params.signature);
+  if (cached && cached.width > 0 && cached.height > 0) {
+    return cached;
+  }
+  const file = getLocalFolderBlob(params.itemId) || undefined;
+  return extractDimensionsAndThumbnail({
+    file,
+    previewUrl: params.previewUrl,
+    filename: params.filename,
+    signature: params.signature,
+    signal: params.signal,
+  });
+}
+
+/**
+ * Decodes a local image Blob once through the bounded decode queue to extract `{ width, height }`
+ * and generate a compact <=maxEdge WebP/JPEG Blob suitable for durable SQLite caching of large folders.
  */
 export async function encodeCompactStorageThumbnail(params: {
   file: Blob;
   filename: string;
   signature: string;
   maxEdge?: number;
+  signal?: AbortSignal;
 }): Promise<{ blob: Blob | null; width: number; height: number }> {
-  const { file, filename, signature, maxEdge = THUMB_MAX_EDGE } = params;
+  const { file, filename, signature, maxEdge = THUMB_MAX_EDGE, signal } = params;
   const isAnimatedOrVector =
     /\.(?:gif|svg)(?:[?#]|$)/i.test(filename || '') ||
     Boolean(file.type && /image\/(gif|svg)/i.test(file.type));
 
-  if (isAnimatedOrVector) {
+  if (isAnimatedOrVector || signal?.aborted) {
     return { blob: null, width: 0, height: 0 };
   }
 
-  let source: CanvasImageSource | null = null;
-  let width = 0;
-  let height = 0;
-  let bitmapToClose: ImageBitmap | null = null;
-  let tempObjectUrl: string | null = null;
+  return IMAGE_DECODE_QUEUE.run(async () => {
+    let source: CanvasImageSource | null = null;
+    let width = 0;
+    let height = 0;
+    let bitmapToClose: ImageBitmap | null = null;
+    let tempObjectUrl: string | null = null;
+    let canvas: HTMLCanvasElement | null = null;
 
-  try {
-    if (typeof createImageBitmap === 'function') {
-      try {
-        const bitmap = await createImageBitmap(file);
-        source = bitmap;
-        bitmapToClose = bitmap;
-        width = bitmap.width || 0;
-        height = bitmap.height || 0;
-      } catch {
-        // Fallback to HTMLImageElement below
-      }
-    }
-
-    if ((!source || width <= 0 || height <= 0) && typeof URL?.createObjectURL === 'function') {
-      tempObjectUrl = URL.createObjectURL(file);
-      const imgEl = await probeDimensionsViaHtmlImage(tempObjectUrl);
-      if (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-        source = imgEl;
-        width = imgEl.naturalWidth;
-        height = imgEl.naturalHeight;
-      }
-    }
-
-    if (!source || width <= 0 || height <= 0 || typeof document === 'undefined') {
-      return { blob: null, width, height };
-    }
-
-    const target = computeThumbnailDimensions(width, height, maxEdge);
-    const outW = target.width > 0 ? target.width : width;
-    const outH = target.height > 0 ? target.height : height;
-    const canvas = document.createElement('canvas');
-    canvas.width = outW;
-    canvas.height = outH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return { blob: null, width, height };
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(source, 0, 0, outW, outH);
-
-    const blob = await new Promise<Blob | null>((resolve) => {
-      const tryFormat = (mime: string, fallbackMime?: string) => {
+    try {
+      if (typeof createImageBitmap === 'function') {
         try {
-          canvas.toBlob(
-            (b) => {
-              if (b && b.size > 0 && (file.size <= 0 || b.size < file.size)) {
-                resolve(b);
-                return;
-              }
-              if (fallbackMime) {
-                tryFormat(fallbackMime);
-                return;
-              }
-              resolve(null);
-            },
-            mime,
-            0.78
-          );
+          const bitmap = await createImageBitmap(file);
+          source = bitmap;
+          bitmapToClose = bitmap;
+          width = bitmap.width || 0;
+          height = bitmap.height || 0;
         } catch {
-          if (fallbackMime) tryFormat(fallbackMime);
-          else resolve(null);
+          // Fallback to HTMLImageElement below
         }
-      };
-      tryFormat('image/webp', 'image/jpeg');
-    });
-
-    if (blob && blob.size > 0 && typeof URL?.createObjectURL === 'function' && signature) {
-      const existing = getCachedThumbnailMeta(signature);
-      if (!existing || !existing.thumbnailUrl) {
-        setCachedThumbnailMeta(signature, {
-          width,
-          height,
-          thumbnailUrl: URL.createObjectURL(blob),
-          thumbBytes: blob.size,
-          isObjectUrl: true,
-        });
       }
-    }
 
-    return { blob, width, height };
-  } finally {
-    bitmapToClose?.close?.();
-    if (tempObjectUrl && typeof URL?.revokeObjectURL === 'function') {
-      try {
-        URL.revokeObjectURL(tempObjectUrl);
-      } catch {
-        // ignore
+      if ((!source || width <= 0 || height <= 0) && typeof URL?.createObjectURL === 'function') {
+        tempObjectUrl = URL.createObjectURL(file);
+        const imgEl = await probeDimensionsViaHtmlImage(tempObjectUrl, signal);
+        if (imgEl && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+          source = imgEl;
+          width = imgEl.naturalWidth;
+          height = imgEl.naturalHeight;
+        }
       }
+
+      if (!source || width <= 0 || height <= 0 || typeof document === 'undefined' || signal?.aborted) {
+        return { blob: null, width, height };
+      }
+
+      const target = computeThumbnailDimensions(width, height, maxEdge);
+      const outW = target.width > 0 ? target.width : width;
+      const outH = target.height > 0 ? target.height : height;
+      canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return { blob: null, width, height };
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source, 0, 0, outW, outH);
+
+      const activeCanvas = canvas;
+      const blob = await new Promise<Blob | null>((resolve) => {
+        const tryFormat = (mime: string, fallbackMime?: string) => {
+          try {
+            activeCanvas.toBlob(
+              (b) => {
+                if (b && b.size > 0 && (file.size <= 0 || b.size < file.size)) {
+                  resolve(b);
+                  return;
+                }
+                if (fallbackMime) {
+                  tryFormat(fallbackMime);
+                  return;
+                }
+                resolve(null);
+              },
+              mime,
+              0.78
+            );
+          } catch {
+            if (fallbackMime) tryFormat(fallbackMime);
+            else resolve(null);
+          }
+        };
+        tryFormat('image/webp', 'image/jpeg');
+      });
+
+      if (blob && blob.size > 0 && typeof URL?.createObjectURL === 'function' && signature) {
+        const existing = getCachedThumbnailMeta(signature);
+        if (!existing || !existing.thumbnailUrl) {
+          setCachedThumbnailMeta(signature, {
+            width,
+            height,
+            thumbnailUrl: URL.createObjectURL(blob),
+            thumbBytes: blob.size,
+            isObjectUrl: true,
+          });
+        }
+      }
+
+      return { blob, width, height };
+    } finally {
+      releaseCanvasBackingStore(canvas);
+      disposeImageBitmap(bitmapToClose);
+      bitmapToClose = null;
+      revokeObjectUrlSafely(tempObjectUrl);
     }
-  }
+  }, signal).catch(() => ({ blob: null, width: 0, height: 0 }));
 }
 
 /**

@@ -13,12 +13,17 @@ import {
   resolveUniqueFilenames,
   sanitizeFolderName,
 } from '@/utils/face-sort/humanClassifierLogic.ts';
-import { sanitizeArchiveRelativePath } from './archiveBuilder.ts';
+import {
+  buildCompressedArchive,
+  sanitizeArchiveRelativePath,
+  streamZipObjectToWebStream,
+} from './archiveBuilder.ts';
 import { isNonSymlinkWithinRoot, isWithinRoot } from './directoryImageService.ts';
 import {
   getPythonClassifierWorker,
   OfflineClassifierError,
 } from './pythonClassifierWorker.ts';
+import { withWorkloadLimit, WorkloadOverloadError } from './workloadGovernor.ts';
 
 export const OFFLINE_CLASSIFIER_ENGINE = 'python-offline-insightface-mediapipe';
 export { OfflineClassifierError };
@@ -40,6 +45,9 @@ export interface OfflineRunnerLike {
 }
 
 export function mapClassifierError(err: unknown): OfflineClassifierError {
+  if (err instanceof WorkloadOverloadError) {
+    return new OfflineClassifierError(err.message, 503);
+  }
   if (err instanceof OfflineClassifierError) return err;
   const rawMessage = err instanceof Error ? err.message : String(err || 'Unknown AI error');
   const lower = rawMessage.toLowerCase();
@@ -157,11 +165,13 @@ export async function clusterHumanProfilesOffline(
 export async function buildDiskImageThumbnail(
   absolutePath: string
 ): Promise<{ mimeType: string; base64Data: string }> {
-  const buf = await sharp(absolutePath, { animated: false, limitInputPixels: 100_000_000 })
-    .rotate()
-    .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality: 80, mozjpeg: true })
-    .toBuffer();
+  const buf = await withWorkloadLimit('sharp', () =>
+    sharp(absolutePath, { animated: false, limitInputPixels: 100_000_000 })
+      .rotate()
+      .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 80, mozjpeg: true })
+      .toBuffer()
+  );
 
   return {
     mimeType: 'image/jpeg',
@@ -240,12 +250,12 @@ export async function writeClassifiedDiskFolders(params: {
   };
 }
 
-export async function buildClassifiedDiskZip(params: {
+function populateClassifiedDiskZip(params: {
   sourceDir: string;
   clusters: IdentityCluster[];
   profiles: HumanImageBiometricProfile[];
   imageRelativePaths: Record<string, string>;
-}): Promise<Buffer> {
+}): JSZip {
   const resolvedSourceDir = path.resolve((params.sourceDir || '').trim());
   if (!fs.existsSync(resolvedSourceDir) || !fs.statSync(resolvedSourceDir).isDirectory()) {
     throw new Error(`Source directory not found: ${resolvedSourceDir}`);
@@ -274,12 +284,38 @@ export async function buildClassifiedDiskZip(params: {
       ) {
         continue;
       }
-      const data = fs.readFileSync(srcPath);
       const entryPath = sanitizeArchiveRelativePath(`${safeFolder}/${item.safeFilename}`);
-      zip.file(entryPath, data);
+      zip.file(entryPath, fs.createReadStream(srcPath), { compression: 'STORE' });
     }
   }
 
   zip.file('classification_manifest.json', JSON.stringify(manifest, null, 2));
-  return zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+  return zip;
+}
+
+export async function buildClassifiedDiskZipStream(
+  params: {
+    sourceDir: string;
+    clusters: IdentityCluster[];
+    profiles: HumanImageBiometricProfile[];
+    imageRelativePaths: Record<string, string>;
+  },
+  signal?: AbortSignal
+): Promise<ReadableStream<Uint8Array>> {
+  const zip = populateClassifiedDiskZip(params);
+  return streamZipObjectToWebStream(zip, { compression: 'STORE', signal });
+}
+
+export async function buildClassifiedDiskZip(params: {
+  sourceDir: string;
+  clusters: IdentityCluster[];
+  profiles: HumanImageBiometricProfile[];
+  imageRelativePaths: Record<string, string>;
+}): Promise<Buffer> {
+  const zip = populateClassifiedDiskZip(params);
+  const result = await withWorkloadLimit('zip', async () =>
+    zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' })
+  );
+  void buildCompressedArchive;
+  return result;
 }

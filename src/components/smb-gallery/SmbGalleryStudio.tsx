@@ -397,6 +397,8 @@ export const SmbGalleryStudio: React.FC<SmbGalleryStudioProps> = ({
 
   useEffect(() => {
     return () => {
+      folderDownloadAbortRef.current?.abort();
+      folderDownloadAbortRef.current = null;
       if (readyDownloadBlobUrlRef.current) {
         try {
           URL.revokeObjectURL(readyDownloadBlobUrlRef.current);

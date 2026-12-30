@@ -17,6 +17,7 @@ import {
   readResponseBytesWithLimit,
   safePublicFetch,
 } from './networkSecurity.ts';
+import { withWorkloadLimit } from './workloadGovernor.ts';
 
 export const GEMMA_MODEL_LABEL = 'Gemma 4 E2B (Open-Source Local Q4_K_M)';
 
@@ -35,16 +36,18 @@ export async function normalizeBufferToJpegDataUrl(
   input: Buffer,
   maxEdge = 640
 ): Promise<string> {
-  const jpegBuffer = await sharp(input, { animated: false, limitInputPixels: 100_000_000 })
-    .rotate()
-    .resize({
-      width: maxEdge,
-      height: maxEdge,
-      fit: 'inside',
-      withoutEnlargement: true,
-    })
-    .jpeg({ quality: 86, mozjpeg: true })
-    .toBuffer();
+  const jpegBuffer = await withWorkloadLimit('sharp', () =>
+    sharp(input, { animated: false, limitInputPixels: 100_000_000 })
+      .rotate()
+      .resize({
+        width: maxEdge,
+        height: maxEdge,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .jpeg({ quality: 86, mozjpeg: true })
+      .toBuffer()
+  );
 
   return `data:image/jpeg;base64,${jpegBuffer.toString('base64')}`;
 }

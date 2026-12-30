@@ -9,6 +9,8 @@ import {
   isGeminiApiKeyConfigured,
   mapGeminiOnlineError,
 } from '@/server/geminiOnlineService';
+import { getBackgroundJobQueue, JobQueueError } from '@/server/jobQueue';
+import { toWorkloadOverloadResponse } from '@/server/workloadGovernor';
 import {
   GeminiAspectRatio,
   GeminiImageSize,
@@ -113,6 +115,22 @@ export async function POST(req: NextRequest) {
           }))
       : undefined;
 
+    if (body?.async === true || body?.backgroundJob === true) {
+      const queue = getBackgroundJobQueue();
+      const job = queue.enqueue({
+        kind: 'ai-image-gen',
+        title: typeof body?.title === 'string' ? body.title : undefined,
+        payload: body as Record<string, unknown>,
+      });
+      return NextResponse.json(
+        {
+          job,
+          streamUrl: `/api/jobs/${encodeURIComponent(job.id)}/stream`,
+        },
+        { status: 202 }
+      );
+    }
+
     const result = await generateImagesWithGeminiOnline({
       model,
       mode,
@@ -127,10 +145,16 @@ export async function POST(req: NextRequest) {
       inpaintInvertMask,
       outpaintPadding,
       extraReferences,
+      signal: req.signal,
     });
 
     return NextResponse.json(result);
   } catch (err) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
+    if (err instanceof JobQueueError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     const mapped = mapGeminiOnlineError(err);
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });
   }

@@ -71,6 +71,13 @@ export function useFolderGalleryMediaActions({
     setFaceScanStatus({ isScanning: false, scanned: 0, total: 0, error: null });
   }, []);
 
+  useEffect(() => {
+    return () => {
+      faceScanAbortRef.current?.abort();
+      faceScanAbortRef.current = null;
+    };
+  }, []);
+
   const handleToggleStar = useCallback(
     (id: string) => {
       const target = itemsRef.current.find((item) => item.id === id);

@@ -23,6 +23,7 @@ import {
 } from './geminiOnlineService';
 import { getSqliteStore, type SqliteStore } from './sqliteDb';
 import { isValidGalleryFolderFileId, sanitizeMetaKey, sanitizeScope, sanitizeTagsArray } from './storageValidation';
+import { withWorkloadLimit } from './workloadGovernor';
 import {
   matchesVisualSearchMinScore,
   rankVisualSearchMatches,
@@ -129,28 +130,52 @@ function rgbToHsv(r: number, g: number, b: number): { h: number; s: number; v: n
 export async function extractVisualFingerprintFromBuffer(
   inputBuffer: Buffer
 ): Promise<{ fingerprint: VisualFingerprint; compactJpeg: Buffer; contentHash: string }> {
-  const meta = await sharp(inputBuffer, { limitInputPixels: 40_000_000 }).metadata();
-  const width = meta.width || 1;
-  const height = meta.height || 1;
-  const orientation = meta.orientation || 1;
-  const isRotated = orientation >= 5 && orientation <= 8;
-  const aspectRatio = Math.max(0.1, Math.min(10, isRotated ? height / width : width / height));
+  const rgbSize = 32;
+  const { aspectRatio, compactJpeg, contentHash, dHashRaw, rgb } = await withWorkloadLimit(
+    'sharp',
+    async () => {
+      const meta = await sharp(inputBuffer, { limitInputPixels: 40_000_000 }).metadata();
+      const width = meta.width || 1;
+      const height = meta.height || 1;
+      const orientation = meta.orientation || 1;
+      const isRotated = orientation >= 5 && orientation <= 8;
+      const computedAspectRatio = Math.max(
+        0.1,
+        Math.min(10, isRotated ? height / width : width / height)
+      );
 
-  // Compact JPEG used for hashing, multimodal embeddings, and optional reranking
-  const compactJpeg = await sharp(inputBuffer, { limitInputPixels: 40_000_000 })
-    .rotate()
-    .resize(384, 384, { fit: 'inside', withoutEnlargement: true })
-    .jpeg({ quality: 80, mozjpeg: false })
-    .toBuffer();
+      // Compact JPEG used for hashing, multimodal embeddings, and optional reranking
+      const jpegBuf = await sharp(inputBuffer, { limitInputPixels: 40_000_000 })
+        .rotate()
+        .resize(384, 384, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 80, mozjpeg: false })
+        .toBuffer();
 
-  const contentHash = createHash('sha256').update(compactJpeg).digest('hex');
+      const hash = createHash('sha256').update(jpegBuf).digest('hex');
 
-  // 1) 64-bit dHash on 9x8 grayscale grid
-  const dHashRaw = await sharp(compactJpeg)
-    .resize(9, 8, { fit: 'fill' })
-    .grayscale()
-    .raw()
-    .toBuffer();
+      // 1) 64-bit dHash on 9x8 grayscale grid
+      const dHash = await sharp(jpegBuf)
+        .resize(9, 8, { fit: 'fill' })
+        .grayscale()
+        .raw()
+        .toBuffer();
+
+      // 2) Color histogram (18 hue bins + 6 neutral/luminance bins) & style stats on 32x32 RGB
+      const { data: rgbData } = await sharp(jpegBuf)
+        .resize(rgbSize, rgbSize, { fit: 'fill' })
+        .removeAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+
+      return {
+        aspectRatio: computedAspectRatio,
+        compactJpeg: jpegBuf,
+        contentHash: hash,
+        dHashRaw: dHash,
+        rgb: rgbData,
+      };
+    }
+  );
 
   let bits = '';
   for (let y = 0; y < 8; y++) {
@@ -164,14 +189,6 @@ export async function extractVisualFingerprintFromBuffer(
   for (let i = 0; i < 64; i += 4) {
     dHashHex += parseInt(bits.slice(i, i + 4), 2).toString(16);
   }
-
-  // 2) Color histogram (18 hue bins + 6 neutral/luminance bins) & style stats on 32x32 RGB
-  const rgbSize = 32;
-  const { data: rgb } = await sharp(compactJpeg)
-    .resize(rgbSize, rgbSize, { fit: 'fill' })
-    .removeAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
 
   const colorHist = new Array<number>(24).fill(0);
   const pixelCount = rgbSize * rgbSize;

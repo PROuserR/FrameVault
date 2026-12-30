@@ -10,6 +10,7 @@ import {
   VIVID_BLOCK_PALETTE,
   type PixelBlastGameState,
 } from '@/utils/pixel-blast/pixelBlastLogic';
+import { releaseCanvasBackingStore } from '@/utils/media/mediaMemoryManager';
 
 interface RivalBoardCanvasProps {
   rivalState: PixelBlastGameState;
@@ -151,6 +152,14 @@ export const RivalBoardCanvas: React.FC<RivalBoardCanvasProps> = ({
     draw();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rivalState, rows, cols, canvasW, canvasH, keepAspectRatio, clampedFrame]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    return () => {
+      imgRef.current = null;
+      releaseCanvasBackingStore(canvas);
+    };
+  }, []);
 
   return (
     <div

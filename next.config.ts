@@ -3,6 +3,9 @@ import { buildAllowedDevOrigins } from './src/utils/core/devOriginConfig';
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: buildAllowedDevOrigins(),
+  // Kept true intentionally because FrameVault renders blob:, data:, local folder,
+  // and SMB session URLs directly. Server-managed raster media uses cached Sharp
+  // WebP/AVIF thumbnails via `?thumb=1&w=...&fmt=auto` on /api/storage/* and /api/smb/file.
   images: {
     unoptimized: true,
   },

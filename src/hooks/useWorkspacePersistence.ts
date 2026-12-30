@@ -5,13 +5,12 @@ import {
   useRef,
   useCallback,
   useMemo,
-  type Dispatch,
-  type SetStateAction,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import { queryKeys } from '@/utils/core/queryClient';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import { useCaptureStore } from '@/stores/useCaptureStore';
 import {
   DEFAULT_STUDIO_THEME_CONFIG,
   STUDIO_THEME_PRESETS,
@@ -43,9 +42,6 @@ import {
   type AppliedLocalProfileDetail,
 } from '@/utils/settings/localAccountClient';
 import type { WorkspaceTabId } from '@/components/layout/Header';
-import type { ExtractorMode } from '@/components/scraper/ScraperControls';
-import type { FaceScanResult, ScrapedImage } from '@/utils/scraper/scraperLogic';
-import type { NotificationInput } from '@/utils/core/notificationLogic';
 import {
   ACTIVE_EXPORT_PRESET_STORAGE_KEY,
   BATCH_EXPORT_PRESETS_EVENT,
@@ -57,28 +53,22 @@ import {
   setActiveExportPresetId,
 } from '@/utils/editor/batchExportPresets';
 import {
-  CUSTOM_LLM_SETTINGS_EVENT,
   CUSTOM_LLM_STORAGE_KEY,
-  loadCustomLlmSettings,
   sanitizeCustomLlmSettings,
-  saveCustomLlmSettings,
   type CustomLlmSettings,
 } from '@/utils/assistant/customLlmConfig';
 import {
-  LOCAL_IMAGE_GEN_SETTINGS_EVENT,
   LOCAL_IMAGE_GEN_STORAGE_KEY,
-  loadImageGenSettings,
   sanitizeImageGenSettings,
-  saveImageGenSettings,
   type ImageGenEndpointSettings,
 } from '@/utils/image-gen/localImageGenConfig';
 import {
   IMAGE_GEN_PROMPT_HISTORY_STORAGE_KEY,
-  IMAGE_GEN_UI_MODE_EVENT,
+  IMAGE_GEN_UI_MODE_STORAGE_KEY,
   MAX_PROMPT_HISTORY_ENTRIES,
-  writeImageGenUiMode,
   writeSidebarCollapsedPreference,
 } from '@/utils/image-gen/imageGenUxLogic';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 import {
   PLAYER_MARKERS_STORAGE_KEY,
   PLAYER_POSITIONS_STORAGE_KEY,
@@ -103,51 +93,13 @@ import {
 } from '@/utils/settings/setupWizardLogic';
 import {
   resolveWorkspaceTabFromUrlParam,
-  type UnifiedEditorTool,
 } from '@/utils/editor/unifiedEditorLogic';
-import type { RatingMap, TriageMap } from '@/utils/gallery/galleryTriageLogic';
 
 export interface UseWorkspacePersistenceOptions {
-  images: ScrapedImage[];
-  setImages: Dispatch<SetStateAction<ScrapedImage[]>>;
-  selectedImageId: string | null;
-  setSelectedImage: Dispatch<SetStateAction<ScrapedImage | null>>;
-  faceScanMap: Record<string, FaceScanResult>;
-  setFaceScanMap: Dispatch<SetStateAction<Record<string, FaceScanResult>>>;
-  pageTitle: string;
-  setPageTitle: Dispatch<SetStateAction<string>>;
-  sourceUrl: string;
-  setSourceUrl: Dispatch<SetStateAction<string>>;
-  unshrunkCount: number;
-  setUnshrunkCount: Dispatch<SetStateAction<number>>;
-  activeCaptureMode: ExtractorMode;
-  setActiveCaptureMode: Dispatch<SetStateAction<ExtractorMode>>;
-  triageMap: TriageMap;
-  setTriageMap: Dispatch<SetStateAction<TriageMap>>;
-  ratingMap: RatingMap;
-  setRatingMap: Dispatch<SetStateAction<RatingMap>>;
   restorePausedDownloads: () => void;
 }
 
 export function useWorkspacePersistence({
-  images,
-  setImages,
-  selectedImageId,
-  setSelectedImage,
-  faceScanMap,
-  setFaceScanMap,
-  pageTitle,
-  setPageTitle,
-  sourceUrl,
-  setSourceUrl,
-  unshrunkCount,
-  setUnshrunkCount,
-  activeCaptureMode,
-  setActiveCaptureMode,
-  triageMap,
-  setTriageMap,
-  ratingMap,
-  setRatingMap,
   restorePausedDownloads,
 }: UseWorkspacePersistenceOptions) {
   const queryClient = useQueryClient();
@@ -156,33 +108,13 @@ export function useWorkspacePersistence({
     themeConfig,
     themeHydrated,
     activeTab,
-    visitedTabs,
-    editorRequestedTool,
-    galleryRequestedSource,
-    requestedSettingsSection,
-    activeExportPreset,
-    relayUrl,
-    instagramMaxPosts,
-    showCapturePreviews,
     isSidebarCollapsed,
-    isSetupWizardOpen,
-    setupWizardState,
   } = useWorkspaceStore(
     useShallow((s) => ({
       themeConfig: s.themeConfig,
       themeHydrated: s.themeHydrated,
       activeTab: s.activeTab,
-      visitedTabs: s.visitedTabs,
-      editorRequestedTool: s.editorRequestedTool,
-      galleryRequestedSource: s.galleryRequestedSource,
-      requestedSettingsSection: s.requestedSettingsSection,
-      activeExportPreset: s.activeExportPreset,
-      relayUrl: s.relayUrl,
-      instagramMaxPosts: s.instagramMaxPosts,
-      showCapturePreviews: s.showCapturePreviews,
       isSidebarCollapsed: s.isSidebarCollapsed,
-      isSetupWizardOpen: s.isSetupWizardOpen,
-      setupWizardState: s.setupWizardState,
     }))
   );
 
@@ -375,19 +307,20 @@ export function useWorkspacePersistence({
           const restoredCapture = sanitizeCaptureSessionSnapshot(s.captureSession);
           if (restoredCapture && (restoredCapture.images.length > 0 || restoredCapture.sourceUrl)) {
             skipNextCaptureSaveRef.current = true;
-            setImages(restoredCapture.images);
-            setPageTitle(restoredCapture.pageTitle);
-            setSourceUrl(restoredCapture.sourceUrl);
-            setUnshrunkCount(restoredCapture.unshrunkCount);
-            setActiveCaptureMode(restoredCapture.activeCaptureMode);
-            setTriageMap(restoredCapture.triageMap);
-            setRatingMap(restoredCapture.ratingMap);
-            setFaceScanMap(restoredCapture.faceScanMap);
+            const cap = useCaptureStore.getState();
+            cap.setImages(restoredCapture.images);
+            cap.setPageTitle(restoredCapture.pageTitle);
+            cap.setSourceUrl(restoredCapture.sourceUrl);
+            cap.setUnshrunkCount(restoredCapture.unshrunkCount);
+            cap.setActiveCaptureMode(restoredCapture.activeCaptureMode);
+            cap.setTriageMap(restoredCapture.triageMap);
+            cap.setRatingMap(restoredCapture.ratingMap);
+            cap.setFaceScanMap(restoredCapture.faceScanMap);
             if (restoredCapture.selectedImageId) {
               const foundSelected =
                 restoredCapture.images.find((img) => img.id === restoredCapture.selectedImageId) ||
                 null;
-              setSelectedImage(foundSelected);
+              cap.setSelectedImage(foundSelected);
             }
           }
           if (!hasExplicitAssistantParam && typeof s.assistantOpen === 'boolean') {
@@ -432,15 +365,14 @@ export function useWorkspacePersistence({
                   s.imageGenSettings as Partial<ImageGenEndpointSettings>
                 );
                 storage.setItem(LOCAL_IMAGE_GEN_STORAGE_KEY, JSON.stringify(cleanImg));
-                window.dispatchEvent(
-                  new CustomEvent<ImageGenEndpointSettings>(LOCAL_IMAGE_GEN_SETTINGS_EVENT, {
-                    detail: cleanImg,
-                  })
-                );
+                useAiSettingsStore.getState().setImageGenSettings(cleanImg, { persist: false });
               }
 
               if (s.imageGenUiMode === 'simple' || s.imageGenUiMode === 'pro') {
-                writeImageGenUiMode(storage, s.imageGenUiMode);
+                useAiSettingsStore
+                  .getState()
+                  .setImageGenUiMode(s.imageGenUiMode, { persist: false });
+                storage.setItem(IMAGE_GEN_UI_MODE_STORAGE_KEY, s.imageGenUiMode);
               }
 
               if (Array.isArray(s.imageGenPromptHistory)) {
@@ -455,11 +387,7 @@ export function useWorkspacePersistence({
                   s.customLlmSettings as Partial<CustomLlmSettings>
                 );
                 storage.setItem(CUSTOM_LLM_STORAGE_KEY, JSON.stringify(cleanLlm));
-                window.dispatchEvent(
-                  new CustomEvent<CustomLlmSettings>(CUSTOM_LLM_SETTINGS_EVENT, {
-                    detail: cleanLlm,
-                  })
-                );
+                useAiSettingsStore.getState().setCustomLlmSettings(cleanLlm, { persist: false });
               }
 
               if (s.playerPrefs && typeof s.playerPrefs === 'object') {
@@ -523,11 +451,6 @@ export function useWorkspacePersistence({
         scheduleAutoProfileSync();
       }
     };
-    const onImageGenUiModeChanged = () => {
-      if (sqliteWorkspaceHydratedRef.current) {
-        scheduleAutoProfileSync();
-      }
-    };
     const onGalleryMetaChanged = () => {
       if (sqliteWorkspaceHydratedRef.current) {
         scheduleAutoProfileSync();
@@ -548,10 +471,19 @@ export function useWorkspacePersistence({
         setRelayUrl(detail.relayUrl);
       }
       setActiveExportPreset(getActiveExportPreset());
+      useAiSettingsStore.getState().hydrateFromStorage();
     };
 
+    const unsubAiUiMode = useAiSettingsStore.subscribe(
+      (state) => state.imageGenUiMode,
+      () => {
+        if (sqliteWorkspaceHydratedRef.current) {
+          scheduleAutoProfileSync();
+        }
+      }
+    );
+
     window.addEventListener(BATCH_EXPORT_PRESETS_EVENT, onExportPresetsChanged);
-    window.addEventListener(IMAGE_GEN_UI_MODE_EVENT, onImageGenUiModeChanged);
     window.addEventListener(GALLERY_META_CHANGED_EVENT, onGalleryMetaChanged);
     window.addEventListener(LOCAL_PROFILE_APPLIED_EVENT, onLocalProfileApplied);
 
@@ -560,37 +492,28 @@ export function useWorkspacePersistence({
 
     return () => {
       cancelled = true;
+      unsubAiUiMode();
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener(BATCH_EXPORT_PRESETS_EVENT, onExportPresetsChanged);
-      window.removeEventListener(IMAGE_GEN_UI_MODE_EVENT, onImageGenUiModeChanged);
       window.removeEventListener(GALLERY_META_CHANGED_EVENT, onGalleryMetaChanged);
       window.removeEventListener(LOCAL_PROFILE_APPLIED_EVENT, onLocalProfileApplied);
     };
   }, [
     queryClient,
     restorePausedDownloads,
-    setActiveCaptureMode,
     setActiveExportPreset,
     setEditorRequestedTool,
-    setFaceScanMap,
     setGalleryRequestedSource,
-    setImages,
     setInstagramMaxPosts,
     setIsAssistantOpen,
     setIsSidebarCollapsed,
-    setPageTitle,
-    setRatingMap,
     setRelayUrl,
-    setSelectedImage,
     setSetupWizardState,
     setShowCapturePreviews,
-    setSourceUrl,
     setStoreActiveTab,
     setThemeConfig,
     setThemeHydrated,
     setTrayImages,
-    setTriageMap,
-    setUnshrunkCount,
   ]);
 
   // Persist Working Tray changes & mirror SQLite coalescer metrics via imperative subscriptions
@@ -622,59 +545,90 @@ export function useWorkspacePersistence({
         saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.assistantOpen, isOpen, 120);
       }
     );
+    const unsubIgMax = useWorkspaceStore.subscribe(
+      (s) => s.instagramMaxPosts,
+      (nextMax) => {
+        if (!sqliteWorkspaceHydratedRef.current) return;
+        if (skipNextIgMaxSaveRef.current) {
+          skipNextIgMaxSaveRef.current = false;
+          return;
+        }
+        saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.instagramMaxPosts, nextMax, 200);
+      }
+    );
+    const unsubProfileSyncPrefs = useWorkspaceStore.subscribe(
+      (s) => ({
+        showCapturePreviews: s.showCapturePreviews,
+        relayUrl: s.relayUrl,
+      }),
+      () => {
+        if (!sqliteWorkspaceHydratedRef.current) return;
+        scheduleAutoProfileSync();
+      },
+      {
+        equalityFn: (a, b) =>
+          a.showCapturePreviews === b.showCapturePreviews && a.relayUrl === b.relayUrl,
+      }
+    );
+    const unsubCaptureSession = useCaptureStore.subscribe(
+      (s) => ({
+        images: s.images,
+        pageTitle: s.pageTitle,
+        sourceUrl: s.sourceUrl,
+        unshrunkCount: s.unshrunkCount,
+        activeCaptureMode: s.activeCaptureMode,
+        triageMap: s.triageMap,
+        ratingMap: s.ratingMap,
+        selectedImageId: s.selectedImage?.id ?? null,
+        faceScanMap: s.faceScanMap,
+      }),
+      (next) => {
+        if (!sqliteWorkspaceHydratedRef.current) return;
+        if (skipNextCaptureSaveRef.current) {
+          skipNextCaptureSaveRef.current = false;
+          return;
+        }
+        const snapshot = sanitizeCaptureSessionSnapshot({
+          images: next.images,
+          pageTitle: next.pageTitle,
+          sourceUrl: next.sourceUrl,
+          unshrunkCount: next.unshrunkCount,
+          activeCaptureMode: next.activeCaptureMode as PersistableCaptureMode,
+          triageMap: next.triageMap,
+          ratingMap: next.ratingMap,
+          selectedImageId: next.selectedImageId,
+          faceScanMap: next.faceScanMap,
+          updatedAt: Date.now(),
+        });
+        if (snapshot) {
+          saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.captureSession, snapshot, 250, 850);
+        }
+      },
+      {
+        equalityFn: (a, b) =>
+          a.images === b.images &&
+          a.pageTitle === b.pageTitle &&
+          a.sourceUrl === b.sourceUrl &&
+          a.unshrunkCount === b.unshrunkCount &&
+          a.activeCaptureMode === b.activeCaptureMode &&
+          a.triageMap === b.triageMap &&
+          a.ratingMap === b.ratingMap &&
+          a.selectedImageId === b.selectedImageId &&
+          a.faceScanMap === b.faceScanMap,
+      }
+    );
     const unsubMetrics = subscribeSqliteWriteMetrics((metrics) => {
       useWorkspaceStore.getState().setSqliteSyncMetrics(metrics);
     });
     return () => {
       unsubTray();
       unsubAssistantOpen();
+      unsubIgMax();
+      unsubProfileSyncPrefs();
+      unsubCaptureSession();
       unsubMetrics();
     };
   }, []);
-
-  // Persist Capture Studio results, triage flags, star ratings, face scan results, and active lightbox item into SQLite
-  useEffect(() => {
-    if (!sqliteWorkspaceHydratedRef.current) return;
-    if (skipNextCaptureSaveRef.current) {
-      skipNextCaptureSaveRef.current = false;
-      return;
-    }
-    const snapshot = sanitizeCaptureSessionSnapshot({
-      images,
-      pageTitle,
-      sourceUrl,
-      unshrunkCount,
-      activeCaptureMode: activeCaptureMode as PersistableCaptureMode,
-      triageMap,
-      ratingMap,
-      selectedImageId,
-      faceScanMap,
-      updatedAt: Date.now(),
-    });
-    if (snapshot) {
-      saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.captureSession, snapshot, 250, 850);
-    }
-  }, [
-    images,
-    pageTitle,
-    sourceUrl,
-    unshrunkCount,
-    activeCaptureMode,
-    triageMap,
-    ratingMap,
-    selectedImageId,
-    faceScanMap,
-  ]);
-
-  // Persist Instagram max posts preference in SQLite
-  useEffect(() => {
-    if (!sqliteWorkspaceHydratedRef.current) return;
-    if (skipNextIgMaxSaveRef.current) {
-      skipNextIgMaxSaveRef.current = false;
-      return;
-    }
-    saveWorkspaceSettingToSqlite(SQLITE_KV_KEYS.instagramMaxPosts, instagramMaxPosts, 200);
-  }, [instagramMaxPosts]);
 
   // Sync full theme tokens, typography, radius, density & dark class after SQLite hydration
   useEffect(() => {
@@ -702,7 +656,7 @@ export function useWorkspacePersistence({
       return;
     }
     scheduleAutoProfileSync();
-  }, [themeConfig, isSidebarCollapsed, showCapturePreviews, relayUrl, themeHydrated]);
+  }, [themeConfig, isSidebarCollapsed, themeHydrated]);
 
   const handleChangeThemeConfig = useCallback((next: StudioThemeConfig) => {
     setThemeConfig(next);
@@ -777,15 +731,13 @@ export function useWorkspacePersistence({
       setShowCapturePreviews(config.showCapturePreviews);
       saveWorkspaceSettingToSqlite('showCapturePreviews', config.showCapturePreviews);
 
-      writeImageGenUiMode(
-        typeof window !== 'undefined' ? window.localStorage : null,
-        config.imageGenUiMode
-      );
+      const aiStore = useAiSettingsStore.getState();
+      aiStore.setImageGenUiMode(config.imageGenUiMode);
 
-      const currentImg = loadImageGenSettings();
+      const currentImg = aiStore.imageGenSettings;
       const backendChanged = currentImg.backend !== config.imageGenBackend;
       const endpointDefaults = resolveBackendBaseUrlForWizard(config.imageGenBackend);
-      saveImageGenSettings({
+      aiStore.setImageGenSettings({
         ...currentImg,
         backend: config.imageGenBackend,
         baseUrl: backendChanged ? endpointDefaults.baseUrl : currentImg.baseUrl,
@@ -795,9 +747,9 @@ export function useWorkspacePersistence({
         model: config.imageGenModel || (backendChanged ? '' : currentImg.model),
       });
 
-      const currentLlm = loadCustomLlmSettings();
+      const currentLlm = aiStore.customLlmSettings;
       const providerChanged = currentLlm.provider !== config.llmProvider;
-      saveCustomLlmSettings({
+      aiStore.setCustomLlmSettings({
         ...currentLlm,
         provider: config.llmProvider,
         baseUrl: providerChanged
@@ -843,22 +795,12 @@ export function useWorkspacePersistence({
     effectiveTheme,
     theme,
     activeTab,
-    visitedTabs,
-    editorRequestedTool,
+    isSidebarCollapsed,
     setEditorRequestedTool,
     handleClearEditorRequestedTool,
-    galleryRequestedSource,
     setGalleryRequestedSource,
     handleClearGalleryRequestedSource,
-    requestedSettingsSection,
-    activeExportPreset,
-    relayUrl,
-    instagramMaxPosts,
     setInstagramMaxPosts,
-    showCapturePreviews,
-    isSidebarCollapsed,
-    isSetupWizardOpen,
-    setupWizardState,
     markTabVisited,
     handleSelectTab,
     handleOpenSettingsSection,

@@ -81,6 +81,10 @@ import { VideoPlayerSettingsMenu } from '@/components/media-player/VideoPlayerSe
 import { VideoGifExtractorModal } from '@/components/media-player/VideoGifExtractorModal';
 import { MediaMarkersPopover } from '@/components/media-player/MediaMarkersPopover';
 import { LightboxTransportBar } from '@/components/media-player/LightboxTransportBar';
+import {
+  pauseAllActiveMediaElements,
+  pauseMediaElement,
+} from '@/utils/media/mediaMemoryManager';
 
 const FRAME_STEP_SEC = 1 / 30;
 const FULLSCREEN_IDLE_HIDE_MS = 2800;
@@ -298,21 +302,34 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current);
       if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      pauseMediaElement(mediaRef.current, true);
       if (scrubVideoRef.current) {
-        try {
-          scrubVideoRef.current.pause();
-          scrubVideoRef.current.removeAttribute('src');
-          scrubVideoRef.current.load();
-        } catch {
-          // ignore
-        }
+        pauseMediaElement(scrubVideoRef.current, true);
         scrubVideoRef.current = null;
       }
+      scrubCacheRef.current.clear();
       if (subtitleUrlRef.current) {
         URL.revokeObjectURL(subtitleUrlRef.current);
         subtitleUrlRef.current = null;
       }
     };
+  }, []);
+
+  useEffect(() => {
+    if (gifModalOpen) {
+      pauseMediaElement(mediaRef.current, false);
+      setIsPlaying(false);
+    }
+  }, [gifModalOpen]);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        pauseMediaElement(mediaRef.current, false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, []);
 
   useEffect(() => {
@@ -423,6 +440,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
 
     const prefs = loadPlayerPreferences();
     const el = mediaRef.current;
+    pauseAllActiveMediaElements(el);
     if (el) {
       el.volume = prefs.volume;
       el.muted = prefs.isMuted;

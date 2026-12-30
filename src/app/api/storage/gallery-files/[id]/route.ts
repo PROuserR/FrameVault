@@ -7,6 +7,12 @@ import { NextResponse } from 'next/server';
 import { SANDBOX_MEDIA_CSP, resolveSafeServedMediaType } from '@/server/networkSecurity';
 import { getSqliteStore } from '@/server/sqliteDb';
 import { isValidGalleryFolderFileId } from '@/server/storageValidation';
+import {
+  buildThumbCacheKey,
+  getOrCreateOptimizedThumb,
+  isOptimizableRasterMime,
+  parseThumbRequest,
+} from '@/server/imageThumbOptimizer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,6 +46,53 @@ export async function GET(
     const allowInline = record.isInlineSafe && !safeMedia.forceAttachment;
     const disposition = allowInline ? 'inline' : 'attachment';
     const servedContentType = safeMedia.forceAttachment ? safeMedia.contentType : record.mimeType;
+
+    // Optional cached WebP/AVIF thumbnails for server-managed raster gallery images
+    const reqUrl = new URL(req.url);
+    const thumbReq = parseThumbRequest(reqUrl.searchParams, req.headers.get('accept'));
+    if (thumbReq.enabled && allowInline && isOptimizableRasterMime(servedContentType)) {
+      const cacheKey = buildThumbCacheKey({
+        namespace: 'gallery-file',
+        id: decoded,
+        width: thumbReq.width,
+        format: thumbReq.format,
+        sourceByteLength: totalLength,
+      });
+      const thumb = await getOrCreateOptimizedThumb({
+        cacheKey,
+        sourceBuffer: fullBuffer,
+        sourceMime: servedContentType,
+        width: thumbReq.width,
+        format: thumbReq.format,
+      });
+
+      const ifNoneMatch = req.headers.get('if-none-match');
+      if (ifNoneMatch && ifNoneMatch === thumb.etag) {
+        return new NextResponse(null, {
+          status: 304,
+          headers: {
+            ETag: thumb.etag,
+            Vary: 'Accept',
+            'Cache-Control': 'private, max-age=86400',
+          },
+        });
+      }
+
+      return new NextResponse(new Uint8Array(thumb.buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': thumb.contentType,
+          'Content-Length': String(thumb.buffer.byteLength),
+          ETag: thumb.etag,
+          Vary: 'Accept',
+          'X-FrameVault-Thumb': thumb.optimized ? (thumb.cacheHit ? 'hit' : 'miss') : 'fallback',
+          'Content-Disposition': `inline; filename="${safeFilename}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': SANDBOX_MEDIA_CSP,
+          'Cache-Control': 'private, max-age=86400',
+        },
+      });
+    }
 
     const rangeHeader = req.headers.get('range');
     if (rangeHeader && allowInline) {

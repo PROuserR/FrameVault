@@ -8,6 +8,10 @@ import assert from 'node:assert/strict';
 import { useWorkspaceStore } from './useWorkspaceStore';
 import { useBackgroundJobsStore } from './useBackgroundJobsStore';
 import { useGalleryMetadataStore } from './useGalleryMetadataStore';
+import { useAiSettingsStore } from './useAiSettingsStore';
+import { useCaptureStore } from './useCaptureStore';
+import { DEFAULT_IMAGE_GEN_SETTINGS } from '@/utils/image-gen/localImageGenConfig';
+import { DEFAULT_CUSTOM_LLM_SETTINGS } from '@/utils/assistant/customLlmConfig';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import type { BackgroundJobSnapshot } from '@/utils/core/backgroundJobTypes';
 
@@ -185,4 +189,136 @@ test('useGalleryMetadataStore supports replaceAll, mergeScope, setEntry, and pat
 
   store.getState().setEntry('local:c.jpg', null);
   assert.equal(store.getState().metaMap['local:c.jpg'], undefined);
+});
+
+test('useAiSettingsStore centralizes AI settings, UI mode, and gallery focus filter handoff', () => {
+  const store = useAiSettingsStore;
+  store.setState({
+    imageGenSettings: { ...DEFAULT_IMAGE_GEN_SETTINGS },
+    customLlmSettings: { ...DEFAULT_CUSTOM_LLM_SETTINGS },
+    imageGenUiMode: 'simple',
+    comfyCapabilities: null,
+    settingsRevision: 0,
+    pendingGalleryFocusFilter: null,
+  });
+
+  let imgCalls = 0;
+  let uiCalls = 0;
+  const unsubImg = store.subscribe(
+    (s) => s.imageGenSettings,
+    () => {
+      imgCalls += 1;
+    }
+  );
+  const unsubUi = store.subscribe(
+    (s) => s.imageGenUiMode,
+    () => {
+      uiCalls += 1;
+    }
+  );
+
+  try {
+    store.getState().setImageGenSettings(
+      { ...DEFAULT_IMAGE_GEN_SETTINGS, backend: 'a1111', baseUrl: 'http://127.0.0.1:7860' },
+      { persist: false }
+    );
+    assert.equal(store.getState().imageGenSettings.backend, 'a1111');
+    assert.equal(imgCalls, 1);
+    assert.equal(uiCalls, 0);
+    assert.equal(store.getState().settingsRevision, 1);
+
+    store.getState().setImageGenUiMode('pro', { persist: false });
+    assert.equal(store.getState().imageGenUiMode, 'pro');
+    assert.equal(uiCalls, 1);
+    assert.equal(store.getState().settingsRevision, 2);
+
+    store.getState().setCustomLlmSettings(
+      { ...DEFAULT_CUSTOM_LLM_SETTINGS, model: 'test-model' },
+      { persist: false }
+    );
+    assert.equal(store.getState().customLlmSettings.model, 'test-model');
+    assert.equal(store.getState().settingsRevision, 3);
+
+    // Gallery focus filter respects source matching and clears on consume
+    store.getState().requestGalleryFocusFilter({
+      source: 'smb',
+      tag: 'portraits',
+      query: '',
+    });
+    assert.equal(store.getState().consumeGalleryFocusFilter('local'), null);
+    assert.notEqual(store.getState().pendingGalleryFocusFilter, null);
+    const consumed = store.getState().consumeGalleryFocusFilter('smb');
+    assert.equal(consumed?.tag, 'portraits');
+    assert.equal(store.getState().pendingGalleryFocusFilter, null);
+  } finally {
+    unsubImg();
+    unsubUi();
+  }
+});
+
+test('useCaptureStore isolates slice updates, manages triage/ratings, and wraps lightbox navigation', () => {
+  const store = useCaptureStore;
+  store.getState().resetCaptureState();
+
+  let imagesCalls = 0;
+  let triageCalls = 0;
+  const unsubImages = store.subscribe(
+    (s) => s.images.length,
+    () => {
+      imagesCalls += 1;
+    }
+  );
+  const unsubTriage = store.subscribe(
+    (s) => s.triageMap,
+    () => {
+      triageCalls += 1;
+    }
+  );
+
+  try {
+    const a = makeImage('cap-a');
+    const b = makeImage('cap-b');
+    const c = makeImage('cap-c');
+
+    store.getState().setImages([a, b, c]);
+    assert.equal(imagesCalls, 1);
+    assert.equal(triageCalls, 0);
+
+    // Triage/rating mutations do not notify images.length subscribers
+    store.getState().setTriage(['cap-a', 'cap-b'], 'keep');
+    store.getState().setTriage(['cap-b'], null);
+    assert.equal(store.getState().triageMap['cap-a'], 'keep');
+    assert.equal(store.getState().triageMap['cap-b'], undefined);
+    assert.equal(imagesCalls, 1);
+    assert.equal(triageCalls, 2);
+
+    store.getState().setRating(['cap-a'], 5);
+    assert.equal(store.getState().ratingMap['cap-a'], 5);
+    store.getState().setRating(['cap-a'], 0);
+    assert.equal(store.getState().ratingMap['cap-a'], undefined);
+
+    // Lightbox navigation wraps cleanly forward and backward
+    store.getState().setSelectedImage(a);
+    store.getState().navigateLightbox(-1);
+    assert.equal(store.getState().selectedImage?.id, 'cap-c');
+    store.getState().navigateLightbox(1);
+    assert.equal(store.getState().selectedImage?.id, 'cap-a');
+    store.getState().closeLightbox();
+    assert.equal(store.getState().selectedImage, null);
+
+    // Dispatch-style functional updater support
+    store.getState().setUnshrunkCount((prev) => prev + 2);
+    assert.equal(store.getState().unshrunkCount, 2);
+
+    // Reset clears session state cleanly
+    store.getState().resetCaptureState();
+    assert.equal(store.getState().images.length, 0);
+    assert.deepEqual(store.getState().triageMap, {});
+    assert.deepEqual(store.getState().ratingMap, {});
+    assert.equal(store.getState().unshrunkCount, 0);
+  } finally {
+    unsubImages();
+    unsubTriage();
+    store.getState().resetCaptureState();
+  }
 });

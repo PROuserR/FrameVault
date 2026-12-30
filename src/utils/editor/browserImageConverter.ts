@@ -14,6 +14,10 @@ import {
   type ConverterResolutionMode,
   type ConvertibleImageFormat,
 } from '@/utils/editor/imageConverterLogic';
+import {
+  releaseCanvasBackingStore,
+  revokeObjectUrlSafely,
+} from '@/utils/media/mediaMemoryManager';
 
 export interface ConvertImageOptions {
   sourceUrl: string;
@@ -195,10 +199,15 @@ export async function convertImageAsset(
   }
 
   // Try fast browser canvas decode + encode first, falling back to /api/convert if browser decode fails
+  let createdDecodeUrl: string | null = null;
+  let icoCanvas: HTMLCanvasElement | null = null;
+  let workCanvas: HTMLCanvasElement | null = null;
   try {
-    const decodeUrl =
-      options.sourceUrl ||
-      (inputInfo?.blob ? URL.createObjectURL(inputInfo.blob) : '');
+    let decodeUrl = options.sourceUrl;
+    if (!decodeUrl && inputInfo?.blob) {
+      createdDecodeUrl = URL.createObjectURL(inputInfo.blob);
+      decodeUrl = createdDecodeUrl;
+    }
     const img = await loadImageElement(decodeUrl);
     const sourceWidth = Math.max(1, img.naturalWidth || img.width || 1);
     const sourceHeight = Math.max(1, img.naturalHeight || img.height || 1);
@@ -217,10 +226,10 @@ export async function convertImageAsset(
 
     if (options.targetFormat === 'ico') {
       const fitted = fitSquareIconDimensions(targetW, targetH, options.icoSize ?? 256);
-      const canvas = document.createElement('canvas');
-      canvas.width = fitted.canvasSize;
-      canvas.height = fitted.canvasSize;
-      const ctx = canvas.getContext('2d');
+      icoCanvas = document.createElement('canvas');
+      icoCanvas.width = fitted.canvasSize;
+      icoCanvas.height = fitted.canvasSize;
+      const ctx = icoCanvas.getContext('2d');
       if (!ctx) throw new Error('2D canvas context unavailable.');
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
@@ -232,7 +241,7 @@ export async function convertImageAsset(
         fitted.drawWidth,
         fitted.drawHeight
       );
-      const pngBlob = await canvasToBlob(canvas, 'image/png');
+      const pngBlob = await canvasToBlob(icoCanvas, 'image/png');
       const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
       const icoBytes = encodePngToIcoBytes(pngBytes, fitted.canvasSize, fitted.canvasSize);
       const icoBlob = new Blob([icoBytes.slice()], { type: meta.mimeType });
@@ -252,10 +261,10 @@ export async function convertImageAsset(
       };
     }
 
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
+    workCanvas = document.createElement('canvas');
+    workCanvas.width = targetW;
+    workCanvas.height = targetH;
+    const ctx = workCanvas.getContext('2d');
     if (!ctx) throw new Error('2D canvas context unavailable.');
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -293,7 +302,7 @@ export async function convertImageAsset(
     }
 
     const encodedBlob = await canvasToBlob(
-      canvas,
+      workCanvas,
       meta.mimeType,
       options.targetFormat === 'png' ? undefined : qualityNormalized
     );
@@ -313,5 +322,9 @@ export async function convertImageAsset(
     };
   } catch {
     return convertViaServerApi(options, inputInfo?.blob ?? null);
+  } finally {
+    releaseCanvasBackingStore(icoCanvas);
+    releaseCanvasBackingStore(workCanvas);
+    revokeObjectUrlSafely(createdDecodeUrl);
   }
 }

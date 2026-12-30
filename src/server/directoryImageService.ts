@@ -16,6 +16,7 @@ import {
   computeTargetDimensions,
   buildOutputFilename,
 } from '@/utils/editor/imageTransformLogic.ts';
+import { withWorkloadLimit, WorkloadOverloadError } from './workloadGovernor.ts';
 
 const SUPPORTED_IMAGE_EXTENSIONS = new Set([
   '.jpg',
@@ -168,7 +169,9 @@ export async function scanDirectoryImages(
     try {
       const stat = fs.lstatSync(fullPath);
       if (stat.isSymbolicLink() || !stat.isFile()) continue;
-      const metadata = await sharp(fullPath, { animated: false, limitInputPixels: 100_000_000 }).metadata();
+      const metadata = await withWorkloadLimit('sharp', () =>
+        sharp(fullPath, { animated: false, limitInputPixels: 100_000_000 }).metadata()
+      );
       const isRotatedExif =
         metadata.orientation && [5, 6, 7, 8].includes(metadata.orientation);
       const rawW = metadata.width || 0;
@@ -186,7 +189,8 @@ export async function scanDirectoryImages(
         height,
         format: (metadata.format || path.extname(fullPath).slice(1) || 'jpeg').toLowerCase(),
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof WorkloadOverloadError) throw err;
       // Skip unreadable or corrupted image files
     }
   }
@@ -204,82 +208,84 @@ export async function processSingleServerImage(
     output: OutputConfig;
   }
 ): Promise<{ buffer: Buffer; width: number; height: number; format: string }> {
-  const baseSharp = sharp(inputPath, { animated: false, limitInputPixels: 100_000_000 }).rotate();
-  const orientedMeta = await baseSharp.clone().metadata();
-  const isRotatedExif =
-    orientedMeta.orientation && [5, 6, 7, 8].includes(orientedMeta.orientation);
-  const rawW = orientedMeta.width || 1;
-  const rawH = orientedMeta.height || 1;
-  const srcW = isRotatedExif ? rawH : rawW;
-  const srcH = isRotatedExif ? rawW : rawH;
+  return withWorkloadLimit('sharp', async () => {
+    const baseSharp = sharp(inputPath, { animated: false, limitInputPixels: 100_000_000 }).rotate();
+    const orientedMeta = await baseSharp.clone().metadata();
+    const isRotatedExif =
+      orientedMeta.orientation && [5, 6, 7, 8].includes(orientedMeta.orientation);
+    const rawW = orientedMeta.width || 1;
+    const rawH = orientedMeta.height || 1;
+    const srcW = isRotatedExif ? rawH : rawW;
+    const srcH = isRotatedExif ? rawW : rawH;
 
-  let pipeline = baseSharp;
-  let workingW = srcW;
-  let workingH = srcH;
+    let pipeline = baseSharp;
+    let workingW = srcW;
+    let workingH = srcH;
 
-  if (options.cropEnabled && (options.cropRect || options.normalizedCrop)) {
-    const resolvedCrop = options.cropRect
-      ? clampCropRect(options.cropRect, srcW, srcH)
-      : denormalizeCropRect(options.normalizedCrop!, srcW, srcH);
+    if (options.cropEnabled && (options.cropRect || options.normalizedCrop)) {
+      const resolvedCrop = options.cropRect
+        ? clampCropRect(options.cropRect, srcW, srcH)
+        : denormalizeCropRect(options.normalizedCrop!, srcW, srcH);
 
-    if (
-      resolvedCrop.width > 0 &&
-      resolvedCrop.height > 0 &&
-      (resolvedCrop.x > 0 ||
-        resolvedCrop.y > 0 ||
-        resolvedCrop.width < srcW ||
-        resolvedCrop.height < srcH)
-    ) {
-      pipeline = pipeline.extract({
-        left: resolvedCrop.x,
-        top: resolvedCrop.y,
-        width: resolvedCrop.width,
-        height: resolvedCrop.height,
-      });
-      workingW = resolvedCrop.width;
-      workingH = resolvedCrop.height;
+      if (
+        resolvedCrop.width > 0 &&
+        resolvedCrop.height > 0 &&
+        (resolvedCrop.x > 0 ||
+          resolvedCrop.y > 0 ||
+          resolvedCrop.width < srcW ||
+          resolvedCrop.height < srcH)
+      ) {
+        pipeline = pipeline.extract({
+          left: resolvedCrop.x,
+          top: resolvedCrop.y,
+          width: resolvedCrop.width,
+          height: resolvedCrop.height,
+        });
+        workingW = resolvedCrop.width;
+        workingH = resolvedCrop.height;
+      }
     }
-  }
 
-  const targetDims = computeTargetDimensions(workingW, workingH, options.resize);
-  if (targetDims.width !== workingW || targetDims.height !== workingH) {
-    pipeline = pipeline.resize({
-      width: targetDims.width,
-      height: targetDims.height,
-      fit:
-        targetDims.fit === 'cover'
-          ? 'cover'
-          : targetDims.fit === 'contain'
-            ? 'inside'
-            : 'fill',
-      withoutEnlargement: options.resize.mode === 'maxEdge',
-    });
-  }
+    const targetDims = computeTargetDimensions(workingW, workingH, options.resize);
+    if (targetDims.width !== workingW || targetDims.height !== workingH) {
+      pipeline = pipeline.resize({
+        width: targetDims.width,
+        height: targetDims.height,
+        fit:
+          targetDims.fit === 'cover'
+            ? 'cover'
+            : targetDims.fit === 'contain'
+              ? 'inside'
+              : 'fill',
+        withoutEnlargement: options.resize.mode === 'maxEdge',
+      });
+    }
 
-  const quality = Math.max(40, Math.min(100, Math.round(options.output.quality || 90)));
-  let targetFmt = options.output.format;
-  if (targetFmt === 'keep') {
-    const origFmt = (orientedMeta.format || 'jpeg').toLowerCase();
-    if (origFmt === 'png') targetFmt = 'png';
-    else if (origFmt === 'webp') targetFmt = 'webp';
-    else targetFmt = 'jpeg';
-  }
+    const quality = Math.max(40, Math.min(100, Math.round(options.output.quality || 90)));
+    let targetFmt = options.output.format;
+    if (targetFmt === 'keep') {
+      const origFmt = (orientedMeta.format || 'jpeg').toLowerCase();
+      if (origFmt === 'png') targetFmt = 'png';
+      else if (origFmt === 'webp') targetFmt = 'webp';
+      else targetFmt = 'jpeg';
+    }
 
-  if (targetFmt === 'png') {
-    pipeline = pipeline.png({ compressionLevel: 8 });
-  } else if (targetFmt === 'webp') {
-    pipeline = pipeline.webp({ quality });
-  } else {
-    pipeline = pipeline.jpeg({ quality, mozjpeg: true });
-  }
+    if (targetFmt === 'png') {
+      pipeline = pipeline.png({ compressionLevel: 8 });
+    } else if (targetFmt === 'webp') {
+      pipeline = pipeline.webp({ quality });
+    } else {
+      pipeline = pipeline.jpeg({ quality, mozjpeg: true });
+    }
 
-  const { data, info } = await pipeline.toBuffer({ resolveWithObject: true });
-  return {
-    buffer: data,
-    width: info.width,
-    height: info.height,
-    format: info.format,
-  };
+    const { data, info } = await pipeline.toBuffer({ resolveWithObject: true });
+    return {
+      buffer: data,
+      width: info.width,
+      height: info.height,
+      format: info.format,
+    };
+  });
 }
 
 export async function processDirectoryImages(params: {
@@ -357,6 +363,7 @@ export async function processDirectoryImages(params: {
         format: result.format,
       });
     } catch (err: any) {
+      if (err instanceof WorkloadOverloadError) throw err;
       errors.push({
         relativePath: item.relativePath,
         error: err?.message || 'Processing failed',

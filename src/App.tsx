@@ -5,120 +5,65 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
 import { MotionConfig } from 'motion/react';
-import { useShallow } from 'zustand/react/shallow';
-import { Header, type WorkspaceTabId } from '@/components/layout/Header';
+import { Header } from '@/components/layout/Header';
 import { StudioSidebar } from '@/components/layout/StudioSidebar';
 import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
-import type { ExtractorMode } from '@/components/scraper/ScraperControls';
 import { WorkingTrayBar } from '@/components/layout/WorkingTrayBar';
 import {
   StudioTabPanels,
   prefetchStudioChunk,
 } from '@/components/layout/StudioTabPanels';
 import { StudioWorkspaceModals } from '@/components/layout/StudioWorkspaceModals';
-import type { ScrapedImage, FaceScanResult } from '@/utils/scraper/scraperLogic';
+import type { FaceScanResult } from '@/utils/scraper/scraperLogic';
 import { SAMPLE_PRESETS } from '@/utils/scraper/samplePages';
-import type { UnifiedEditorTool } from '@/utils/editor/unifiedEditorLogic';
-import type { ImageGenPromptDraft } from '@/utils/image-gen/promptArchitectLogic';
-import type { RatingMap, TriageFlag, TriageMap } from '@/utils/gallery/galleryTriageLogic';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import { useCaptureStore } from '@/stores/useCaptureStore';
 import { useAppShortcuts } from '@/hooks/useAppShortcuts';
 import { useAssistantTaskExecutor } from '@/hooks/useAssistantTaskExecutor';
 import { useNestedCrawler } from '@/hooks/useNestedCrawler';
 import { useLinkQueueRunner } from '@/hooks/useLinkQueueRunner';
-import {
-  useDownloadPipelines,
-  type ChecksumModalState,
-} from '@/hooks/useDownloadPipelines';
+import { useDownloadPipelines } from '@/hooks/useDownloadPipelines';
 import { useWorkspacePersistence } from '@/hooks/useWorkspacePersistence';
+import { useWorkspaceHandoffs } from '@/hooks/useWorkspaceHandoffs';
 import {
   useCaptureActions,
-  type FaceScanStatusState,
-  type InstagramContinuationState,
   type QuickHandoffRefValue,
 } from '@/hooks/useCaptureActions';
 
 export default function App() {
-  const {
-    hasOpenedCommandPalette,
-    isCommandPaletteOpen,
-    isMobileNavOpen,
-    isAssistantOpen,
-    trayImages,
-    editorSeedImages,
-    gifSeedImages,
-    classifierSeedImages,
-    gemmaSeedImages,
-    imageGenSeedImage,
-    imageGenBatchSeeds,
-    pixelBlastIncoming,
-    pendingImageGenDraft,
-    seededChatPrompt,
-  } = useWorkspaceStore(
-    useShallow((s) => ({
-      hasOpenedCommandPalette: s.hasOpenedCommandPalette,
-      isCommandPaletteOpen: s.isCommandPaletteOpen,
-      isMobileNavOpen: s.isMobileNavOpen,
-      isAssistantOpen: s.isAssistantOpen,
-      trayImages: s.trayImages,
-      editorSeedImages: s.editorSeedImages,
-      gifSeedImages: s.gifSeedImages,
-      classifierSeedImages: s.classifierSeedImages,
-      gemmaSeedImages: s.gemmaSeedImages,
-      imageGenSeedImage: s.imageGenSeedImage,
-      imageGenBatchSeeds: s.imageGenBatchSeeds,
-      pixelBlastIncoming: s.pixelBlastIncoming,
-      pendingImageGenDraft: s.pendingImageGenDraft,
-      seededChatPrompt: s.seededChatPrompt,
-    }))
-  );
-
+  // Narrow scalar/action selectors so overlay toggles, seeds, tray items, and capture arrays never re-render App
+  const isMobileNavOpen = useWorkspaceStore((s) => s.isMobileNavOpen);
   const setIsMobileNavOpen = useWorkspaceStore((s) => s.setIsMobileNavOpen);
   const openCommandPalette = useWorkspaceStore((s) => s.openCommandPalette);
-  const closeCommandPalette = useWorkspaceStore((s) => s.closeCommandPalette);
   const handleToggleCommandPalette = useWorkspaceStore((s) => s.toggleCommandPalette);
-  const setIsAssistantOpen = useWorkspaceStore((s) => s.setIsAssistantOpen);
-  const handleStageInTray = useWorkspaceStore((s) => s.stageInTray);
-  const handleRemoveTrayItem = useWorkspaceStore((s) => s.removeTrayItem);
-  const handleClearTray = useWorkspaceStore((s) => s.clearTray);
-  const setEditorSeedImages = useWorkspaceStore((s) => s.setEditorSeedImages);
-  const setGifSeedImages = useWorkspaceStore((s) => s.setGifSeedImages);
-  const setClassifierSeedImages = useWorkspaceStore((s) => s.setClassifierSeedImages);
-  const setGemmaSeedImages = useWorkspaceStore((s) => s.setGemmaSeedImages);
-  const setImageGenSeedImage = useWorkspaceStore((s) => s.setImageGenSeedImage);
-  const setImageGenBatchSeeds = useWorkspaceStore((s) => s.setImageGenBatchSeeds);
-  const setPixelBlastIncoming = useWorkspaceStore((s) => s.setPixelBlastIncoming);
   const setPendingImageGenDraft = useWorkspaceStore((s) => s.setPendingImageGenDraft);
-  const setSeededChatPrompt = useWorkspaceStore((s) => s.setSeededChatPrompt);
   const showToast = useWorkspaceStore((s) => s.showToast);
   const setErrorMessage = useWorkspaceStore((s) => s.setErrorMessage);
   const setGeoNotice = useWorkspaceStore((s) => s.setGeoNotice);
+  const relayUrl = useWorkspaceStore((s) => s.relayUrl);
+  const instagramMaxPosts = useWorkspaceStore((s) => s.instagramMaxPosts);
 
-  const [images, setImages] = useState<ScrapedImage[]>([]);
-  const [pageTitle, setPageTitle] = useState<string>('');
-  const [sourceUrl, setSourceUrl] = useState<string>('');
-  const [unshrunkCount, setUnshrunkCount] = useState<number>(0);
-  const [selectedImage, setSelectedImage] = useState<ScrapedImage | null>(null);
-  const [isGeoBlocked, setIsGeoBlocked] = useState<boolean>(false);
-  const [instagramSession, setInstagramSession] = useState<string>('');
-  const [isInstagramLoginRequired, setIsInstagramLoginRequired] = useState<boolean>(false);
-  const [requestedMode, setRequestedMode] = useState<ExtractorMode | null>(null);
-  const [activeCaptureMode, setActiveCaptureMode] = useState<ExtractorMode>('url');
-  const [instagramContinuation, setInstagramContinuation] =
-    useState<InstagramContinuationState | null>(null);
-  const [faceScanMap, setFaceScanMap] = useState<Record<string, FaceScanResult>>({});
-  const [faceScanStatus, setFaceScanStatus] = useState<FaceScanStatusState>({
-    isScanning: false,
-    scanned: 0,
-    total: 0,
-    error: null,
-  });
-  const [checksumModalState, setChecksumModalState] = useState<ChecksumModalState | null>(null);
-  const [triageMap, setTriageMap] = useState<TriageMap>({});
-  const [ratingMap, setRatingMap] = useState<RatingMap>({});
+  const extractedCount = useCaptureStore((s) => s.images.length);
+  const sourceUrl = useCaptureStore((s) => s.sourceUrl);
+  const instagramSession = useCaptureStore((s) => s.instagramSession);
+  const instagramContinuation = useCaptureStore((s) => s.instagramContinuation);
+
+  const setImages = useCaptureStore((s) => s.setImages);
+  const setPageTitle = useCaptureStore((s) => s.setPageTitle);
+  const setSourceUrl = useCaptureStore((s) => s.setSourceUrl);
+  const setUnshrunkCount = useCaptureStore((s) => s.setUnshrunkCount);
+  const setSelectedImage = useCaptureStore((s) => s.setSelectedImage);
+  const setIsGeoBlocked = useCaptureStore((s) => s.setIsGeoBlocked);
+  const setIsInstagramLoginRequired = useCaptureStore((s) => s.setIsInstagramLoginRequired);
+  const setRequestedMode = useCaptureStore((s) => s.setRequestedMode);
+  const setInstagramContinuation = useCaptureStore((s) => s.setInstagramContinuation);
+  const setFaceScanMap = useCaptureStore((s) => s.setFaceScanMap);
+  const setFaceScanStatus = useCaptureStore((s) => s.setFaceScanStatus);
+  const setTriageMap = useCaptureStore((s) => s.setTriageMap);
+  const setRatingMap = useCaptureStore((s) => s.setRatingMap);
 
   const faceScanAbortRef = useRef<AbortController | null>(null);
   const faceScanMapRef = useRef<Record<string, FaceScanResult>>({});
@@ -129,24 +74,16 @@ export default function App() {
     toImageGen: () => {},
   });
 
+  // Mirror faceScanMap imperatively so progress ticks never re-render App
   useEffect(() => {
-    faceScanMapRef.current = faceScanMap;
-  }, [faceScanMap]);
-
-  const handleClearImageGenSeed = useCallback(() => setImageGenSeedImage(null), [setImageGenSeedImage]);
-  const handleClearImageGenBatchSeeds = useCallback(() => setImageGenBatchSeeds([]), [setImageGenBatchSeeds]);
-  const handleClearPendingImageGenDraft = useCallback(() => setPendingImageGenDraft(null), [setPendingImageGenDraft]);
-  const handleClearSeededChatPrompt = useCallback(() => setSeededChatPrompt(null), [setSeededChatPrompt]);
-  const handleClearEditorSeed = useCallback(() => setEditorSeedImages([]), [setEditorSeedImages]);
-  const handleClearGifSeed = useCallback(() => setGifSeedImages([]), [setGifSeedImages]);
-  const handleClearClassifierSeed = useCallback(() => setClassifierSeedImages([]), [setClassifierSeedImages]);
-  const handleClearGemmaSeed = useCallback(() => setGemmaSeedImages([]), [setGemmaSeedImages]);
-
-  // Placeholder setter wiring: useDownloadPipelines runs before useWorkspacePersistence so restorePausedDownloads can be passed into initial hydration
-  const [downloadPipelineBridge, setDownloadPipelineBridge] = useState<{
-    relayUrl: string;
-    activeExportPreset: ReturnType<typeof useWorkspacePersistence>['activeExportPreset'];
-  }>({ relayUrl: '', activeExportPreset: null });
+    faceScanMapRef.current = useCaptureStore.getState().faceScanMap;
+    return useCaptureStore.subscribe(
+      (s) => s.faceScanMap,
+      (map) => {
+        faceScanMapRef.current = map;
+      }
+    );
+  }, []);
 
   const {
     isDownloadingZip,
@@ -174,16 +111,7 @@ export default function App() {
     handleOpenDirectChecksumVerifier,
     handleOpenGalleryChecksumVerifier,
     handleDownloadMissingFromChecksum,
-  } = useDownloadPipelines({
-    images,
-    pageTitle,
-    sourceUrl,
-    relayUrl: downloadPipelineBridge.relayUrl,
-    activeExportPreset: downloadPipelineBridge.activeExportPreset,
-    setChecksumModalState,
-    setErrorMessage,
-    showToast,
-  });
+  } = useDownloadPipelines();
 
   const {
     themeConfig,
@@ -191,22 +119,10 @@ export default function App() {
     effectiveTheme,
     theme,
     activeTab,
-    visitedTabs,
-    editorRequestedTool,
-    setEditorRequestedTool,
-    handleClearEditorRequestedTool,
-    galleryRequestedSource,
-    setGalleryRequestedSource,
-    handleClearGalleryRequestedSource,
-    requestedSettingsSection,
-    activeExportPreset,
-    relayUrl,
-    instagramMaxPosts,
-    setInstagramMaxPosts,
-    showCapturePreviews,
     isSidebarCollapsed,
-    isSetupWizardOpen,
-    setupWizardState,
+    setEditorRequestedTool,
+    setGalleryRequestedSource,
+    setInstagramMaxPosts,
     handleSelectTab,
     handleOpenSettingsSection,
     handleChangeThemeConfig,
@@ -218,35 +134,7 @@ export default function App() {
     handleOpenSetupWizard,
     handleDismissSetupWizard,
     handleApplySetupWizard,
-  } = useWorkspacePersistence({
-    images,
-    setImages,
-    selectedImageId: selectedImage?.id ?? null,
-    setSelectedImage,
-    faceScanMap,
-    setFaceScanMap,
-    pageTitle,
-    setPageTitle,
-    sourceUrl,
-    setSourceUrl,
-    unshrunkCount,
-    setUnshrunkCount,
-    activeCaptureMode,
-    setActiveCaptureMode,
-    triageMap,
-    setTriageMap,
-    ratingMap,
-    setRatingMap,
-    restorePausedDownloads,
-  });
-
-  useEffect(() => {
-    setDownloadPipelineBridge((prev) =>
-      prev.relayUrl === relayUrl && prev.activeExportPreset === activeExportPreset
-        ? prev
-        : { relayUrl, activeExportPreset }
-    );
-  }, [relayUrl, activeExportPreset]);
+  } = useWorkspacePersistence({ restorePausedDownloads });
 
   useEffect(() => {
     return () => {
@@ -329,162 +217,26 @@ export default function App() {
     quickHandoffRef,
   });
 
-  const handleOpenSmbGallery = useCallback(() => {
-    setGalleryRequestedSource('smb');
-    handleSelectTab('gallery');
-  }, [handleSelectTab, setGalleryRequestedSource]);
+  const handoffs = useWorkspaceHandoffs(handleSelectTab);
+
+  quickHandoffRef.current = {
+    toEditor: handoffs.handleSendToEditor,
+    toGif: handoffs.handleSendToGif,
+    toImageGen: handoffs.handleSendToImageGen,
+  };
 
   useAppShortcuts({
     onSelectTab: handleSelectTab,
-    onOpenSmbGallery: handleOpenSmbGallery,
+    onOpenSmbGallery: handoffs.handleOpenSmbGallery,
     onToggleCommandPalette: handleToggleCommandPalette,
   });
-
-  const handleSetTriage = useCallback((ids: string[], flag: TriageFlag) => {
-    setTriageMap((prev) => {
-      const next = { ...prev };
-      for (const id of ids) {
-        if (!flag) delete next[id];
-        else next[id] = flag;
-      }
-      return next;
-    });
-  }, []);
-
-  const handleSetRating = useCallback((ids: string[], rating: number) => {
-    setRatingMap((prev) => {
-      const next = { ...prev };
-      for (const id of ids) {
-        if (rating <= 0) delete next[id];
-        else next[id] = rating;
-      }
-      return next;
-    });
-  }, []);
-
-  const handleStageEditedInTray = useCallback(
-    (targets: ScrapedImage[]) => {
-      handleStageInTray(targets, `Staged ${targets.length} edited image(s) in Working Tray.`);
-    },
-    [handleStageInTray]
-  );
-
-  const handleSendToEditor = useCallback(
-    (targets: ScrapedImage[]) => {
-      setEditorSeedImages(targets);
-      handleSelectTab('editor');
-    },
-    [handleSelectTab, setEditorSeedImages]
-  );
-
-  const handleSendToGif = useCallback(
-    (targets: ScrapedImage[]) => {
-      setGifSeedImages(targets);
-      handleSelectTab('gif');
-    },
-    [handleSelectTab, setGifSeedImages]
-  );
-
-  const handleSendToClassifier = useCallback(
-    (targets: ScrapedImage[]) => {
-      setClassifierSeedImages(targets);
-      handleSelectTab('classifier');
-    },
-    [handleSelectTab, setClassifierSeedImages]
-  );
-
-  const handleSendToVision = useCallback(
-    (targets: ScrapedImage[]) => {
-      setGemmaSeedImages(targets);
-      setIsAssistantOpen(true);
-    },
-    [setGemmaSeedImages, setIsAssistantOpen]
-  );
-
-  const handleSendToImageGen = useCallback(
-    (target: ScrapedImage | ScrapedImage[]) => {
-      if (Array.isArray(target)) {
-        if (target.length > 1) {
-          setImageGenBatchSeeds(target);
-        } else if (target[0]) {
-          setImageGenSeedImage(target[0]);
-        } else {
-          return;
-        }
-      } else {
-        setImageGenSeedImage(target);
-      }
-      handleSelectTab('generate');
-    },
-    [handleSelectTab, setImageGenBatchSeeds, setImageGenSeedImage]
-  );
-
-  const handleSendToPixelBlast = useCallback(
-    (target: ScrapedImage | ScrapedImage[], sourceLabel?: string) => {
-      const chosen = Array.isArray(target) ? target[0] : target;
-      if (!chosen) return;
-      setPixelBlastIncoming({
-        item: chosen,
-        nonce: Date.now(),
-        sourceLabel: sourceLabel || 'FrameVault Studio',
-      });
-      handleSelectTab('pixelblast');
-      if (typeof window !== 'undefined') {
-        window.requestAnimationFrame(() => {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        });
-      }
-    },
-    [handleSelectTab, setPixelBlastIncoming]
-  );
-
-  quickHandoffRef.current = {
-    toEditor: handleSendToEditor,
-    toGif: handleSendToGif,
-    toImageGen: handleSendToImageGen,
-  };
-
-  const handleOpenSetupDocs = useCallback(() => handleSelectTab('docs'), [handleSelectTab]);
-  const handleOpenCommandPalette = openCommandPalette;
-  const handleCloseCommandPalette = closeCommandPalette;
-  const handleOpenAssistant = useCallback(() => setIsAssistantOpen(true), [setIsAssistantOpen]);
-
-  const handleOpenChatForPrompt = useCallback(
-    (seedPrompt: string, initImageDataUrl?: string) => {
-      setSeededChatPrompt({
-        id: `seed-${Date.now()}`,
-        text: seedPrompt,
-        imageDataUrl: initImageDataUrl,
-      });
-      setIsAssistantOpen(true);
-    },
-    [setIsAssistantOpen, setSeededChatPrompt]
-  );
-
-  const handleSendPromptDraftToGen = useCallback(
-    (draft: ImageGenPromptDraft) => {
-      setPendingImageGenDraft(draft);
-      handleSelectTab('generate');
-    },
-    [handleSelectTab]
-  );
-
-  const handleNavigateFromAssistant = useCallback(
-    (tab: WorkspaceTabId, editorTool?: UnifiedEditorTool) => {
-      if (editorTool) {
-        setEditorRequestedTool(editorTool);
-      }
-      handleSelectTab(tab);
-    },
-    [handleSelectTab, setEditorRequestedTool]
-  );
 
   const {
     handleRouteAssistantArtifact,
     handleExecuteAssistantAction,
   } = useAssistantTaskExecutor({
     relayUrl,
-    imagesCount: images.length,
+    imagesCount: extractedCount,
     setThemeConfig,
     setEditorRequestedTool,
     setGalleryRequestedSource,
@@ -495,26 +247,13 @@ export default function App() {
     handleCycleTheme,
     handleScrape,
     handleExportProjectZip,
-    handleSendToEditor,
-    handleSendToGif,
-    handleSendToClassifier,
-    handleSendToImageGen,
-    handleStageInTray,
+    handleSendToEditor: handoffs.handleSendToEditor,
+    handleSendToGif: handoffs.handleSendToGif,
+    handleSendToClassifier: handoffs.handleSendToClassifier,
+    handleSendToImageGen: handoffs.handleSendToImageGen,
+    handleStageInTray: handoffs.handleStageInTray,
     showToast,
   });
-
-  const handleOpenGallerySource = useCallback(
-    (source: 'local' | 'smb') => {
-      setGalleryRequestedSource(source);
-      handleSelectTab('gallery');
-    },
-    [handleSelectTab, setGalleryRequestedSource]
-  );
-
-  const handleOpenFormatConverter = useCallback(() => {
-    setEditorRequestedTool('convert');
-    handleSelectTab('editor');
-  }, [handleSelectTab, setEditorRequestedTool]);
 
   const {
     linkQueueItems,
@@ -569,31 +308,18 @@ export default function App() {
     showToast,
   });
 
-  const handleNavigateLightbox = useCallback(
-    (direction: number) => {
-      if (!selectedImage || images.length === 0) return;
-      const currentIndex = images.findIndex((img) => img.id === selectedImage.id);
-      if (currentIndex === -1) return;
-      const nextIndex = (currentIndex + direction + images.length) % images.length;
-      setSelectedImage(images[nextIndex]);
-    },
-    [images, selectedImage]
-  );
-
-  const handleClearRequestedMode = useCallback(() => setRequestedMode(null), []);
-  const handleOpenLinkQueueMode = useCallback(() => setRequestedMode('links'), []);
-  const handleOpenNestedMode = useCallback(() => setRequestedMode('nested'), []);
-  const handleOpenInstagramMode = useCallback(() => setRequestedMode('instagram'), []);
-  const handleCloseLightbox = useCallback(() => setSelectedImage(null), []);
-  const handleCloseChecksumModal = useCallback(() => setChecksumModalState(null), []);
-
   const firstSamplePreset = SAMPLE_PRESETS[0];
   const handleRunNatureSample = useCallback(() => {
     if (firstSamplePreset) {
       handleSelectTab('scraper');
-      void handleScrape(firstSamplePreset.url, firstSamplePreset.html, true, relayUrl);
+      void handleScrape(
+        firstSamplePreset.url,
+        firstSamplePreset.html,
+        true,
+        useWorkspaceStore.getState().relayUrl
+      );
     }
-  }, [firstSamplePreset, handleScrape, handleSelectTab, relayUrl]);
+  }, [firstSamplePreset, handleScrape, handleSelectTab]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -602,8 +328,8 @@ export default function App() {
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
           onPrefetchTab={prefetchStudioChunk}
-          onOpenCommandPalette={handleOpenCommandPalette}
-          extractedCount={images.length}
+          onOpenCommandPalette={openCommandPalette}
+          extractedCount={extractedCount}
           collapsed={isSidebarCollapsed}
           onToggleCollapse={handleToggleSidebarCollapse}
           themeName={effectiveTheme.preset.name}
@@ -617,8 +343,8 @@ export default function App() {
           activeTab={activeTab}
           onSelectTab={handleSelectTab}
           onPrefetchTab={prefetchStudioChunk}
-          onOpenCommandPalette={handleOpenCommandPalette}
-          extractedCount={images.length}
+          onOpenCommandPalette={openCommandPalette}
+          extractedCount={extractedCount}
           themeName={effectiveTheme.preset.name}
           onOpenSettingsSection={handleOpenSettingsSection}
           onNotify={showToast}
@@ -630,28 +356,24 @@ export default function App() {
             onToggleTheme={handleToggleTheme}
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
-            onOpenCommandPalette={handleOpenCommandPalette}
+            onOpenCommandPalette={openCommandPalette}
             onOpenMobileMenu={() => setIsMobileNavOpen(true)}
             isMobileMenuOpen={isMobileNavOpen}
           />
 
           <main className="fv-main-workspace flex-1 w-full px-3 sm:px-6 lg:px-8 pt-3 sm:pt-6 lg:pt-8 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-8 space-y-4 sm:space-y-6">
             <WorkingTrayBar
-              items={trayImages}
-              onRemoveItem={handleRemoveTrayItem}
-              onClearAll={handleClearTray}
-              onSendToEditor={handleSendToEditor}
-              onSendToGif={handleSendToGif}
-              onSendToClassifier={handleSendToClassifier}
-              onSendToVision={handleSendToVision}
-              onSendToImageGen={handleSendToImageGen}
-              onSendToPixelBlast={(items) => handleSendToPixelBlast(items, 'Working Tray')}
+              onSendToEditor={handoffs.handleSendToEditor}
+              onSendToGif={handoffs.handleSendToGif}
+              onSendToClassifier={handoffs.handleSendToClassifier}
+              onSendToVision={handoffs.handleSendToVision}
+              onSendToImageGen={handoffs.handleSendToImageGen}
+              onSendToPixelBlast={(items) => handoffs.handleSendToPixelBlast(items, 'Working Tray')}
             />
 
             <StudioTabPanels
               activeTab={activeTab}
-              visitedTabs={visitedTabs}
-              showLinkQueuePanel={activeCaptureMode === 'links' || linkQueueItems.length > 0}
+              hasLinkQueueItems={linkQueueItems.length > 0}
               isLoadingCapture={
                 (isLoading || isDiscoveringNested) && !nestedCrawlProgress.isCrawling
               }
@@ -662,25 +384,11 @@ export default function App() {
                 isLoading,
                 isDiscoveringNested,
                 isCrawlingNested: nestedCrawlProgress.isCrawling,
-                currentUrl: sourceUrl,
-                relayUrl,
                 onRelayUrlChange: handleRelayUrlChange,
-                geoBlocked: isGeoBlocked,
-                instagramSession,
-                onInstagramSessionChange: setInstagramSession,
-                instagramMaxPosts,
-                onInstagramMaxPostsChange: setInstagramMaxPosts,
-                instagramLoginRequired: isInstagramLoginRequired,
-                requestedMode,
-                onModeHandled: handleClearRequestedMode,
-                onModeChange: setActiveCaptureMode,
                 onAddLinksToQueue: handleAddLinksToQueue,
                 onLoadSampleLinks: handleLoadSampleLinks,
                 linkQueueCount: linkQueueItems.length,
-                compactHeader: images.length > 0 || Boolean(nestedDiscovery),
                 onSelectTab: handleSelectTab,
-                showPreviews: showCapturePreviews,
-                onToggleShowPreviews: handleToggleCapturePreviews,
               }}
               linkQueuePanelProps={{
                 items: linkQueueItems,
@@ -736,12 +444,7 @@ export default function App() {
                   : null
               }
               galleryViewProps={{
-                images,
-                pageTitle,
-                sourceUrl,
-                unshrunkCount,
                 nestedGalleries: nestedSummaries,
-                onSelectImage: setSelectedImage,
                 onBatchDownloadZip: handleBatchDownloadZip,
                 onDownloadIndividually: handleDownloadIndividually,
                 isDownloadingZip,
@@ -753,120 +456,64 @@ export default function App() {
                 onCancelArchiveDownload: handleCancelArchiveDownload,
                 onDismissArchiveDownload: handleDismissArchiveDownload,
                 onRetryMissingArchive: handleRetryMissingArchive,
-                faceScanMap,
-                faceScanStatus,
                 onScanHumanFaces: handleScanHumanFaces,
-                hasMorePosts: Boolean(instagramContinuation?.hasMore),
                 isLoadingMorePosts,
                 onLoadMorePosts: handleLoadMoreInstagramPosts,
-                totalProfilePosts: instagramContinuation?.totalProfilePosts,
-                onSendToImageEditor: handleSendToEditor,
-                onSendToGifMaker: handleSendToGif,
-                onSendToHumanClassifier: handleSendToClassifier,
-                onSendToGemmaCaptioner: handleSendToVision,
-                onSendToImageGen: handleSendToImageGen,
-                onSendToPixelBlast: handleSendToPixelBlast,
-                onStageInTray: handleStageInTray,
+                onSendToImageEditor: handoffs.handleSendToEditor,
+                onSendToGifMaker: handoffs.handleSendToGif,
+                onSendToHumanClassifier: handoffs.handleSendToClassifier,
+                onSendToGemmaCaptioner: handoffs.handleSendToVision,
+                onSendToImageGen: handoffs.handleSendToImageGen,
+                onSendToPixelBlast: handoffs.handleSendToPixelBlast,
+                onStageInTray: handoffs.handleStageInTray,
                 onOpenChecksumVerifier: handleOpenGalleryChecksumVerifier,
-                showPreviews: showCapturePreviews,
-                onToggleShowPreviews: handleToggleCapturePreviews,
-                triageMap,
-                ratingMap,
-                onSetTriage: handleSetTriage,
-                onSetRating: handleSetRating,
               }}
-              images={images}
-              trayImages={trayImages}
-              sourceUrl={sourceUrl}
-              galleryRequestedSource={galleryRequestedSource}
-              onClearGalleryRequestedSource={handleClearGalleryRequestedSource}
-              editorSeedImages={editorSeedImages}
-              editorRequestedTool={editorRequestedTool}
-              onClearEditorRequestedTool={handleClearEditorRequestedTool}
-              onClearEditorSeed={handleClearEditorSeed}
-              gifSeedImages={gifSeedImages}
-              onClearGifSeed={handleClearGifSeed}
-              classifierSeedImages={classifierSeedImages}
-              onClearClassifierSeed={handleClearClassifierSeed}
-              imageGenSeedImage={imageGenSeedImage}
-              onClearImageGenSeed={handleClearImageGenSeed}
-              imageGenBatchSeeds={imageGenBatchSeeds}
-              onClearImageGenBatchSeeds={handleClearImageGenBatchSeeds}
-              pendingImageGenDraft={pendingImageGenDraft}
-              onClearPendingImageGenDraft={handleClearPendingImageGenDraft}
-              onOpenChatForPrompt={handleOpenChatForPrompt}
-              onOpenSetupDocs={handleOpenSetupDocs}
-              pixelBlastIncoming={pixelBlastIncoming}
+              onOpenChatForPrompt={handoffs.handleOpenChatForPrompt}
+              onOpenSetupDocs={handoffs.handleOpenSetupDocs}
               themeConfig={themeConfig}
               onChangeThemeConfig={handleChangeThemeConfig}
               onToggleLightDark={handleToggleTheme}
               isSidebarCollapsed={isSidebarCollapsed}
               onToggleSidebarCollapsed={handleToggleSidebarCollapse}
-              showCapturePreviews={showCapturePreviews}
               onToggleCapturePreviews={handleToggleCapturePreviews}
-              relayUrl={relayUrl}
               onRelayUrlChange={handleRelayUrlChange}
-              instagramSession={instagramSession}
-              onInstagramSessionChange={setInstagramSession}
-              instagramMaxPosts={instagramMaxPosts}
               onInstagramMaxPostsChange={setInstagramMaxPosts}
               onExportProjectZip={handleExportProjectZip}
               isExportingZip={isExportingZip}
               onSelectTab={handleSelectTab}
               onOpenSetupWizard={handleOpenSetupWizard}
-              requestedSettingsSection={requestedSettingsSection}
-              onSendToEditor={handleSendToEditor}
-              onSendToGif={handleSendToGif}
-              onSendToClassifier={handleSendToClassifier}
-              onSendToVision={handleSendToVision}
-              onSendToImageGen={handleSendToImageGen}
-              onSendToPixelBlast={handleSendToPixelBlast}
-              onStageInTray={handleStageInTray}
-              onStageEditedInTray={handleStageEditedInTray}
+              onSendToEditor={handoffs.handleSendToEditor}
+              onSendToGif={handoffs.handleSendToGif}
+              onSendToClassifier={handoffs.handleSendToClassifier}
+              onSendToVision={handoffs.handleSendToVision}
+              onSendToImageGen={handoffs.handleSendToImageGen}
+              onSendToPixelBlast={handoffs.handleSendToPixelBlast}
+              onStageInTray={handoffs.handleStageInTray}
+              onStageEditedInTray={handoffs.handleStageEditedInTray}
               showToast={showToast}
             />
           </main>
 
           <StudioWorkspaceModals
-            selectedImage={selectedImage}
-            images={images}
-            trayImages={trayImages}
-            pageTitle={pageTitle}
-            sourceUrl={sourceUrl}
-            relayUrl={relayUrl}
-            triageMap={triageMap}
-            ratingMap={ratingMap}
-            onSetTriage={handleSetTriage}
-            onSetRating={handleSetRating}
-            onCloseLightbox={handleCloseLightbox}
-            onNavigateLightbox={handleNavigateLightbox}
             onDeepResolve={handleDeepResolve}
-            onSendToPixelBlast={handleSendToPixelBlast}
-            checksumModalState={checksumModalState}
-            onCloseChecksumModal={handleCloseChecksumModal}
+            onSendToPixelBlast={handoffs.handleSendToPixelBlast}
             onDownloadMissingFromChecksum={handleDownloadMissingFromChecksum}
-            hasOpenedCommandPalette={hasOpenedCommandPalette}
-            isCommandPaletteOpen={isCommandPaletteOpen}
-            onCloseCommandPalette={handleCloseCommandPalette}
             theme={theme}
             themeName={effectiveTheme.preset.name}
             onToggleTheme={handleToggleTheme}
             onCycleTheme={handleCycleTheme}
             onSelectTab={handleSelectTab}
-            onOpenGallerySource={handleOpenGallerySource}
-            onOpenFormatConverter={handleOpenFormatConverter}
-            onOpenAssistant={handleOpenAssistant}
+            onOpenGallerySource={handoffs.handleOpenGallerySource}
+            onOpenFormatConverter={handoffs.handleOpenFormatConverter}
+            onOpenAssistant={handoffs.handleOpenAssistant}
             onRunNatureSample={handleRunNatureSample}
-            onOpenLinkQueueMode={handleOpenLinkQueueMode}
-            onOpenNestedMode={handleOpenNestedMode}
-            onOpenInstagramMode={handleOpenInstagramMode}
+            onOpenLinkQueueMode={handoffs.handleOpenLinkQueueMode}
+            onOpenNestedMode={handoffs.handleOpenNestedMode}
+            onOpenInstagramMode={handoffs.handleOpenInstagramMode}
             onOpenSetupWizard={handleOpenSetupWizard}
             onExportProjectZip={handleExportProjectZip}
-            isSetupWizardOpen={isSetupWizardOpen}
-            setupWizardState={setupWizardState}
             themeConfig={themeConfig}
             isSidebarCollapsed={isSidebarCollapsed}
-            showCapturePreviews={showCapturePreviews}
             onChangeThemeConfig={handleChangeThemeConfig}
             onApplySetupWizard={handleApplySetupWizard}
             onDismissSetupWizard={handleDismissSetupWizard}
@@ -889,15 +536,9 @@ export default function App() {
               onOpenDirectChecksumVerifier: handleOpenDirectChecksumVerifier,
               onDismissDirectSave: handleDismissDirectSave,
             }}
-            isAssistantOpen={isAssistantOpen}
-            onAssistantOpenChange={setIsAssistantOpen}
             activeTab={activeTab}
-            gemmaSeedImages={gemmaSeedImages}
-            onClearGemmaSeed={handleClearGemmaSeed}
-            seededChatPrompt={seededChatPrompt}
-            onClearSeededChatPrompt={handleClearSeededChatPrompt}
-            onSendPromptDraftToGen={handleSendPromptDraftToGen}
-            onNavigateFromAssistant={handleNavigateFromAssistant}
+            onSendPromptDraftToGen={handoffs.handleSendPromptDraftToGen}
+            onNavigateFromAssistant={handoffs.handleNavigateFromAssistant}
             onExecuteAssistantAction={handleExecuteAssistantAction}
             onRouteAssistantArtifact={handleRouteAssistantArtifact}
             showToast={showToast}

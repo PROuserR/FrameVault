@@ -44,6 +44,7 @@ import {
   readResponseBytesWithLimit,
   safePublicFetch,
 } from './networkSecurity.ts';
+import { withWorkloadLimit } from './workloadGovernor.ts';
 
 /** Maximum accepted remote or uploaded input payload size (25 MB). */
 export const MAX_PROCESS_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -464,241 +465,259 @@ export async function processImageBuffer(
     throw new ImageProcessError('Input image buffer is empty.', 400);
   }
 
-  let baseSharp: Sharp;
-  let orientedMeta: Metadata;
-  try {
-    baseSharp = sharp(inputBuffer, { animated: false, limitInputPixels: 100_000_000 }).rotate();
-    orientedMeta = await baseSharp.clone().metadata();
-  } catch {
-    throw new ImageProcessError('Unsupported or corrupted image payload.', 422);
-  }
-
-  const isRotatedExif =
-    orientedMeta.orientation && [5, 6, 7, 8].includes(orientedMeta.orientation);
-  const rawW = orientedMeta.width || 0;
-  const rawH = orientedMeta.height || 0;
-  const srcW = isRotatedExif ? rawH : rawW;
-  const srcH = isRotatedExif ? rawW : rawH;
-  if (!srcW || !srcH) {
-    throw new ImageProcessError('Unable to determine image dimensions.', 422);
-  }
-
-  let pipeline = baseSharp;
-
-  // Apply explicit geometric transforms (flip / flop / arbitrary rotate)
-  if (options.transform) {
-    if (options.transform.flipV) {
-      pipeline = pipeline.flip();
-    }
-    if (options.transform.flipH) {
-      pipeline = pipeline.flop();
-    }
-    if (options.transform.rotate && options.transform.rotate !== 0) {
-      pipeline = pipeline.rotate(options.transform.rotate, { background: '#09090B' });
-      const rotMeta = await pipeline.clone().toBuffer({ resolveWithObject: true });
-      pipeline = sharp(rotMeta.data);
-      orientedMeta.width = rotMeta.info.width;
-      orientedMeta.height = rotMeta.info.height;
-    }
-  }
-
-  const effectiveSrcW = orientedMeta.width || srcW;
-  const effectiveSrcH = orientedMeta.height || srcH;
-  let workingW = effectiveSrcW;
-  let workingH = effectiveSrcH;
-
-  if (options.crop) {
-    const resolvedCrop = resolvePixelOrNormalizedCrop(options.crop, effectiveSrcW, effectiveSrcH);
-    if (
-      resolvedCrop.width > 0 &&
-      resolvedCrop.height > 0 &&
-      (resolvedCrop.x > 0 ||
-        resolvedCrop.y > 0 ||
-        resolvedCrop.width < effectiveSrcW ||
-        resolvedCrop.height < effectiveSrcH)
-    ) {
-      pipeline = pipeline.extract({
-        left: resolvedCrop.x,
-        top: resolvedCrop.y,
-        width: resolvedCrop.width,
-        height: resolvedCrop.height,
-      });
-      workingW = resolvedCrop.width;
-      workingH = resolvedCrop.height;
-    }
-  } else if (options.aspectPreset) {
-    const famousMatch = FAMOUS_ASPECT_PRESETS.find((p) => p.id === options.aspectPreset);
-    const cropAspectId: AspectRatioPreset = famousMatch
-      ? famousMatch.cropAspectId
-      : ((options.aspectPreset as AspectRatioPreset) || 'free');
-    const autoCrop = computeAspectLockedCrop(effectiveSrcW, effectiveSrcH, cropAspectId);
-    if (
-      autoCrop.width > 0 &&
-      autoCrop.height > 0 &&
-      (autoCrop.x > 0 ||
-        autoCrop.y > 0 ||
-        autoCrop.width < effectiveSrcW ||
-        autoCrop.height < effectiveSrcH)
-    ) {
-      pipeline = pipeline.extract({
-        left: autoCrop.x,
-        top: autoCrop.y,
-        width: autoCrop.width,
-        height: autoCrop.height,
-      });
-      workingW = autoCrop.width;
-      workingH = autoCrop.height;
-    }
-  }
-
-  let effectiveResize = options.resize;
-  if (
-    options.applyAspectExportSize &&
-    options.aspectPreset &&
-    options.resize.mode === 'original'
-  ) {
-    const famousMatch = FAMOUS_ASPECT_PRESETS.find((p) => p.id === options.aspectPreset);
-    if (famousMatch) {
-      effectiveResize = {
-        ...options.resize,
-        mode: 'exact',
-        width: famousMatch.exportWidth,
-        height: famousMatch.exportHeight,
-        lockAspect: false,
-        fit: 'cover',
-      };
-    }
-  }
-
-  const targetDims = computeTargetDimensions(workingW, workingH, effectiveResize);
-  const clampedW = Math.min(MAX_PROCESS_DIMENSION, Math.max(1, targetDims.width));
-  const clampedH = Math.min(MAX_PROCESS_DIMENSION, Math.max(1, targetDims.height));
-
-  if (clampedW !== workingW || clampedH !== workingH) {
-    pipeline = pipeline.resize({
-      width: clampedW,
-      height: clampedH,
-      fit:
-        targetDims.fit === 'cover'
-          ? 'cover'
-          : targetDims.fit === 'contain'
-            ? 'inside'
-            : 'fill',
-      withoutEnlargement: effectiveResize.mode === 'maxEdge',
-    });
-    workingW = clampedW;
-    workingH = clampedH;
-  }
-
-  // Apply Gaussian blur via sharp if requested
-  if (options.adjustments.blur > 0) {
-    const sigma = clampNum(options.adjustments.blur, 0.3, 20);
-    pipeline = pipeline.blur(sigma);
-  }
-
-  // Apply deterministic pixel shader when any non-blur adjustment is active
-  const needsPixelPass = hasActiveAdjustments({
-    ...options.adjustments,
-    blur: 0,
-  });
-
-  if (needsPixelPass) {
-    let rawDecoded: { data: Buffer; info: { width: number; height: number } };
-    try {
-      rawDecoded = await pipeline
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true });
-    } catch {
-      throw new ImageProcessError('Unsupported or corrupted image payload.', 422);
-    }
-    const { data, info } = rawDecoded;
-
-    const rgba = new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength);
-    applyPixelAdjustmentsToRgba(rgba, info.width, info.height, {
-      ...DEFAULT_ADJUSTMENTS,
-      ...options.adjustments,
-      blur: 0,
-    });
-    if (options.adjustments.sharpen > 0) {
-      applyUnsharpSharpenToRgba(rgba, info.width, info.height, options.adjustments.sharpen);
-    }
-    if (options.adjustments.vignette > 0) {
-      applyRadialVignetteToRgba(rgba, info.width, info.height, options.adjustments.vignette);
-    }
-
-    pipeline = sharp(Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength), {
-      raw: {
-        width: info.width,
-        height: info.height,
-        channels: 4,
-      },
-    });
-    workingW = info.width;
-    workingH = info.height;
-  }
-
-  if (options.textOverlay?.text) {
-    const safeText = options.textOverlay.text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&apos;');
-    const fontSize =
-      options.textOverlay.fontSize || Math.max(14, Math.min(72, Math.round(workingW * 0.042)));
-    const barH = Math.round(fontSize * 1.9);
-    const yBar =
-      options.textOverlay.position === 'top'
-        ? 0
-        : options.textOverlay.position === 'center'
-          ? Math.max(0, Math.round((workingH - barH) / 2))
-          : Math.max(0, workingH - barH);
-    const yText = yBar + Math.round(barH * 0.68);
-    const svgOverlay = Buffer.from(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${workingW}" height="${workingH}">` +
-        `<rect x="0" y="${yBar}" width="${workingW}" height="${barH}" fill="${options.textOverlay.bgColor || '#09090B'}" fill-opacity="0.72"/>` +
-        `<text x="${Math.round(workingW / 2)}" y="${yText}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="${fontSize}" font-weight="700" fill="${options.textOverlay.color || '#FFFFFF'}">${safeText}</text>` +
-        `</svg>`,
-      'utf8'
-    );
-    pipeline = pipeline.composite([{ input: svgOverlay, top: 0, left: 0 }]);
-  }
-
-  let targetFmt: Exclude<ProcessOutputFormat, 'keep'>;
-  if (options.format === 'keep') {
-    const origFmt = (orientedMeta.format || 'jpeg').toLowerCase();
-    if (origFmt === 'png') targetFmt = 'png';
-    else if (origFmt === 'webp') targetFmt = 'webp';
-    else if (origFmt === 'avif') targetFmt = 'avif';
-    else targetFmt = 'jpeg';
-  } else {
-    targetFmt = options.format;
-  }
-
-  if (targetFmt === 'png') {
-    pipeline = pipeline.png({ compressionLevel: 8 });
-  } else if (targetFmt === 'webp') {
-    pipeline = pipeline.webp({ quality: options.quality });
-  } else if (targetFmt === 'avif') {
-    pipeline = pipeline.avif({ quality: Math.min(90, options.quality) });
-  } else {
-    pipeline = pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: options.quality, mozjpeg: true });
-  }
-
-  let finalOutput: { data: Buffer; info: { width: number; height: number } };
-  try {
-    finalOutput = await pipeline.toBuffer({ resolveWithObject: true });
-  } catch {
-    throw new ImageProcessError('Unsupported or corrupted image payload.', 422);
-  }
-  const { data: outputBuffer, info: outputInfo } = finalOutput;
   const mimeMap: Record<Exclude<ProcessOutputFormat, 'keep'>, string> = {
     jpeg: 'image/jpeg',
     png: 'image/png',
     webp: 'image/webp',
     avif: 'image/avif',
   };
+
+  const {
+    outputBuffer,
+    outputInfo,
+    targetFmt,
+    srcW,
+    srcH,
+  } = await withWorkloadLimit('sharp', async () => {
+    let baseSharp: Sharp;
+    let orientedMeta: Metadata;
+    try {
+      baseSharp = sharp(inputBuffer, { animated: false, limitInputPixels: 100_000_000 }).rotate();
+      orientedMeta = await baseSharp.clone().metadata();
+    } catch {
+      throw new ImageProcessError('Unsupported or corrupted image payload.', 422);
+    }
+
+    const isRotatedExif =
+      orientedMeta.orientation && [5, 6, 7, 8].includes(orientedMeta.orientation);
+    const rawW = orientedMeta.width || 0;
+    const rawH = orientedMeta.height || 0;
+    const srcWInner = isRotatedExif ? rawH : rawW;
+    const srcHInner = isRotatedExif ? rawW : rawH;
+    if (!srcWInner || !srcHInner) {
+      throw new ImageProcessError('Unable to determine image dimensions.', 422);
+    }
+
+    let pipeline = baseSharp;
+
+    // Apply explicit geometric transforms (flip / flop / arbitrary rotate)
+    if (options.transform) {
+      if (options.transform.flipV) {
+        pipeline = pipeline.flip();
+      }
+      if (options.transform.flipH) {
+        pipeline = pipeline.flop();
+      }
+      if (options.transform.rotate && options.transform.rotate !== 0) {
+        pipeline = pipeline.rotate(options.transform.rotate, { background: '#09090B' });
+        const rotMeta = await pipeline.clone().toBuffer({ resolveWithObject: true });
+        pipeline = sharp(rotMeta.data);
+        orientedMeta.width = rotMeta.info.width;
+        orientedMeta.height = rotMeta.info.height;
+      }
+    }
+
+    const effectiveSrcW = orientedMeta.width || srcWInner;
+    const effectiveSrcH = orientedMeta.height || srcHInner;
+    let workingW = effectiveSrcW;
+    let workingH = effectiveSrcH;
+
+    if (options.crop) {
+      const resolvedCrop = resolvePixelOrNormalizedCrop(options.crop, effectiveSrcW, effectiveSrcH);
+      if (
+        resolvedCrop.width > 0 &&
+        resolvedCrop.height > 0 &&
+        (resolvedCrop.x > 0 ||
+          resolvedCrop.y > 0 ||
+          resolvedCrop.width < effectiveSrcW ||
+          resolvedCrop.height < effectiveSrcH)
+      ) {
+        pipeline = pipeline.extract({
+          left: resolvedCrop.x,
+          top: resolvedCrop.y,
+          width: resolvedCrop.width,
+          height: resolvedCrop.height,
+        });
+        workingW = resolvedCrop.width;
+        workingH = resolvedCrop.height;
+      }
+    } else if (options.aspectPreset) {
+      const famousMatch = FAMOUS_ASPECT_PRESETS.find((p) => p.id === options.aspectPreset);
+      const cropAspectId: AspectRatioPreset = famousMatch
+        ? famousMatch.cropAspectId
+        : ((options.aspectPreset as AspectRatioPreset) || 'free');
+      const autoCrop = computeAspectLockedCrop(effectiveSrcW, effectiveSrcH, cropAspectId);
+      if (
+        autoCrop.width > 0 &&
+        autoCrop.height > 0 &&
+        (autoCrop.x > 0 ||
+          autoCrop.y > 0 ||
+          autoCrop.width < effectiveSrcW ||
+          autoCrop.height < effectiveSrcH)
+      ) {
+        pipeline = pipeline.extract({
+          left: autoCrop.x,
+          top: autoCrop.y,
+          width: autoCrop.width,
+          height: autoCrop.height,
+        });
+        workingW = autoCrop.width;
+        workingH = autoCrop.height;
+      }
+    }
+
+    let effectiveResize = options.resize;
+    if (
+      options.applyAspectExportSize &&
+      options.aspectPreset &&
+      options.resize.mode === 'original'
+    ) {
+      const famousMatch = FAMOUS_ASPECT_PRESETS.find((p) => p.id === options.aspectPreset);
+      if (famousMatch) {
+        effectiveResize = {
+          ...options.resize,
+          mode: 'exact',
+          width: famousMatch.exportWidth,
+          height: famousMatch.exportHeight,
+          lockAspect: false,
+          fit: 'cover',
+        };
+      }
+    }
+
+    const targetDims = computeTargetDimensions(workingW, workingH, effectiveResize);
+    const clampedW = Math.min(MAX_PROCESS_DIMENSION, Math.max(1, targetDims.width));
+    const clampedH = Math.min(MAX_PROCESS_DIMENSION, Math.max(1, targetDims.height));
+
+    if (clampedW !== workingW || clampedH !== workingH) {
+      pipeline = pipeline.resize({
+        width: clampedW,
+        height: clampedH,
+        fit:
+          targetDims.fit === 'cover'
+            ? 'cover'
+            : targetDims.fit === 'contain'
+              ? 'inside'
+              : 'fill',
+        withoutEnlargement: effectiveResize.mode === 'maxEdge',
+      });
+      workingW = clampedW;
+      workingH = clampedH;
+    }
+
+    // Apply Gaussian blur via sharp if requested
+    if (options.adjustments.blur > 0) {
+      const sigma = clampNum(options.adjustments.blur, 0.3, 20);
+      pipeline = pipeline.blur(sigma);
+    }
+
+    // Apply deterministic pixel shader when any non-blur adjustment is active
+    const needsPixelPass = hasActiveAdjustments({
+      ...options.adjustments,
+      blur: 0,
+    });
+
+    if (needsPixelPass) {
+      let rawDecoded: { data: Buffer; info: { width: number; height: number } };
+      try {
+        rawDecoded = await pipeline
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+      } catch {
+        throw new ImageProcessError('Unsupported or corrupted image payload.', 422);
+      }
+      const { data, info } = rawDecoded;
+
+      const rgba = new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength);
+      applyPixelAdjustmentsToRgba(rgba, info.width, info.height, {
+        ...DEFAULT_ADJUSTMENTS,
+        ...options.adjustments,
+        blur: 0,
+      });
+      if (options.adjustments.sharpen > 0) {
+        applyUnsharpSharpenToRgba(rgba, info.width, info.height, options.adjustments.sharpen);
+      }
+      if (options.adjustments.vignette > 0) {
+        applyRadialVignetteToRgba(rgba, info.width, info.height, options.adjustments.vignette);
+      }
+
+      pipeline = sharp(Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength), {
+        raw: {
+          width: info.width,
+          height: info.height,
+          channels: 4,
+        },
+      });
+      workingW = info.width;
+      workingH = info.height;
+    }
+
+    if (options.textOverlay?.text) {
+      const safeText = options.textOverlay.text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+      const fontSize =
+        options.textOverlay.fontSize || Math.max(14, Math.min(72, Math.round(workingW * 0.042)));
+      const barH = Math.round(fontSize * 1.9);
+      const yBar =
+        options.textOverlay.position === 'top'
+          ? 0
+          : options.textOverlay.position === 'center'
+            ? Math.max(0, Math.round((workingH - barH) / 2))
+            : Math.max(0, workingH - barH);
+      const yText = yBar + Math.round(barH * 0.68);
+      const svgOverlay = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${workingW}" height="${workingH}">` +
+          `<rect x="0" y="${yBar}" width="${workingW}" height="${barH}" fill="${options.textOverlay.bgColor || '#09090B'}" fill-opacity="0.72"/>` +
+          `<text x="${Math.round(workingW / 2)}" y="${yText}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="${fontSize}" font-weight="700" fill="${options.textOverlay.color || '#FFFFFF'}">${safeText}</text>` +
+          `</svg>`,
+        'utf8'
+      );
+      pipeline = pipeline.composite([{ input: svgOverlay, top: 0, left: 0 }]);
+    }
+
+    let resolvedFmt: Exclude<ProcessOutputFormat, 'keep'>;
+    if (options.format === 'keep') {
+      const origFmt = (orientedMeta.format || 'jpeg').toLowerCase();
+      if (origFmt === 'png') resolvedFmt = 'png';
+      else if (origFmt === 'webp') resolvedFmt = 'webp';
+      else if (origFmt === 'avif') resolvedFmt = 'avif';
+      else resolvedFmt = 'jpeg';
+    } else {
+      resolvedFmt = options.format;
+    }
+
+    if (resolvedFmt === 'png') {
+      pipeline = pipeline.png({ compressionLevel: 8 });
+    } else if (resolvedFmt === 'webp') {
+      pipeline = pipeline.webp({ quality: options.quality });
+    } else if (resolvedFmt === 'avif') {
+      pipeline = pipeline.avif({ quality: Math.min(90, options.quality) });
+    } else {
+      pipeline = pipeline
+        .flatten({ background: '#ffffff' })
+        .jpeg({ quality: options.quality, mozjpeg: true });
+    }
+
+    let finalOutput: { data: Buffer; info: { width: number; height: number } };
+    try {
+      finalOutput = await pipeline.toBuffer({ resolveWithObject: true });
+    } catch {
+      throw new ImageProcessError('Unsupported or corrupted image payload.', 422);
+    }
+
+    return {
+      outputBuffer: finalOutput.data,
+      outputInfo: finalOutput.info,
+      targetFmt: resolvedFmt,
+      srcW: srcWInner,
+      srcH: srcHInner,
+    };
+  });
 
   let faceDetection: HumanFaceScanDecision | null | undefined;
   if (options.detectFaces) {

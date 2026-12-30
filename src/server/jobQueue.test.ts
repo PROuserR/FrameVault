@@ -127,3 +127,88 @@ test('createBackgroundJobQueue validates payload and executes batch-image-proces
   assert.equal(artifact.mimeType, 'application/zip');
   assert.ok(artifact.buffer.byteLength > 20);
 });
+
+test('createBackgroundJobQueue validates AI/GIF payloads and encodes animated GIF off-thread', async () => {
+  const queue = createBackgroundJobQueue({
+    maxConcurrent: 2,
+    handlers: {
+      'ai-image-gen': async (payload, ctx) => {
+        ctx.updateProgress({ completedItems: 1, totalItems: 1, progress: 80 });
+        const body = { images: [{ dataUrl: 'data:image/png;base64,AA==' }], model: payload.model || 'test-model' };
+        ctx.setArtifact({
+          buffer: Buffer.from(JSON.stringify(body), 'utf8'),
+          mimeType: 'application/json',
+          filename: 'ai_mock.json',
+        });
+        return { total: 1, succeeded: 1, failed: 0, resultData: body };
+      },
+      'ai-workflow-run': async (_payload, ctx) => {
+        ctx.updateProgress({ completedItems: 1, totalItems: 1, progress: 90 });
+        return { total: 1, succeeded: 1, failed: 0, resultData: { action: 'run' } };
+      },
+    },
+  });
+
+  assert.throws(
+    () => queue.enqueue({ kind: 'ai-image-gen', payload: { prompt: '   ' } }),
+    JobQueueError
+  );
+  assert.throws(
+    () => queue.enqueue({ kind: 'ai-workflow-run', payload: {} }),
+    JobQueueError
+  );
+  assert.throws(
+    () => queue.enqueue({ kind: 'gif-encode', payload: { frames: [] } }),
+    JobQueueError
+  );
+
+  const aiJob = queue.enqueue({
+    kind: 'ai-image-gen',
+    payload: { prompt: 'Studio portrait lighting', batchCount: 1 },
+  });
+  const wfJob = queue.enqueue({
+    kind: 'ai-workflow-run',
+    payload: { prompt: '2 stage campaign gallery' },
+  });
+
+  const frameA = await sharp({
+    create: { width: 24, height: 24, channels: 4, background: { r: 220, g: 40, b: 40, alpha: 1 } },
+  })
+    .png()
+    .toBuffer();
+  const frameB = await sharp({
+    create: { width: 24, height: 24, channels: 4, background: { r: 40, g: 120, b: 230, alpha: 1 } },
+  })
+    .png()
+    .toBuffer();
+
+  const gifJob = queue.enqueue({
+    kind: 'gif-encode',
+    title: 'Animated Swatch GIF',
+    payload: {
+      fps: 6,
+      maxEdge: 120,
+      filename: 'swatch_anim.gif',
+      frames: [
+        `data:image/png;base64,${frameA.toString('base64')}`,
+        `data:image/png;base64,${frameB.toString('base64')}`,
+      ],
+    },
+  });
+
+  const [aiDone, wfDone, gifDone] = await Promise.all([
+    waitForTerminal(queue, aiJob.id),
+    waitForTerminal(queue, wfJob.id),
+    waitForTerminal(queue, gifJob.id, 8000),
+  ]);
+
+  assert.equal(aiDone.status, 'completed');
+  assert.equal(wfDone.status, 'completed');
+  assert.equal(gifDone.status, 'completed');
+  assert.equal(gifDone.result?.downloadFilename, 'swatch_anim.gif');
+
+  const gifArtifact = queue.getJobArtifact(gifJob.id);
+  assert.ok(gifArtifact);
+  assert.equal(gifArtifact.mimeType, 'image/gif');
+  assert.equal(gifArtifact.buffer.subarray(0, 6).toString('ascii'), 'GIF89a');
+});

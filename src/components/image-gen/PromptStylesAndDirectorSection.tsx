@@ -163,10 +163,10 @@ export const PromptStylesAndDirectorSection: React.FC<PromptStylesAndDirectorSec
                       )
                     }
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 whitespace-nowrap cursor-pointer"
-                    title="Brainstorm and refine prompts inside the floating Chat drawer"
+                    title="Open the Assistant to brainstorm prompts or multi-shot workflows and send them back here"
                   >
                     <MessageCircle className="w-3 h-3" />
-                    <span>Ask Chat</span>
+                    <span>Draft in Chat</span>
                   </button>
                 )}
               </>
@@ -244,7 +244,7 @@ export const PromptStylesAndDirectorSection: React.FC<PromptStylesAndDirectorSec
               ? mode === 'img2img'
                 ? 'Describe the edits AI should make to your image... (Ctrl/Cmd + Enter)'
                 : 'Describe what you want to create... (Ctrl/Cmd + Enter)'
-              : 'Describe your subject or short idea, or let the Chat LLM write one... (Ctrl/Cmd + Enter)'
+              : 'Describe your shot, tweak a draft from Chat, or click AI Enhance... (Ctrl/Cmd + Enter)'
           }
           className="w-full p-3 rounded-xl bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.1] text-xs sm:text-[13px] leading-relaxed text-[#111113] dark:text-[#F4F4F6] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y"
         />

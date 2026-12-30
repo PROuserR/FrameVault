@@ -35,7 +35,6 @@ import {
   getCachedThumbnailMeta,
   registerLocalFolderBlob,
 } from '@/utils/gallery/folderThumbnailCache';
-import { setCachedImageBlob } from '@/utils/core/clientImageCache';
 import {
   hydrateGalleryMetadataFromSqlite,
   hydrateItemsWithMetadata,
@@ -162,6 +161,7 @@ export function useFolderGallerySession({
   const objectUrlsRef = useRef<string[]>([]);
   const activeHandleRef = useRef<MinimalDirectoryHandle | null>(null);
   const ingestGenerationRef = useRef<number>(0);
+  const hydrationAbortRef = useRef<AbortController | null>(null);
   const itemsRef = useRef<FolderGalleryItem[]>(items);
   itemsRef.current = items;
   const otherFilesRef = useRef<LocalOtherFileRecord[]>(otherFiles);
@@ -175,6 +175,8 @@ export function useFolderGallerySession({
   const isSampleFolderRef = useRef<boolean>(false);
 
   const revokeStoredObjectUrls = useCallback(() => {
+    hydrationAbortRef.current?.abort();
+    hydrationAbortRef.current = null;
     for (const url of objectUrlsRef.current) {
       try {
         URL.revokeObjectURL(url);
@@ -224,51 +226,64 @@ export function useFolderGallerySession({
   useEffect(() => {
     return () => {
       ingestGenerationRef.current += 1;
+      hydrationAbortRef.current?.abort();
+      hydrationAbortRef.current = null;
       revokeStoredObjectUrls();
     };
   }, [revokeStoredObjectUrls]);
 
   // Light non-blocking dimension decoding for small/medium folders only;
-  // large folders render straight from native blob: URLs with browser lazy loading.
+  // large folders decode compact <=480px thumbnails lazily per visible card.
   const runThumbnailHydration = useCallback(
     async (targets: Array<{ item: FolderGalleryItem; file?: Blob }>, genId: number) => {
-      const capped = targets.slice(0, MAX_INLINE_THUMB_HYDRATION);
-      const batchSize = 8;
-      for (let i = 0; i < capped.length; i += batchSize) {
-        if (ingestGenerationRef.current !== genId) return;
-        const slice = capped.slice(i, i + batchSize);
-        const resolved = await Promise.all(
-          slice.map(async ({ item, file }) => {
-            const signature = item.fileSignature || item.relativePath || item.id;
-            const meta = await extractDimensionsAndThumbnail({
-              file,
-              previewUrl: item.previewUrl,
-              filename: item.filename,
-              signature,
+      hydrationAbortRef.current?.abort();
+      const controller = new AbortController();
+      hydrationAbortRef.current = controller;
+
+      try {
+        const capped = targets.slice(0, MAX_INLINE_THUMB_HYDRATION);
+        const batchSize = 6;
+        for (let i = 0; i < capped.length; i += batchSize) {
+          if (controller.signal.aborted || ingestGenerationRef.current !== genId) return;
+          const slice = capped.slice(i, i + batchSize);
+          const resolved = await Promise.all(
+            slice.map(async ({ item, file }) => {
+              const signature = item.fileSignature || item.relativePath || item.id;
+              const meta = await extractDimensionsAndThumbnail({
+                file,
+                previewUrl: item.previewUrl,
+                filename: item.filename,
+                signature,
+                signal: controller.signal,
+              });
+              return { id: item.id, meta };
+            })
+          );
+          if (controller.signal.aborted || ingestGenerationRef.current !== genId) return;
+          setItems((prev) => {
+            const map = new Map(resolved.map((r) => [r.id, r.meta]));
+            let changed = false;
+            const next = prev.map((it) => {
+              const match = map.get(it.id);
+              if (!match) return it;
+              const hasDims = match.width > 0 && match.height > 0;
+              const hasThumb = Boolean(match.thumbnailUrl);
+              if (!hasDims && !hasThumb) return it;
+              changed = true;
+              return {
+                ...it,
+                width: hasDims ? match.width : it.width,
+                height: hasDims ? match.height : it.height,
+                thumbnailUrl: match.thumbnailUrl || it.thumbnailUrl,
+              };
             });
-            return { id: item.id, meta };
-          })
-        );
-        if (ingestGenerationRef.current !== genId) return;
-        setItems((prev) => {
-          const map = new Map(resolved.map((r) => [r.id, r.meta]));
-          let changed = false;
-          const next = prev.map((it) => {
-            const match = map.get(it.id);
-            if (!match) return it;
-            const hasDims = match.width > 0 && match.height > 0;
-            const hasThumb = Boolean(match.thumbnailUrl);
-            if (!hasDims && !hasThumb) return it;
-            changed = true;
-            return {
-              ...it,
-              width: hasDims ? match.width : it.width,
-              height: hasDims ? match.height : it.height,
-              thumbnailUrl: match.thumbnailUrl || it.thumbnailUrl,
-            };
+            return changed ? next : prev;
           });
-          return changed ? next : prev;
-        });
+        }
+      } finally {
+        if (hydrationAbortRef.current === controller) {
+          hydrationAbortRef.current = null;
+        }
       }
     },
     [setItems]
@@ -358,11 +373,8 @@ export function useFolderGallerySession({
         };
 
         registerLocalFolderBlob(item.id, file);
-        if (mediaKind === 'image') {
-          setCachedImageBlob(objUrl, file);
-          if (!cachedMeta || cachedMeta.width <= 0 || cachedMeta.height <= 0) {
-            pendingDecode.push({ item, file });
-          }
+        if (mediaKind === 'image' && (!cachedMeta || cachedMeta.width <= 0 || cachedMeta.height <= 0)) {
+          pendingDecode.push({ item, file });
         }
         return item;
       });

@@ -21,12 +21,8 @@ import {
   type VisualSearchMatch,
   type VisualSearchMode,
 } from '@/utils/gallery/visualSearchLogic';
-import {
-  CUSTOM_LLM_SETTINGS_EVENT,
-  loadCustomLlmSettings,
-  usesCustomEndpointLlm,
-  type CustomLlmSettings,
-} from '@/utils/assistant/customLlmConfig';
+import { usesCustomEndpointLlm } from '@/utils/assistant/customLlmConfig';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 import { resolveLocalLlmVisualBackend } from '@/utils/gallery/localLlmVisualSearchLogic';
 import {
   preIndexWithLocalLlm,
@@ -55,14 +51,14 @@ export function useFolderGalleryVisualSearch({
   setIncludeNestedInFolder,
   onNotify,
 }: UseFolderGalleryVisualSearchParams) {
-  const [customLlmSettings, setCustomLlmSettings] = useState<CustomLlmSettings>(() =>
-    loadCustomLlmSettings()
-  );
+  const customLlmSettings = useAiSettingsStore((s) => s.customLlmSettings);
   const [showVisualSearch, setShowVisualSearch] = useState<boolean>(false);
   const [visualQuery, setVisualQuery] = useState<string>('');
   const [visualMode, setVisualMode] = useState<VisualSearchMode>('semantic');
   const [visualEngine, setVisualEngine] = useState<VisualSearchEngine>(() =>
-    usesCustomEndpointLlm(loadCustomLlmSettings().provider) ? 'local-llm' : 'hybrid'
+    usesCustomEndpointLlm(useAiSettingsStore.getState().customLlmSettings.provider)
+      ? 'local-llm'
+      : 'hybrid'
   );
   const userPickedEngineRef = useRef<boolean>(false);
   const [visualMinScore, setVisualMinScore] = useState<number>(DEFAULT_VISUAL_SEARCH_MIN_SCORE);
@@ -80,16 +76,6 @@ export function useFolderGalleryVisualSearch({
     () => resolveLocalLlmVisualBackend(customLlmSettings),
     [customLlmSettings]
   );
-
-  useEffect(() => {
-    const onSettingsChanged = (ev: Event) => {
-      const detail = (ev as CustomEvent<CustomLlmSettings>).detail;
-      const next = detail || loadCustomLlmSettings();
-      setCustomLlmSettings(next);
-    };
-    window.addEventListener(CUSTOM_LLM_SETTINGS_EVENT, onSettingsChanged);
-    return () => window.removeEventListener(CUSTOM_LLM_SETTINGS_EVENT, onSettingsChanged);
-  }, []);
 
   const handleChangeVisualEngine = useCallback((next: VisualSearchEngine) => {
     userPickedEngineRef.current = true;
@@ -196,8 +182,7 @@ export function useFolderGalleryVisualSearch({
 
       try {
         if (nextEngine === 'local-llm') {
-          const latestSettings = loadCustomLlmSettings();
-          setCustomLlmSettings(latestSettings);
+          const latestSettings = useAiSettingsStore.getState().customLlmSettings;
           const refItem =
             nextRef?.kind === 'gallery' && nextRef.galleryItemId
               ? photoPool.find((it) => it.id === nextRef.galleryItemId) || null
@@ -372,8 +357,7 @@ export function useFolderGalleryVisualSearch({
 
     try {
       if (visualEngine === 'local-llm') {
-        const latestSettings = loadCustomLlmSettings();
-        setCustomLlmSettings(latestSettings);
+        const latestSettings = useAiSettingsStore.getState().customLlmSettings;
         const outcome = await preIndexWithLocalLlm({
           settings: latestSettings,
           photoPool,

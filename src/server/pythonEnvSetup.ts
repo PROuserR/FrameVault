@@ -360,15 +360,15 @@ export function checkOfflineModelsPresence(rootDir: string): {
   const requiredPaths = [
     {
       label: 'InsightFace buffalo_l (det_10g.onnx)',
-      filePath: path.join(modelsRoot, 'insightface', 'models', 'buffalo_l', 'det_10g.onnx'),
+      filePath: path.join(/*turbopackIgnore: true*/ modelsRoot, 'insightface', 'models', 'buffalo_l', 'det_10g.onnx'),
     },
     {
       label: 'InsightFace buffalo_l (w600k_r50.onnx)',
-      filePath: path.join(modelsRoot, 'insightface', 'models', 'buffalo_l', 'w600k_r50.onnx'),
+      filePath: path.join(/*turbopackIgnore: true*/ modelsRoot, 'insightface', 'models', 'buffalo_l', 'w600k_r50.onnx'),
     },
     {
       label: 'MediaPipe Pose Landmarker (pose_landmarker_full.task)',
-      filePath: path.join(modelsRoot, 'mediapipe', 'pose_landmarker_full.task'),
+      filePath: path.join(/*turbopackIgnore: true*/ modelsRoot, 'mediapipe', 'pose_landmarker_full.task'),
     },
   ];
 

@@ -9,6 +9,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import sharp from 'sharp';
 import { extractBestImageFromDetailPage } from '@/utils/scraper/htmlExtractor';
 import { fetchDetailPageHtmlSmart, resolveImageBufferWithFallbacks } from './fetchHelpers';
+import { withWorkloadLimit, WorkloadOverloadError } from './workloadGovernor';
 
 /** Primary fast vision model for human-face detection. */
 export const HUMAN_FACE_FILTER_MODEL = 'gemini-3.1-flash-lite';
@@ -207,34 +208,37 @@ export async function normalizeBufferForFaceVision(
   }
 
   try {
-    const instance = sharp(rawBuffer, { animated: false, limitInputPixels: 100_000_000 });
-    const meta = await instance.metadata().catch(() => null);
+    return await withWorkloadLimit('sharp', async () => {
+      const instance = sharp(rawBuffer, { animated: false, limitInputPixels: 100_000_000 });
+      const meta = await instance.metadata().catch(() => null);
 
-    // 1x1 tracking pixels or tiny < 16px UI badges cannot contain a visible human face
-    if (
-      meta &&
-      typeof meta.width === 'number' &&
-      typeof meta.height === 'number' &&
-      meta.width > 0 &&
-      meta.height > 0 &&
-      Math.max(meta.width, meta.height) < 16
-    ) {
-      return { skippedReason: 'Tiny UI icon or spacer' };
-    }
+      // 1x1 tracking pixels or tiny < 16px UI badges cannot contain a visible human face
+      if (
+        meta &&
+        typeof meta.width === 'number' &&
+        typeof meta.height === 'number' &&
+        meta.width > 0 &&
+        meta.height > 0 &&
+        Math.max(meta.width, meta.height) < 16
+      ) {
+        return { skippedReason: 'Tiny UI icon or spacer' };
+      }
 
-    const resized = await instance
-      .rotate()
-      .resize({
-        width: 384,
-        height: 384,
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: 76, mozjpeg: true })
-      .toBuffer();
+      const resized = await instance
+        .rotate()
+        .resize({
+          width: 384,
+          height: 384,
+          fit: 'inside',
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 76, mozjpeg: true })
+        .toBuffer();
 
-    return { buffer: resized, mimeType: 'image/jpeg' };
-  } catch {
+      return { buffer: resized, mimeType: 'image/jpeg' };
+    });
+  } catch (err) {
+    if (err instanceof WorkloadOverloadError) throw err;
     // If sharp failed to decode (e.g., malformed SVG/ICO/corrupt payload),
     // never pass arbitrary bytes labeled as JPEG to Gemini—only pass verified raster magic bytes.
     if (isSvgOrXmlPayload(rawBuffer, sourceHint)) {

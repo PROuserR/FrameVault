@@ -10,11 +10,11 @@ import {
   fetchDetailPageHtmlSmart,
 } from '@/server/fetchHelpers';
 import {
-  buildCompressedArchive,
-  saveStagedArchive,
-  consumeStagedArchive,
-  readStagedArchive,
+  createStreamingArchiveResponseStream,
   deleteStagedArchive,
+  getStagedArchiveMeta,
+  openStagedArchiveReadStream,
+  saveStagedArchiveFromEntries,
   ArchiveEntry,
 } from '@/server/archiveBuilder';
 import { sanitizeGalleryFolderName } from '@/utils/scraper/nestedGalleryLogic';
@@ -24,8 +24,11 @@ import {
   normalizeArchiveFormat,
 } from '@/utils/scraper/downloader';
 import { formatSha256SumsText, type ChecksumEntry } from '@/utils/core/checksumUtils';
-import { verifyZipArchiveIntegrity } from '@/utils/scraper/downloadIntegrity';
 import { SANDBOX_MEDIA_CSP } from '@/server/networkSecurity';
+import {
+  toWorkloadOverloadResponse,
+  WorkloadOverloadError,
+} from '@/server/workloadGovernor';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -65,19 +68,15 @@ export async function GET(req: NextRequest) {
   const rangeHeader = req.headers.get('range');
   const keepResumable = req.nextUrl.searchParams.get('resumable') === '1' || Boolean(rangeHeader);
 
-  const staged = keepResumable
-    ? await readStagedArchive(token)
-    : await consumeStagedArchive(token);
-
-  if (!staged) {
+  const meta = await getStagedArchiveMeta(token);
+  if (!meta) {
     return NextResponse.json(
       { error: 'Archive download token expired or not found' },
       { status: 404 }
     );
   }
 
-  const { buffer, meta } = staged;
-  const totalBytes = buffer.length;
+  const totalBytes = meta.totalBytes;
 
   if (rangeHeader) {
     const match = /^bytes=(\d+)-(\d*)$/i.exec(rangeHeader.trim());
@@ -96,18 +95,30 @@ export async function GET(req: NextRequest) {
         });
       }
 
-      const slice = buffer.subarray(start, end + 1);
-      return new Response(new Uint8Array(slice), {
+      const ranged = await openStagedArchiveReadStream(token, {
+        start,
+        end,
+        consumeOnComplete: false,
+        signal: req.signal,
+      });
+      if (!ranged) {
+        return NextResponse.json(
+          { error: 'Archive download token expired or not found' },
+          { status: 404 }
+        );
+      }
+
+      return new Response(ranged.stream, {
         status: 206,
         headers: {
-          'Content-Type': meta.contentType,
-          'Content-Length': slice.length.toString(),
+          'Content-Type': ranged.meta.contentType,
+          'Content-Length': ranged.byteLength.toString(),
           'Content-Range': `bytes ${start}-${end}/${totalBytes}`,
           'Accept-Ranges': 'bytes',
-          'Content-Disposition': buildContentDispositionHeader(meta.filename),
-          'X-Archive-Format': meta.format,
-          'X-Archive-Count': meta.fileCount.toString(),
-          ...(meta.archiveSha256 ? { 'X-Archive-Sha256': meta.archiveSha256 } : {}),
+          'Content-Disposition': buildContentDispositionHeader(ranged.meta.filename),
+          'X-Archive-Format': ranged.meta.format,
+          'X-Archive-Count': ranged.meta.fileCount.toString(),
+          ...(ranged.meta.archiveSha256 ? { 'X-Archive-Sha256': ranged.meta.archiveSha256 } : {}),
           'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': SANDBOX_MEDIA_CSP,
           'Cache-Control': 'no-store',
@@ -116,16 +127,29 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return new Response(new Uint8Array(buffer), {
+  const fullStream = await openStagedArchiveReadStream(token, {
+    consumeOnComplete: !keepResumable,
+    signal: req.signal,
+  });
+  if (!fullStream) {
+    return NextResponse.json(
+      { error: 'Archive download token expired or not found' },
+      { status: 404 }
+    );
+  }
+
+  return new Response(fullStream.stream, {
     status: 200,
     headers: {
-      'Content-Type': meta.contentType,
-      'Content-Length': totalBytes.toString(),
+      'Content-Type': fullStream.meta.contentType,
+      'Content-Length': fullStream.byteLength.toString(),
       'Accept-Ranges': 'bytes',
-      'Content-Disposition': buildContentDispositionHeader(meta.filename),
-      'X-Archive-Format': meta.format,
-      'X-Archive-Count': meta.fileCount.toString(),
-      ...(meta.archiveSha256 ? { 'X-Archive-Sha256': meta.archiveSha256 } : {}),
+      'Content-Disposition': buildContentDispositionHeader(fullStream.meta.filename),
+      'X-Archive-Format': fullStream.meta.format,
+      'X-Archive-Count': fullStream.meta.fileCount.toString(),
+      ...(fullStream.meta.archiveSha256
+        ? { 'X-Archive-Sha256': fullStream.meta.archiveSha256 }
+        : {}),
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': SANDBOX_MEDIA_CSP,
       'Cache-Control': 'no-store',
@@ -254,7 +278,7 @@ export async function POST(req: NextRequest) {
 
     interface HashedArchiveEntry {
       idx: number;
-      entry: ArchiveEntry;
+      entry: { path: string; data: Buffer };
       checksum: ChecksumEntry;
     }
 
@@ -452,25 +476,6 @@ export async function POST(req: NextRequest) {
       return { entriesForArchive, checksumEntries };
     };
 
-    const verifyBuiltArchiveBuffer = async (
-      buffer: Buffer,
-      checksumEntries: ChecksumEntry[]
-    ): Promise<string> => {
-      const archiveSha256 = crypto.createHash('sha256').update(buffer).digest('hex');
-      // Verify server-built ZIP container & entries match uncompressed lossless checksums before serving
-      const blob = new Blob([new Uint8Array(buffer)], { type: 'application/zip' });
-      const report = await verifyZipArchiveIntegrity({
-        archiveBlob: blob,
-        expectedEntries: checksumEntries,
-        expectedArchiveSha256: archiveSha256,
-        expectedTotalBytes: buffer.length,
-      });
-      if (!report.verified) {
-        throw new Error(report.error || 'Server archive self-verification failed');
-      }
-      return archiveSha256;
-    };
-
     if (!streamProgress) {
       const { validEntries, failedItems } = await fetchAllEntries(undefined, req.signal);
       if (validEntries.length === 0) {
@@ -483,24 +488,21 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const { entriesForArchive, checksumEntries } = appendChecksumManifestEntry(validEntries);
-      const { buffer, contentType, format } = await buildCompressedArchive(
+      const { entriesForArchive } = appendChecksumManifestEntry(validEntries);
+      const { stream, contentType, format } = await createStreamingArchiveResponseStream(
         entriesForArchive,
         archiveFormat,
         { signal: req.signal }
       );
-      const archiveSha256 = await verifyBuiltArchiveBuffer(buffer, checksumEntries);
 
-      return new Response(new Uint8Array(buffer), {
+      return new Response(stream, {
         status: 200,
         headers: {
           'Content-Type': contentType,
-          'Content-Length': buffer.length.toString(),
           'Content-Disposition': buildContentDispositionHeader(archiveFilename),
           'X-Archive-Format': format,
           'X-Archive-Count': validEntries.length.toString(),
           'X-Archive-Missing': failedItems.length.toString(),
-          'X-Archive-Sha256': archiveSha256,
           'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': SANDBOX_MEDIA_CSP,
           'Cache-Control': 'no-store',
@@ -593,9 +595,14 @@ export async function POST(req: NextRequest) {
           const { entriesForArchive, checksumEntries } =
             appendChecksumManifestEntry(validEntries);
 
-          const { buffer, contentType, format } = await buildCompressedArchive(
+          const stagedMeta = await saveStagedArchiveFromEntries(
             entriesForArchive,
-            archiveFormat,
+            {
+              filename: archiveFilename,
+              format: archiveFormat,
+              contentType: 'application/zip',
+              fileCount: validEntries.length,
+            },
             {
               signal: req.signal,
               onProgress: (compressPct) => {
@@ -621,18 +628,10 @@ export async function POST(req: NextRequest) {
           );
 
           if (req.signal.aborted) {
+            await deleteStagedArchive(stagedMeta.token);
             closeStream();
             return;
           }
-
-          const archiveSha256 = await verifyBuiltArchiveBuffer(buffer, checksumEntries);
-          const stagedMeta = await saveStagedArchive(buffer, {
-            filename: archiveFilename,
-            format,
-            contentType,
-            fileCount: validEntries.length,
-            archiveSha256,
-          });
 
           sendEvent({
             stage: 'ready',
@@ -644,7 +643,7 @@ export async function POST(req: NextRequest) {
             fileCount: stagedMeta.fileCount,
             skippedCount: failedItems.length,
             failedItems,
-            archiveSha256,
+            archiveSha256: stagedMeta.archiveSha256 || '',
             checksumEntries,
             percent: 85,
           });
@@ -652,7 +651,7 @@ export async function POST(req: NextRequest) {
           if (!req.signal.aborted) {
             sendEvent({
               stage: 'error',
-              status: 500,
+              status: err instanceof WorkloadOverloadError ? 503 : 500,
               error: `Failed to generate archive: ${err?.message || 'Unknown error'}`,
             });
           }
@@ -671,6 +670,8 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err: any) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     console.error('Archive generation error:', err);
     return NextResponse.json(
       { error: `Failed to generate archive: ${err?.message || 'Unknown error'}` },

@@ -179,6 +179,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const revokableUrlsRef = useRef<string[]>([]);
+  const batchAbortRef = useRef<AbortController | null>(null);
   const onClearSeededRef = useRef(onClearSeeded);
   const onItemsReadyRef = useRef(onItemsReady);
   const onDraftStateChangeRef = useRef(onDraftStateChange);
@@ -222,8 +223,11 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
   }, [items, activeId, aspectPreset, resizeConfig, outputConfig]);
 
   useEffect(() => {
+    const revokableUrls = revokableUrlsRef.current;
     return () => {
-      for (const u of revokableUrlsRef.current) {
+      batchAbortRef.current?.abort();
+      batchAbortRef.current = null;
+      for (const u of revokableUrls) {
         try {
           URL.revokeObjectURL(u);
         } catch {
@@ -794,6 +798,9 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
 
   const handleBatchExportZip = async () => {
     if (selectedItems.length === 0 || isProcessing) return;
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
     setIsProcessing(true);
     setErrorMsg(null);
     setDiskSummary(null);
@@ -804,6 +811,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
         const response = await fetch('/api/crop-resize/download-zip', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             sourceDir: diskScannedRoot,
             items: selectedItems.map((it) => ({
@@ -820,6 +828,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
           throw new Error(payload?.error || 'Server ZIP export failed.');
         }
         const blob = await response.blob();
+        if (controller.signal.aborted) return;
         triggerBlobDownload(blob, `cropped_resized_${Date.now()}.zip`);
         const msg = `Exported ${selectedItems.length} cropped/resized images as ZIP.`;
         setStatusMsg(msg);
@@ -832,6 +841,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
       let processedCount = 0;
 
       for (let i = 0; i < selectedItems.length; i++) {
+        if (controller.signal.aborted) break;
         const item = selectedItems[i];
         setProgressText(`Processing ${i + 1} / ${selectedItems.length}: ${item.filename}`);
         const res = await processImageInBrowser(item.previewUrl, item.filename, {
@@ -840,6 +850,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
           resize: resizeConfig,
           output: outputConfig,
         });
+        if (controller.signal.aborted) break;
 
         let targetRelPath = buildOutputFilename(item.relativePath, outputConfig, {
           index: i + 1,
@@ -859,15 +870,22 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
         processedCount++;
       }
 
+      if (controller.signal.aborted) return;
       setProgressText('Building ZIP archive...');
       const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+      if (controller.signal.aborted) return;
       triggerBlobDownload(zipBlob, `cropped_resized_${Date.now()}.zip`);
       const msg = `Exported ${processedCount} cropped & resized image${processedCount === 1 ? '' : 's'} into ZIP!`;
       setStatusMsg(msg);
       onNotify?.(msg);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Batch ZIP export failed.');
+      if (!controller.signal.aborted) {
+        setErrorMsg(err?.message || 'Batch ZIP export failed.');
+      }
     } finally {
+      if (batchAbortRef.current === controller) {
+        batchAbortRef.current = null;
+      }
       setIsProcessing(false);
       setProgressText(null);
     }
@@ -889,12 +907,16 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
       return;
     }
 
+    batchAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
     setIsProcessing(true);
     setErrorMsg(null);
     let saved = 0;
 
     try {
       for (let i = 0; i < selectedItems.length; i++) {
+        if (controller.signal.aborted) break;
         const item = selectedItems[i];
         setProgressText(`Saving ${i + 1} / ${selectedItems.length}: ${item.filename}`);
         const res = await processImageInBrowser(item.previewUrl, item.filename, {
@@ -903,6 +925,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
           resize: resizeConfig,
           output: outputConfig,
         });
+        if (controller.signal.aborted) break;
 
         const relOut = buildOutputFilename(item.relativePath, outputConfig, {
           index: i + 1,
@@ -922,12 +945,19 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
         saved++;
       }
 
-      const msg = `Saved ${saved} processed images directly into your chosen folder!`;
-      setStatusMsg(msg);
-      onNotify?.(msg);
+      if (!controller.signal.aborted) {
+        const msg = `Saved ${saved} processed images directly into your chosen folder!`;
+        setStatusMsg(msg);
+        onNotify?.(msg);
+      }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed while writing files to folder.');
+      if (!controller.signal.aborted) {
+        setErrorMsg(err?.message || 'Failed while writing files to folder.');
+      }
     } finally {
+      if (batchAbortRef.current === controller) {
+        batchAbortRef.current = null;
+      }
       setIsProcessing(false);
       setProgressText(null);
     }

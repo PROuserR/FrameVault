@@ -10,8 +10,8 @@ import { CheckCircle2, Loader2, RefreshCw, X } from 'lucide-react';
 import {
   type DiscoveredImageGenModel,
   type ImageGenEndpointSettings,
-  saveImageGenSettings,
 } from '@/utils/image-gen/localImageGenConfig';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 import { discoverImageGenModels } from '@/utils/image-gen/localImageGenClient';
 import {
   CHAT_ASPECT_RATIO_OPTIONS,
@@ -46,7 +46,7 @@ export const ChatComfyPopover: React.FC<ChatComfyPopoverProps> = ({
       ...patch,
       backend: 'comfyui',
     };
-    const saved = saveImageGenSettings(next);
+    const saved = useAiSettingsStore.getState().setImageGenSettings(next);
     onSettingsChange(saved);
   };
 

@@ -12,6 +12,7 @@ import {
   isPrivateOrReservedIpAddress,
   readResponseBytesWithLimit,
 } from '@/server/networkSecurity';
+import { toWorkloadOverloadResponse, withWorkloadLimit } from '@/server/workloadGovernor';
 import {
   buildA1111Payload,
   buildComfyPromptPayload,
@@ -371,138 +372,148 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Generate action
+    // Generate action — bounded under 'aiGen' workload concurrency
     const params = body?.params as ImageGenRequestParams | undefined;
     const model = String(body?.model || '').trim();
     if (!params || !String(params.prompt || '').trim()) {
       return NextResponse.json({ error: 'Generation prompt is required.' }, { status: 400 });
     }
 
-    if (backend === 'a1111') {
-      const isImg2Img = params.mode === 'img2img' && Boolean(params.initImageDataUrl);
-      const endpoint = isImg2Img ? `${baseUrl}/sdapi/v1/img2img` : `${baseUrl}/sdapi/v1/txt2img`;
-      const payload = buildA1111Payload(params, model);
-      const resp = await upstreamFetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...optionalAuth },
-        body: JSON.stringify(payload),
-        signal: req.signal ?? AbortSignal.timeout(300_000),
-      });
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
-        return NextResponse.json(
-          {
-            error: `SD WebUI error (HTTP ${resp.status}): ${errText.slice(0, 300) || resp.statusText}`,
-          },
-          { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 }
-        );
-      }
-      const json = await resp.json();
-      return NextResponse.json(json);
-    }
+    return await withWorkloadLimit(
+      'aiGen',
+      async () => {
+        if (backend === 'a1111') {
+          const isImg2Img = params.mode === 'img2img' && Boolean(params.initImageDataUrl);
+          const endpoint = isImg2Img
+            ? `${baseUrl}/sdapi/v1/img2img`
+            : `${baseUrl}/sdapi/v1/txt2img`;
+          const payload = buildA1111Payload(params, model);
+          const resp = await upstreamFetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...optionalAuth },
+            body: JSON.stringify(payload),
+            signal: req.signal ?? AbortSignal.timeout(300_000),
+          });
+          if (!resp.ok) {
+            const errText = await resp.text().catch(() => '');
+            return NextResponse.json(
+              {
+                error: `SD WebUI error (HTTP ${resp.status}): ${errText.slice(0, 300) || resp.statusText}`,
+              },
+              { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 }
+            );
+          }
+          const json = await resp.json();
+          return NextResponse.json(json);
+        }
 
-    if (backend === 'comfyui') {
-      const comfyPayload = buildComfyPromptPayload({
-        params,
-        model,
-        customWorkflowTemplate: String(body?.comfyWorkflowTemplate || ''),
-        comfyPipeline: body?.comfyPipeline,
-        comfyClipModel: typeof body?.comfyClipModel === 'string' ? body.comfyClipModel : undefined,
-        comfyVaeModel: typeof body?.comfyVaeModel === 'string' ? body.comfyVaeModel : undefined,
-        comfyAutoBind: body?.comfyAutoBind,
-        comfyCapabilities: body?.comfyCapabilities,
-        uploadedInitFilename: body?.uploadedInitFilename
-          ? String(body.uploadedInitFilename)
-          : undefined,
-        uploadedMaskFilename: body?.uploadedMaskFilename
-          ? String(body.uploadedMaskFilename)
-          : undefined,
-        uploadedExtraFilenames: Array.isArray(body?.uploadedExtraFilenames)
-          ? body.uploadedExtraFilenames
-              .map((entry: unknown) => String(entry || '').trim())
-              .filter(Boolean)
-          : undefined,
-      });
-      const resp = await upstreamFetch(`${baseUrl}/prompt`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...optionalAuth },
-        body: JSON.stringify({
-          prompt: comfyPayload.prompt,
-          client_id: comfyPayload.client_id,
-        }),
-        signal: req.signal ?? AbortSignal.timeout(30_000),
-      });
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
-        return NextResponse.json(
-          {
-            error: formatComfyErrorResponse(resp.status, errText, resp.statusText),
-          },
-          { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 }
-        );
-      }
-      const json = await resp.json();
-      return NextResponse.json({
-        ...json,
-        resolvedSeed: comfyPayload.resolvedSeed,
-      });
-    }
+        if (backend === 'comfyui') {
+          const comfyPayload = buildComfyPromptPayload({
+            params,
+            model,
+            customWorkflowTemplate: String(body?.comfyWorkflowTemplate || ''),
+            comfyPipeline: body?.comfyPipeline,
+            comfyClipModel: typeof body?.comfyClipModel === 'string' ? body.comfyClipModel : undefined,
+            comfyVaeModel: typeof body?.comfyVaeModel === 'string' ? body.comfyVaeModel : undefined,
+            comfyAutoBind: body?.comfyAutoBind,
+            comfyCapabilities: body?.comfyCapabilities,
+            uploadedInitFilename: body?.uploadedInitFilename
+              ? String(body.uploadedInitFilename)
+              : undefined,
+            uploadedMaskFilename: body?.uploadedMaskFilename
+              ? String(body.uploadedMaskFilename)
+              : undefined,
+            uploadedExtraFilenames: Array.isArray(body?.uploadedExtraFilenames)
+              ? body.uploadedExtraFilenames
+                  .map((entry: unknown) => String(entry || '').trim())
+                  .filter(Boolean)
+              : undefined,
+          });
+          const resp = await upstreamFetch(`${baseUrl}/prompt`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...optionalAuth },
+            body: JSON.stringify({
+              prompt: comfyPayload.prompt,
+              client_id: comfyPayload.client_id,
+            }),
+            signal: req.signal ?? AbortSignal.timeout(30_000),
+          });
+          if (!resp.ok) {
+            const errText = await resp.text().catch(() => '');
+            return NextResponse.json(
+              {
+                error: formatComfyErrorResponse(resp.status, errText, resp.statusText),
+              },
+              { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 }
+            );
+          }
+          const json = await resp.json();
+          return NextResponse.json({
+            ...json,
+            resolvedSeed: comfyPayload.resolvedSeed,
+          });
+        }
 
-    if (backend === 'openai-images') {
-      const payload = buildOpenAiImagesPayload(params, model);
-      const resp = await upstreamFetch(`${baseUrl}/images/generations`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...optionalAuth },
-        body: JSON.stringify(payload),
-        signal: req.signal ?? AbortSignal.timeout(300_000),
-      });
-      if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
-        return NextResponse.json(
-          {
-            error: `Images API error (HTTP ${resp.status}): ${errText.slice(0, 300) || resp.statusText}`,
-          },
-          { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 }
-        );
-      }
-      const json = await resp.json();
-      return NextResponse.json(json);
-    }
+        if (backend === 'openai-images') {
+          const payload = buildOpenAiImagesPayload(params, model);
+          const resp = await upstreamFetch(`${baseUrl}/images/generations`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...optionalAuth },
+            body: JSON.stringify(payload),
+            signal: req.signal ?? AbortSignal.timeout(300_000),
+          });
+          if (!resp.ok) {
+            const errText = await resp.text().catch(() => '');
+            return NextResponse.json(
+              {
+                error: `Images API error (HTTP ${resp.status}): ${errText.slice(0, 300) || resp.statusText}`,
+              },
+              { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 }
+            );
+          }
+          const json = await resp.json();
+          return NextResponse.json(json);
+        }
 
-    // custom-rest (MOSS-Image / Diffusers / Custom FastAPI)
-    const customPath = sanitizeCustomEndpointPath(String(body?.customEndpointPath || '/generate'));
-    const targetUrl = `${baseUrl}${customPath}`;
-    const payload = buildCustomRestPayload(params, model);
-    const resp = await upstreamFetch(targetUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...optionalAuth },
-      body: JSON.stringify(payload),
-      signal: req.signal ?? AbortSignal.timeout(300_000),
-    });
+        // custom-rest (MOSS-Image / Diffusers / Custom FastAPI)
+        const customPath = sanitizeCustomEndpointPath(String(body?.customEndpointPath || '/generate'));
+        const targetUrl = `${baseUrl}${customPath}`;
+        const payload = buildCustomRestPayload(params, model);
+        const resp = await upstreamFetch(targetUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...optionalAuth },
+          body: JSON.stringify(payload),
+          signal: req.signal ?? AbortSignal.timeout(300_000),
+        });
 
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      return NextResponse.json(
-        {
-          error: `Custom endpoint error (HTTP ${resp.status}): ${errText.slice(0, 300) || resp.statusText}`,
-        },
-        { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 }
-      );
-    }
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => '');
+          return NextResponse.json(
+            {
+              error: `Custom endpoint error (HTTP ${resp.status}): ${errText.slice(0, 300) || resp.statusText}`,
+            },
+            { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 }
+          );
+        }
 
-    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-    if (contentType.startsWith('image/')) {
-      const buf = await readResponseBytesWithLimit(resp, DEFAULT_MAX_IMAGE_BYTES);
-      const b64 = buf.toString('base64');
-      return NextResponse.json({
-        images: [`data:${contentType.split(';')[0]};base64,${b64}`],
-        seed: payload.seed,
-      });
-    }
+        const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+        if (contentType.startsWith('image/')) {
+          const buf = await readResponseBytesWithLimit(resp, DEFAULT_MAX_IMAGE_BYTES);
+          const b64 = buf.toString('base64');
+          return NextResponse.json({
+            images: [`data:${contentType.split(';')[0]};base64,${b64}`],
+            seed: payload.seed,
+          });
+        }
 
-    const json = await resp.json();
-    return NextResponse.json(json);
+        const json = await resp.json();
+        return NextResponse.json(json);
+      },
+      { signal: req.signal }
+    );
   } catch (err: any) {
+    const overload = toWorkloadOverloadResponse(err);
+    if (overload) return overload;
     if (err instanceof NetworkSecurityError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

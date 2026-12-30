@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { GET as listJobs, POST as enqueueJob } from './route';
 import { GET as getJobOrArtifact, DELETE as cancelJob } from './[id]/route';
 import { GET as streamJob } from './[id]/stream/route';
+import { POST as encodeGifRoute } from '../gif/route';
 
 async function readSseText(res: Response): Promise<string> {
   assert.ok(res.body, 'SSE response should have a readable stream body');
@@ -90,6 +91,11 @@ test('POST /api/jobs -> GET /api/jobs/[id]/stream streams SSE events and downloa
   assert.equal(listRes.status, 200);
   const listed = await listRes.json();
   assert.ok(listed.jobs.some((entry: { id: string }) => entry.id === job.id));
+  assert.ok(listed.workload?.lanes?.sharp);
+  assert.ok(listed.workload?.lanes?.zip);
+  assert.ok(listed.workload?.lanes?.aiGen);
+  assert.ok(typeof listed.workers?.playwrightPool?.maxBrowsers === 'number');
+  assert.ok(typeof listed.workers?.pythonWorker?.idleTimeoutMs === 'number');
 
   const downloadReq = new NextRequest(
     `http://localhost:3000/api/jobs/${encodeURIComponent(job.id)}?download=1`
@@ -136,4 +142,54 @@ test('DELETE /api/jobs/[id] cancels active background job and closes SSE stream 
 
   const ssePayload = await readSseText(sseRes);
   assert.match(ssePayload, /event: cancelled/);
+});
+
+test('POST /api/gif with async=true returns 202 background job and streams encoded GIF', async () => {
+  const framePng = await sharp({
+    create: {
+      width: 24,
+      height: 24,
+      channels: 4,
+      background: { r: 16, g: 185, b: 129, alpha: 1 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const req = new NextRequest('http://localhost:3000/api/gif', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      async: true,
+      fps: 8,
+      maxEdge: 120,
+      filename: 'async_tile.gif',
+      frames: [
+        `data:image/png;base64,${framePng.toString('base64')}`,
+        `data:image/png;base64,${framePng.toString('base64')}`,
+      ],
+    }),
+  });
+
+  const enqueueRes = await encodeGifRoute(req);
+  assert.equal(enqueueRes.status, 202);
+  const { job, streamUrl } = await enqueueRes.json();
+  assert.equal(job.kind, 'gif-encode');
+  assert.equal(streamUrl, `/api/jobs/${encodeURIComponent(job.id)}/stream`);
+
+  const sseRes = await streamJob(
+    new NextRequest(`http://localhost:3000${streamUrl}`),
+    { params: Promise.resolve({ id: job.id }) }
+  );
+  const sseText = await readSseText(sseRes);
+  assert.match(sseText, /event: completed/);
+
+  const downloadRes = await getJobOrArtifact(
+    new NextRequest(`http://localhost:3000/api/jobs/${encodeURIComponent(job.id)}?download=1`),
+    { params: Promise.resolve({ id: job.id }) }
+  );
+  assert.equal(downloadRes.status, 200);
+  assert.equal(downloadRes.headers.get('content-type'), 'image/gif');
+  const bytes = Buffer.from(await downloadRes.arrayBuffer());
+  assert.equal(bytes.subarray(0, 6).toString('ascii'), 'GIF89a');
 });

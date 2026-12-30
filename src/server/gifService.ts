@@ -19,7 +19,9 @@ import {
   type GifMakerConfig,
   type GifPlaybackOrder,
 } from '@/utils/gif-maker/gifMakerLogic.ts';
-import { encodeAnimatedGif, type GifFrameRgbaInput } from '@/utils/gif-maker/gifEncoder.ts';
+import { type GifFrameRgbaInput } from '@/utils/gif-maker/gifEncoder.ts';
+import { encodeAnimatedGifOffThread } from './gifWorkerManager.ts';
+import { withWorkloadLimit } from './workloadGovernor.ts';
 import {
   decodeInputBase64Image,
   fetchPublicImageBuffer,
@@ -179,7 +181,11 @@ function buildCaptionSvgBuffer(
 
 export async function createAnimatedGifFromBuffers(
   frameBuffers: Buffer[],
-  options: GifCreateOptions
+  options: GifCreateOptions,
+  runtimeOpts?: {
+    signal?: AbortSignal;
+    onEncodeProgress?: (completedFrames: number, totalFrames: number) => void;
+  }
 ): Promise<GifCreateResult> {
   if (!frameBuffers || frameBuffers.length === 0) {
     throw new ImageProcessError('At least one image frame is required to build a GIF.', 400);
@@ -194,10 +200,16 @@ export async function createAnimatedGifFromBuffers(
   // Probe first frame dimensions for `aspectPreset === 'original'`
   let firstMeta: Metadata;
   try {
-    firstMeta = await sharp(frameBuffers[0], { animated: false, limitInputPixels: 100_000_000 })
-      .rotate()
-      .metadata();
-  } catch {
+    firstMeta = await withWorkloadLimit(
+      'sharp',
+      () =>
+        sharp(frameBuffers[0], { animated: false, limitInputPixels: 100_000_000 })
+          .rotate()
+          .metadata(),
+      { signal: runtimeOpts?.signal }
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err;
     throw new ImageProcessError('Unable to decode the first image frame.', 422);
   }
 
@@ -217,24 +229,33 @@ export async function createAnimatedGifFromBuffers(
   const normalizedFrames: Uint8ClampedArray[] = [];
 
   for (let i = 0; i < frameBuffers.length; i++) {
+    if (runtimeOpts?.signal?.aborted) {
+      throw new ImageProcessError('GIF creation was cancelled.', 499);
+    }
     try {
-      const { data } = await sharp(frameBuffers[i], {
-        animated: false,
-        limitInputPixels: 100_000_000,
-      })
-        .rotate()
-        .resize(dims.width, dims.height, {
-          fit: options.fitMode === 'cover' ? 'cover' : 'contain',
-          position: 'centre',
-          background: bgRgba,
-        })
-        .flatten({ background: bgRgba })
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true });
+      const { data } = await withWorkloadLimit(
+        'sharp',
+        () =>
+          sharp(frameBuffers[i], {
+            animated: false,
+            limitInputPixels: 100_000_000,
+          })
+            .rotate()
+            .resize(dims.width, dims.height, {
+              fit: options.fitMode === 'cover' ? 'cover' : 'contain',
+              position: 'centre',
+              background: bgRgba,
+            })
+            .flatten({ background: bgRgba })
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true }),
+        { signal: runtimeOpts?.signal }
+      );
 
       normalizedFrames.push(new Uint8ClampedArray(data));
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
       throw new ImageProcessError(`Frame ${i + 1} is not a supported or valid image.`, 422);
     }
   }
@@ -274,13 +295,18 @@ export async function createAnimatedGifFromBuffers(
     }
 
     if (captionSvg) {
-      const composited = await sharp(
-        Buffer.from(frameRgba.buffer, frameRgba.byteOffset, frameRgba.byteLength),
-        { raw: { width: dims.width, height: dims.height, channels: 4 } }
-      )
-        .composite([{ input: captionSvg, top: 0, left: 0 }])
-        .raw()
-        .toBuffer();
+      const composited = await withWorkloadLimit(
+        'sharp',
+        () =>
+          sharp(
+            Buffer.from(frameRgba.buffer, frameRgba.byteOffset, frameRgba.byteLength),
+            { raw: { width: dims.width, height: dims.height, channels: 4 } }
+          )
+            .composite([{ input: captionSvg, top: 0, left: 0 }])
+            .raw()
+            .toBuffer(),
+        { signal: runtimeOpts?.signal }
+      );
       frameRgba = new Uint8ClampedArray(composited);
     }
 
@@ -292,11 +318,13 @@ export async function createAnimatedGifFromBuffers(
     });
   }
 
-  const encoded = encodeAnimatedGif(rgbaInputs, {
+  const encoded = await encodeAnimatedGifOffThread(rgbaInputs, {
     width: dims.width,
     height: dims.height,
     loopCount: options.loopCount,
     dither: options.dither,
+    signal: runtimeOpts?.signal,
+    onProgress: runtimeOpts?.onEncodeProgress,
   });
 
   const buffer = Buffer.from(encoded);

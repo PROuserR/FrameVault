@@ -14,6 +14,29 @@ import {
   processImageBuffer,
 } from './imageProcessService';
 import { getSqliteStore } from './sqliteDb';
+import { generateImagesWithGeminiOnline } from './geminiOnlineService';
+import { executeWorkflowOnServer, type RunWorkflowRequestInput } from './aiWorkflowService';
+import {
+  createAnimatedGifFromBuffers,
+  MAX_GIF_INPUT_FRAMES,
+  parseGifRequestOptions,
+  resolveGifInputFrameBuffers,
+} from './gifService';
+import {
+  composeStyledNegativePrompt,
+  composeStyledPrompt,
+} from '@/utils/image-gen/imageGenStyles';
+import {
+  GeminiAspectRatio,
+  GeminiImageSize,
+  mapDimensionsToGeminiAspectRatio,
+} from '@/utils/image-gen/localImageGenConfig';
+import { FAMOUS_ASPECT_PRESETS } from '@/utils/image-gen/famousAspectPresets';
+import {
+  normalizeIntensity,
+  normalizeStyleIdsList,
+} from '@/utils/image-gen/promptArchitectLogic';
+import type { AiWorkflowConsistencyMode } from '@/utils/image-gen/aiWorkflowPlanner';
 import {
   isTerminalJobStatus,
   type BackgroundJobEvent,
@@ -69,6 +92,9 @@ const VALID_JOB_KINDS = new Set<BackgroundJobKind>([
   'batch-image-process',
   'gallery-batch-export',
   'workspace-task',
+  'ai-image-gen',
+  'ai-workflow-run',
+  'gif-encode',
 ]);
 
 async function executeBatchImageJob(
@@ -229,6 +255,309 @@ async function executeBatchImageJob(
   };
 }
 
+async function executeAiImageGenJob(
+  payload: Record<string, unknown>,
+  ctx: JobExecutionContext
+): Promise<BackgroundJobResultSummary> {
+  const rawPrompt = typeof payload.prompt === 'string' ? payload.prompt : '';
+  if (!rawPrompt.trim()) {
+    throw new JobQueueError('Expected non-empty "prompt" for ai-image-gen job.', 400);
+  }
+
+  const model = typeof payload.model === 'string' ? payload.model : undefined;
+  const mode = payload.mode === 'img2img' ? 'img2img' : 'txt2img';
+  const rawNegativePrompt = typeof payload.negativePrompt === 'string' ? payload.negativePrompt : '';
+  const styleIds = normalizeStyleIdsList(payload.styleIds);
+  const styleIntensity = normalizeIntensity(payload.styleIntensity, 'balanced');
+  const prompt =
+    styleIds.length > 0 && rawPrompt.trim()
+      ? composeStyledPrompt(rawPrompt, styleIds, styleIntensity)
+      : rawPrompt;
+  const negativePrompt =
+    styleIds.length > 0
+      ? composeStyledNegativePrompt(rawNegativePrompt, styleIds)
+      : rawNegativePrompt;
+
+  const famousPreset =
+    typeof payload.famousAspectPresetId === 'string'
+      ? FAMOUS_ASPECT_PRESETS.find((p) => p.id === (payload.famousAspectPresetId as string).trim())
+      : undefined;
+  const width = Number(payload.width || famousPreset?.genWidth || 1024);
+  const height = Number(payload.height || famousPreset?.genHeight || 1024);
+  const aspectRatio = (
+    typeof payload.aspectRatio === 'string' &&
+    ['1:1', '3:4', '4:3', '9:16', '16:9'].includes(payload.aspectRatio)
+      ? payload.aspectRatio
+      : mapDimensionsToGeminiAspectRatio(width, height)
+  ) as GeminiAspectRatio;
+  const imageSize = (
+    payload.imageSize === '2K' || payload.imageSize === '4K' ? payload.imageSize : '1K'
+  ) as GeminiImageSize;
+  const batchCount = Math.max(1, Math.min(4, Math.round(Number(payload.batchCount || 1) || 1)));
+
+  const img2imgSubMode =
+    payload.img2imgSubMode === 'inpaint' || payload.img2imgSubMode === 'outpaint'
+      ? payload.img2imgSubMode
+      : undefined;
+  const initImageDataUrl =
+    typeof payload.initImageDataUrl === 'string' ? payload.initImageDataUrl : undefined;
+  const maskDataUrl =
+    typeof payload.maskDataUrl === 'string' ? payload.maskDataUrl : undefined;
+  const inpaintInvertMask = Boolean(payload.inpaintInvertMask);
+  const rawPad = payload.outpaintPadding;
+  const outpaintPadding =
+    rawPad && typeof rawPad === 'object'
+      ? {
+          top: Number((rawPad as Record<string, unknown>).top) || 0,
+          bottom: Number((rawPad as Record<string, unknown>).bottom) || 0,
+          left: Number((rawPad as Record<string, unknown>).left) || 0,
+          right: Number((rawPad as Record<string, unknown>).right) || 0,
+        }
+      : undefined;
+  const extraReferences = Array.isArray(payload.extraReferences)
+    ? payload.extraReferences
+        .filter(
+          (ref): ref is { label?: unknown; dataUrl: string } =>
+            Boolean(ref) &&
+            typeof ref === 'object' &&
+            typeof (ref as { dataUrl?: unknown }).dataUrl === 'string' &&
+            Boolean((ref as { dataUrl: string }).dataUrl.trim())
+        )
+        .slice(0, 4)
+        .map((ref) => ({
+          label: typeof ref.label === 'string' ? ref.label.trim().slice(0, 48) : undefined,
+          dataUrl: String(ref.dataUrl),
+        }))
+    : undefined;
+
+  ctx.updateProgress({
+    totalItems: batchCount,
+    completedItems: 0,
+    progress: 12,
+    currentItem: model || 'gemini-image',
+    message: `Generating ${batchCount} image${batchCount === 1 ? '' : 's'}…`,
+  });
+
+  const generated = await generateImagesWithGeminiOnline({
+    model,
+    mode,
+    img2imgSubMode,
+    prompt,
+    negativePrompt,
+    aspectRatio,
+    imageSize,
+    batchCount,
+    initImageDataUrl,
+    maskDataUrl,
+    inpaintInvertMask,
+    outpaintPadding,
+    extraReferences,
+    signal: ctx.signal,
+  });
+
+  if (ctx.signal.aborted) {
+    throw new JobQueueError('Job was cancelled.', 499);
+  }
+
+  const jsonBuffer = Buffer.from(JSON.stringify(generated), 'utf8');
+  const filename = 'framevault_ai_generation.json';
+  ctx.setArtifact({
+    buffer: jsonBuffer,
+    mimeType: 'application/json',
+    filename,
+  });
+
+  const count = generated.images.length;
+  return {
+    total: batchCount,
+    succeeded: count,
+    failed: Math.max(0, batchCount - count),
+    downloadUrl: `/api/jobs/${encodeURIComponent(ctx.jobId)}?download=1`,
+    downloadFilename: filename,
+    downloadSizeBytes: jsonBuffer.byteLength,
+    resultData: generated as unknown as Record<string, unknown>,
+  };
+}
+
+async function executeAiWorkflowJob(
+  payload: Record<string, unknown>,
+  ctx: JobExecutionContext
+): Promise<BackgroundJobResultSummary> {
+  const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
+  if (!prompt) {
+    throw new JobQueueError('Expected non-empty "prompt" for ai-workflow-run job.', 400);
+  }
+
+  const consistencyMode: AiWorkflowConsistencyMode | undefined =
+    payload.consistencyMode === 'prompt-only' ||
+    payload.consistencyMode === 'reference-edit' ||
+    payload.consistencyMode === 'chain-first-output'
+      ? payload.consistencyMode
+      : undefined;
+
+  const responseType: 'json' | 'zip' = payload.responseType === 'zip' ? 'zip' : 'json';
+  const input: RunWorkflowRequestInput = {
+    prompt,
+    consistencyMode,
+    referenceImageDataUrl:
+      typeof payload.referenceImageDataUrl === 'string' ? payload.referenceImageDataUrl : undefined,
+    useLlm: payload.useLlm !== false,
+    llmModel: typeof payload.llmModel === 'string' ? payload.llmModel : undefined,
+    model: typeof payload.model === 'string' ? payload.model : undefined,
+    imageSize: payload.imageSize === '2K' || payload.imageSize === '4K' ? payload.imageSize : '1K',
+    maxRunImages: typeof payload.maxRunImages === 'number' ? payload.maxRunImages : undefined,
+    responseType,
+    signal: ctx.signal,
+    onItemProgress({ completed, total, currentItem }) {
+      const pct = total > 0 ? Math.min(94, Math.round((completed / total) * 90)) : 50;
+      ctx.updateProgress({
+        totalItems: total,
+        completedItems: completed,
+        progress: pct,
+        currentItem,
+        message: `Workflow stage ${Math.min(completed + 1, total)}/${total}: ${currentItem}`,
+      });
+    },
+  };
+
+  ctx.updateProgress({
+    totalItems: 1,
+    completedItems: 0,
+    progress: 5,
+    currentItem: 'Planning workflow stages',
+    message: 'Planning AI workflow stages…',
+  });
+
+  const executed = await executeWorkflowOnServer(input);
+  if (ctx.signal.aborted) {
+    throw new JobQueueError('Job was cancelled.', 499);
+  }
+
+  const succeeded = executed.summary.done;
+  const total = executed.summary.total;
+  const failed = executed.summary.error;
+
+  if (responseType === 'zip' && executed.zipBuffer) {
+    const filename = 'framevault_workflow_gallery.zip';
+    ctx.setArtifact({
+      buffer: executed.zipBuffer,
+      mimeType: 'application/zip',
+      filename,
+    });
+    return {
+      total,
+      succeeded,
+      failed,
+      downloadUrl: `/api/jobs/${encodeURIComponent(ctx.jobId)}?download=1`,
+      downloadFilename: filename,
+      downloadSizeBytes: executed.zipBuffer.byteLength,
+      resultData: {
+        action: 'run',
+        plan: executed.plan,
+        items: executed.items,
+        summary: executed.summary,
+      },
+    };
+  }
+
+  const jsonBuffer = Buffer.from(
+    JSON.stringify({
+      action: 'run',
+      plan: executed.plan,
+      items: executed.items,
+      summary: executed.summary,
+    }),
+    'utf8'
+  );
+  const filename = 'framevault_workflow_result.json';
+  ctx.setArtifact({
+    buffer: jsonBuffer,
+    mimeType: 'application/json',
+    filename,
+  });
+
+  return {
+    total,
+    succeeded,
+    failed,
+    downloadUrl: `/api/jobs/${encodeURIComponent(ctx.jobId)}?download=1`,
+    downloadFilename: filename,
+    downloadSizeBytes: jsonBuffer.byteLength,
+    resultData: {
+      action: 'run',
+      plan: executed.plan,
+      items: executed.items,
+      summary: executed.summary,
+    },
+  };
+}
+
+async function executeGifEncodeJob(
+  payload: Record<string, unknown>,
+  ctx: JobExecutionContext
+): Promise<BackgroundJobResultSummary> {
+  const frames = Array.isArray(payload.frames) ? payload.frames : [];
+  if (frames.length === 0 || frames.length > MAX_GIF_INPUT_FRAMES) {
+    throw new JobQueueError(
+      `GIF job requires a "frames" array with 1 to ${MAX_GIF_INPUT_FRAMES} items.`,
+      400
+    );
+  }
+
+  ctx.updateProgress({
+    totalItems: frames.length,
+    completedItems: 0,
+    progress: 5,
+    currentItem: 'Decoding frames',
+    message: `Preparing ${frames.length} GIF frame${frames.length === 1 ? '' : 's'}…`,
+  });
+
+  const frameBuffers = await resolveGifInputFrameBuffers(frames);
+  const options = parseGifRequestOptions(payload);
+  const gifResult = await createAnimatedGifFromBuffers(frameBuffers, options, {
+    signal: ctx.signal,
+    onEncodeProgress(completedFrames, totalFrames) {
+      const pct = totalFrames > 0 ? Math.min(98, Math.round((completedFrames / totalFrames) * 95)) : 50;
+      ctx.updateProgress({
+        totalItems: totalFrames,
+        completedItems: completedFrames,
+        progress: pct,
+        currentItem: `Frame ${completedFrames}/${totalFrames}`,
+        message: `Encoding animated GIF (${completedFrames}/${totalFrames})…`,
+      });
+    },
+  });
+
+  const filename =
+    typeof payload.filename === 'string' && payload.filename.trim()
+      ? sanitizeDownloadFilename(payload.filename.trim()).replace(/\.gif$/i, '') + '.gif'
+      : 'framevault_animated.gif';
+
+  ctx.setArtifact({
+    buffer: gifResult.buffer,
+    mimeType: 'image/gif',
+    filename,
+  });
+
+  return {
+    total: gifResult.sequenceStepCount,
+    succeeded: gifResult.sequenceStepCount,
+    failed: 0,
+    downloadUrl: `/api/jobs/${encodeURIComponent(ctx.jobId)}?download=1`,
+    downloadFilename: filename,
+    downloadSizeBytes: gifResult.sizeBytes,
+    resultData: {
+      width: gifResult.width,
+      height: gifResult.height,
+      inputFrameCount: gifResult.inputFrameCount,
+      sequenceStepCount: gifResult.sequenceStepCount,
+      durationMs: gifResult.durationMs,
+      sizeBytes: gifResult.sizeBytes,
+      mimeType: gifResult.mimeType,
+    },
+  };
+}
+
 export interface BackgroundJobQueue {
   enqueue: (input: {
     kind: BackgroundJobKind;
@@ -254,6 +583,9 @@ export function createBackgroundJobQueue(options?: {
   const handlers: Record<BackgroundJobKind, JobHandler> = {
     'batch-image-process': executeBatchImageJob,
     'gallery-batch-export': executeBatchImageJob,
+    'ai-image-gen': executeAiImageGenJob,
+    'ai-workflow-run': executeAiWorkflowJob,
+    'gif-encode': executeGifEncodeJob,
     'workspace-task': async (payload, ctx) => {
       const steps = Math.max(1, Math.min(20, Number(payload.steps || 3) || 3));
       const delayMs = Math.max(0, Math.min(200, Number(payload.stepDelayMs ?? 10) || 0));
@@ -312,6 +644,7 @@ export function createBackgroundJobQueue(options?: {
         ? {
             ...snapshot.result,
             ...(snapshot.result.items ? { items: [...snapshot.result.items] } : {}),
+            ...(snapshot.result.resultData ? { resultData: { ...snapshot.result.resultData } } : {}),
           }
         : null,
     };
@@ -455,22 +788,49 @@ export function createBackgroundJobQueue(options?: {
             400
           );
         }
+      } else if (kind === 'ai-image-gen' || kind === 'ai-workflow-run') {
+        const p = (payload as { prompt?: unknown }).prompt;
+        if (typeof p !== 'string' || !p.trim()) {
+          throw new JobQueueError('AI generation jobs require a non-empty "prompt".', 400);
+        }
+      } else if (kind === 'gif-encode') {
+        const frames = (payload as { frames?: unknown }).frames;
+        if (!Array.isArray(frames) || frames.length === 0 || frames.length > MAX_GIF_INPUT_FRAMES) {
+          throw new JobQueueError(
+            `GIF encoding jobs require a "frames" array of 1 to ${MAX_GIF_INPUT_FRAMES} items.`,
+            400
+          );
+        }
       }
 
       const id = `job_${randomUUID().replace(/-/g, '').slice(0, 14)}`;
       const totalItems =
         kind === 'workspace-task'
           ? Math.max(1, Math.min(20, Number(payload.steps || 3) || 3))
-          : Array.isArray(payload.images)
-            ? payload.images.length
-            : 1;
+          : kind === 'gif-encode'
+            ? Array.isArray(payload.frames)
+              ? payload.frames.length
+              : 1
+            : kind === 'ai-image-gen'
+              ? Math.max(1, Math.min(4, Number(payload.batchCount || 1) || 1))
+              : kind === 'ai-workflow-run'
+                ? Math.max(1, Math.min(24, Number(payload.maxRunImages || 8) || 8))
+                : Array.isArray(payload.images)
+                  ? payload.images.length
+                  : 1;
 
       const defaultTitle =
         kind === 'gallery-batch-export'
           ? `Gallery Batch Export (${totalItems})`
           : kind === 'batch-image-process'
             ? `Batch Image Process (${totalItems})`
-            : 'Workspace Task';
+            : kind === 'ai-image-gen'
+              ? `AI Image Generation (${totalItems})`
+              : kind === 'ai-workflow-run'
+                ? 'AI Gallery Workflow'
+                : kind === 'gif-encode'
+                  ? `Animated GIF Encode (${totalItems} frames)`
+                  : 'Workspace Task';
 
       const cleanTitle =
         typeof title === 'string' && title.trim()

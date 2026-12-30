@@ -6,6 +6,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { buildOptimizedThumbUrl } from '@/utils/gallery/mediaThumbUrl';
 import {
   columnVisibilityFeature,
   createColumnHelper,
@@ -238,7 +239,11 @@ export const GalleryListTable: React.FC<GalleryListTableProps> = ({
                 ) : (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
-                    src={item.thumbnailUrl || item.previewUrl}
+                    src={buildOptimizedThumbUrl(item.thumbnailUrl || item.previewUrl, {
+                      width: 160,
+                      format: 'auto',
+                      filenameHint: item.filename,
+                    })}
                     alt={item.filename}
                     draggable={false}
                     referrerPolicy="no-referrer"

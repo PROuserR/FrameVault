@@ -10,6 +10,9 @@ import {
   PythonCommandSpec,
   resolveBestExistingPython,
 } from './pythonEnvSetup.ts';
+import { withWorkloadLimit } from './workloadGovernor.ts';
+
+const PYTHON_WORKER_IDLE_SHUTDOWN_MS = 5 * 60_000;
 
 export interface PythonWorkerResponse<T = unknown> {
   id: string;
@@ -69,6 +72,8 @@ class PythonClassifierWorkerManager {
   private tailPromise: Promise<void> = Promise.resolve();
   private reqCounter = 0;
   private resolvedSpec: PythonCommandSpec | null = null;
+  private idleTimer: NodeJS.Timeout | null = null;
+  private lastUsedAt: number | null = null;
 
   private async ensureReadyPythonSpec(): Promise<PythonCommandSpec> {
     if (this.resolvedSpec && fs.existsSync(/*turbopackIgnore: true*/ this.resolvedSpec.command)) {
@@ -202,10 +207,31 @@ class PythonClassifierWorkerManager {
 
     this.proc = child;
     this.rl = rl;
+    this.resetIdleTimer();
     return child;
   }
 
+  private clearIdleTimer() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private resetIdleTimer() {
+    this.clearIdleTimer();
+    if (!this.proc || this.proc.killed || this.proc.exitCode !== null) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (!this.pending) {
+        this.shutdown();
+      }
+    }, PYTHON_WORKER_IDLE_SHUTDOWN_MS);
+    this.idleTimer.unref?.();
+  }
+
   private cleanup() {
+    this.clearIdleTimer();
     try {
       this.rl?.close();
     } catch {
@@ -272,29 +298,58 @@ class PythonClassifierWorkerManager {
   public runCommand<T = any>(
     cmd: 'analyze-batch' | 'cluster' | 'ping',
     payload: Record<string, unknown>,
-    timeoutMs = 180_000
+    timeoutMs = 180_000,
+    signal?: AbortSignal
   ): Promise<T> {
-    const job = this.tailPromise.then(async () => {
-      try {
-        return await this.executeOnce<T>(cmd, payload, timeoutMs);
-      } catch (err: any) {
-        const msg = String(err?.message || '');
-        if (/ModuleNotFoundError|No module named/i.test(msg)) {
-          // Force-repair `.venv` packages once if the interpreter lost modules or changed
-          this.resolvedSpec = null;
-          this.shutdown();
-          await ensurePythonRuntimeReady({ rootDir: process.cwd(), forceReinstall: true });
-          return this.executeOnce<T>(cmd, payload, timeoutMs);
-        }
-        throw err;
-      }
-    });
+    return withWorkloadLimit(
+      'python',
+      () => {
+        const job = this.tailPromise.then(async () => {
+          this.clearIdleTimer();
+          this.lastUsedAt = Date.now();
+          try {
+            return await this.executeOnce<T>(cmd, payload, timeoutMs);
+          } catch (err: any) {
+            const msg = String(err?.message || '');
+            if (/ModuleNotFoundError|No module named/i.test(msg)) {
+              // Force-repair `.venv` packages once if the interpreter lost modules or changed
+              this.resolvedSpec = null;
+              this.shutdown();
+              await ensurePythonRuntimeReady({ rootDir: process.cwd(), forceReinstall: true });
+              return this.executeOnce<T>(cmd, payload, timeoutMs);
+            }
+            throw err;
+          } finally {
+            this.lastUsedAt = Date.now();
+            this.resetIdleTimer();
+          }
+        });
 
-    this.tailPromise = job.then(
-      () => undefined,
-      () => undefined
+        this.tailPromise = job.then(
+          () => undefined,
+          () => undefined
+        );
+        return job;
+      },
+      { signal }
     );
-    return job;
+  }
+
+  public getStats(): {
+    running: boolean;
+    pid: number | null;
+    busy: boolean;
+    lastUsedAt: number | null;
+    idleTimeoutMs: number;
+  } {
+    const running = Boolean(this.proc && !this.proc.killed && this.proc.exitCode === null);
+    return {
+      running,
+      pid: running ? (this.proc?.pid ?? null) : null,
+      busy: Boolean(this.pending),
+      lastUsedAt: this.lastUsedAt,
+      idleTimeoutMs: PYTHON_WORKER_IDLE_SHUTDOWN_MS,
+    };
   }
 
   public invalidateCache() {
@@ -303,6 +358,7 @@ class PythonClassifierWorkerManager {
   }
 
   public shutdown() {
+    this.clearIdleTimer();
     try {
       this.proc?.kill('SIGTERM');
     } catch {
@@ -315,11 +371,21 @@ class PythonClassifierWorkerManager {
 const globalWorkerKey = '__fullres_python_classifier_worker__';
 const globalScope = globalThis as typeof globalThis & {
   [globalWorkerKey]?: PythonClassifierWorkerManager;
+  __fullresPythonCleanupRegistered?: boolean;
 };
 
 export function getPythonClassifierWorker(): PythonClassifierWorkerManager {
   if (!globalScope[globalWorkerKey]) {
     globalScope[globalWorkerKey] = new PythonClassifierWorkerManager();
+  }
+  if (!globalScope.__fullresPythonCleanupRegistered) {
+    globalScope.__fullresPythonCleanupRegistered = true;
+    const shutdownWorker = () => {
+      globalScope[globalWorkerKey]?.shutdown();
+    };
+    process.once('SIGTERM', shutdownWorker);
+    process.once('SIGINT', shutdownWorker);
+    process.once('exit', shutdownWorker);
   }
   return globalScope[globalWorkerKey];
 }

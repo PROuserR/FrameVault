@@ -152,9 +152,9 @@ export const EngineConnectorPanel: React.FC<EngineConnectorPanelProps> = ({
             )}
           </span>
           <div className="min-w-0">
-            <h1 className="font-display text-sm sm:text-base font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
+            <h3 className="font-display text-sm sm:text-base font-bold text-[#111113] dark:text-[#F4F4F6] tracking-tight">
               AI Image Studio
-            </h1>
+            </h3>
             {isOnlineBackend ? (
               <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
                 <span>{activeOnlineModelLabel}</span>

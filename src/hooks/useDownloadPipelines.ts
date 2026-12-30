@@ -50,6 +50,8 @@ import {
 } from '@/utils/core/workspaceSqliteClient';
 import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
 import type { NotificationInput } from '@/utils/core/notificationLogic';
+import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import { useCaptureStore } from '@/stores/useCaptureStore';
 
 export interface ChecksumModalState {
   isOpen: boolean;
@@ -60,26 +62,26 @@ export interface ChecksumModalState {
 }
 
 interface UseDownloadPipelinesOptions {
-  images: ScrapedImage[];
-  pageTitle: string;
-  sourceUrl: string;
-  relayUrl: string;
-  activeExportPreset: BatchExportPreset | null;
-  setChecksumModalState: Dispatch<SetStateAction<ChecksumModalState | null>>;
-  setErrorMessage: (message: string | null) => void;
-  showToast: (message: string, options?: Omit<NotificationInput, 'message'>) => void;
+  images?: ScrapedImage[];
+  pageTitle?: string;
+  sourceUrl?: string;
+  relayUrl?: string;
+  activeExportPreset?: BatchExportPreset | null;
+  setChecksumModalState?: Dispatch<SetStateAction<ChecksumModalState | null>>;
+  setErrorMessage?: (message: string | null) => void;
+  showToast?: (message: string, options?: Omit<NotificationInput, 'message'>) => void;
 }
 
 export function useDownloadPipelines({
-  images,
-  pageTitle,
-  sourceUrl,
-  relayUrl,
-  activeExportPreset,
-  setChecksumModalState,
-  setErrorMessage,
-  showToast,
-}: UseDownloadPipelinesOptions) {
+  images: imagesProp,
+  pageTitle: pageTitleProp,
+  sourceUrl: sourceUrlProp,
+  relayUrl: relayUrlProp,
+  activeExportPreset: activeExportPresetProp,
+  setChecksumModalState: setChecksumModalStateProp,
+  setErrorMessage: setErrorMessageProp,
+  showToast: showToastProp,
+}: UseDownloadPipelinesOptions = {}) {
   const [isDownloadingZip, setIsDownloadingZip] = useState<boolean>(false);
   const [downloadProgress, setDownloadProgress] = useState<string | null>(null);
   const [archiveProgress, setArchiveProgress] = useState<ArchiveDownloadProgress | null>(null);
@@ -219,9 +221,13 @@ export function useDownloadPipelines({
       }
     ) => {
       if (selectedImages.length === 0 || isDownloadingZip) return;
-      const ctxPageTitle = resumeOptions?.overrideContext?.pageTitle ?? pageTitle;
-      const ctxSourceUrl = resumeOptions?.overrideContext?.sourceUrl ?? sourceUrl;
-      const ctxRelayUrl = resumeOptions?.overrideContext?.relayUrl ?? relayUrl;
+      const ws = useWorkspaceStore.getState();
+      const cap = useCaptureStore.getState();
+      const notify = showToastProp ?? ws.showToast;
+      const reportError = setErrorMessageProp ?? ws.setErrorMessage;
+      const ctxPageTitle = resumeOptions?.overrideContext?.pageTitle ?? pageTitleProp ?? cap.pageTitle;
+      const ctxSourceUrl = resumeOptions?.overrideContext?.sourceUrl ?? sourceUrlProp ?? cap.sourceUrl;
+      const ctxRelayUrl = resumeOptions?.overrideContext?.relayUrl ?? relayUrlProp ?? ws.relayUrl;
       const format: ArchiveFormat =
         resumeOptions?.overrideContext?.format || requestedFormat || 'zip';
       const formatUpper = format.toUpperCase();
@@ -252,7 +258,7 @@ export function useDownloadPipelines({
           ? `${resumeOptions.resumeState.percent}% · Resuming .${formatUpper}...`
           : `0% · Connecting to server .${formatUpper}...`
       );
-      setErrorMessage(null);
+      reportError(null);
 
       const result = await downloadCompressedArchiveWithProgress({
         images: selectedImages,
@@ -281,14 +287,14 @@ export function useDownloadPipelines({
       setDownloadProgress(null);
 
       if (result.paused) {
-        showToast(
+        notify(
           `${formatUpper} download paused at ${pausedArchiveResumeRef.current?.percent ?? 0}%. Click Resume anytime.`
         );
       } else if (result.cancelled) {
         pausedArchiveResumeRef.current = null;
         pausedArchiveContextRef.current = null;
         clearPersistedArchivePause();
-        showToast(`${formatUpper} archive download cancelled.`);
+        notify(`${formatUpper} archive download cancelled.`);
       } else if (result.success) {
         pausedArchiveResumeRef.current = null;
         pausedArchiveContextRef.current = null;
@@ -296,7 +302,7 @@ export function useDownloadPipelines({
         const verifiedTotal = result.verifiedImages ?? result.fileCount;
         const missingCount = result.skippedCount ?? 0;
         if (missingCount > 0) {
-          showToast(
+          notify(
             `ZIP "${result.filename}" verified ${verifiedTotal} lossless image(s), while ${missingCount} failed to download. Use Retry Missing in the download bar.`,
             {
               variant: 'warning',
@@ -309,23 +315,23 @@ export function useDownloadPipelines({
             : result.usedFallback
               ? `Browser ZIP "${result.filename}" verified with all ${verifiedTotal} lossless images!`
               : `${result.format.toUpperCase()} "${result.filename}" verified with all ${verifiedTotal} lossless images!`;
-          showToast(label);
+          notify(label);
         }
       } else if (result.error) {
         pausedArchiveResumeRef.current = null;
         clearPersistedArchivePause();
-        setErrorMessage(`Batch download failed: ${result.error}`);
+        reportError(`Batch download failed: ${result.error}`);
       }
     },
     [
       clearPersistedArchivePause,
       isDownloadingZip,
-      pageTitle,
+      pageTitleProp,
       persistArchivePause,
-      relayUrl,
-      setErrorMessage,
-      showToast,
-      sourceUrl,
+      relayUrlProp,
+      setErrorMessageProp,
+      showToastProp,
+      sourceUrlProp,
     ]
   );
 
@@ -387,6 +393,13 @@ export function useDownloadPipelines({
       }
     ) => {
       if (targetImages.length === 0 || progressiveState?.isRunning) return;
+      const ws = useWorkspaceStore.getState();
+      const cap = useCaptureStore.getState();
+      const notify = showToastProp ?? ws.showToast;
+      const reportError = setErrorMessageProp ?? ws.setErrorMessage;
+      const effectivePageTitle = pageTitleProp ?? cap.pageTitle;
+      const effectivePreset =
+        activeExportPresetProp !== undefined ? activeExportPresetProp : ws.activeExportPreset;
 
       let directoryHandle: any = options?.overrideContext?.directoryHandle ?? null;
       if (
@@ -399,14 +412,14 @@ export function useDownloadPipelines({
           directoryHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
         } catch (err: any) {
           if (err?.name === 'AbortError') return;
-          setErrorMessage(
+          reportError(
             `Could not open folder picker: ${err?.message || 'Permission denied'}. Falling back to browser downloads.`
           );
         }
       }
 
-      const effectiveSourceUrl = options?.overrideContext?.sourceUrl ?? sourceUrl;
-      const effectiveRelayUrl = options?.overrideContext?.relayUrl ?? relayUrl;
+      const effectiveSourceUrl = options?.overrideContext?.sourceUrl ?? sourceUrlProp ?? cap.sourceUrl;
+      const effectiveRelayUrl = options?.overrideContext?.relayUrl ?? relayUrlProp ?? ws.relayUrl;
       const effectiveModeLabel =
         options?.overrideContext?.modeLabel ??
         (directoryHandle ? 'Saving to Folder' : 'Progressive Direct Save');
@@ -425,19 +438,19 @@ export function useDownloadPipelines({
         directoryHandle,
         modeLabel: effectiveModeLabel,
       };
-      setErrorMessage(null);
+      reportError(null);
       setProgressiveModeLabel(effectiveModeLabel);
 
       const downloadItems: DownloadItemInput[] = targetImages.map((img, idx) => {
         const rawFilename = img.filename || `image_${idx + 1}.jpg`;
-        const resolvedFilename = activeExportPreset?.namingTemplate
+        const resolvedFilename = effectivePreset?.namingTemplate
           ? buildOutputFilename(
               rawFilename,
               {
                 format: 'keep',
-                quality: activeExportPreset.quality,
+                quality: effectivePreset.quality,
                 suffix: '',
-                namingTemplate: activeExportPreset.namingTemplate,
+                namingTemplate: effectivePreset.namingTemplate,
                 preserveSubfolders: false,
               },
               {
@@ -511,7 +524,7 @@ export function useDownloadPipelines({
         try {
           const sumsText = formatSha256SumsText(finalResult.checksumEntries, [
             `Ultimate Image Processor Folder Download Checksums`,
-            `Title: ${pageTitle || sourceUrl || 'Gallery'}`,
+            `Title: ${effectivePageTitle || effectiveSourceUrl || 'Gallery'}`,
             `Saved: ${finalResult.saved} of ${finalResult.total} images`,
             `Verify locally with: sha256sum -c SHA256SUMS.txt`,
           ]);
@@ -534,13 +547,13 @@ export function useDownloadPipelines({
           effectiveRelayUrl,
           effectiveModeLabel
         );
-        showToast(
+        notify(
           `Direct save paused (${finalResult.saved} of ${finalResult.total} saved). Click Resume anytime.`
         );
       } else if (finalResult.isCancelled) {
         pausedDirectContextRef.current = null;
         clearPersistedDirectPause();
-        showToast(`Direct save cancelled (${finalResult.saved} of ${finalResult.total} saved).`);
+        notify(`Direct save cancelled (${finalResult.saved} of ${finalResult.total} saved).`);
       } else if (finalResult.saved > 0 && finalResult.failed === 0) {
         pausedDirectContextRef.current = null;
         clearPersistedDirectPause();
@@ -549,14 +562,14 @@ export function useDownloadPipelines({
           finalResult.cacheReusedCount > 0
             ? ` (${finalResult.cacheReusedCount} reused from webpage cache)`
             : '';
-        showToast(
+        notify(
           directoryHandle
             ? `Verified all ${verifiedTotal} lossless images + SHA256SUMS.txt written to folder${cacheNote}!`
             : `Verified all ${verifiedTotal} lossless image(s) for direct save${cacheNote}!`
         );
       } else if (finalResult.saved > 0) {
         clearPersistedDirectPause();
-        showToast(
+        notify(
           `Verified ${finalResult.verifiedCount || finalResult.saved} of ${finalResult.total} images (${finalResult.failed} missed — click Retry Failed to re-attempt).`,
           {
             variant: 'warning',
@@ -565,21 +578,21 @@ export function useDownloadPipelines({
         );
       } else {
         clearPersistedDirectPause();
-        setErrorMessage(
+        reportError(
           'Direct download could not fetch image files. Try opening failed links or enabling a relay URL.'
         );
       }
     },
     [
-      activeExportPreset,
+      activeExportPresetProp,
       clearPersistedDirectPause,
-      pageTitle,
+      pageTitleProp,
       persistDirectPause,
       progressiveState?.isRunning,
-      relayUrl,
-      setErrorMessage,
-      showToast,
-      sourceUrl,
+      relayUrlProp,
+      setErrorMessageProp,
+      showToastProp,
+      sourceUrlProp,
     ]
   );
 
@@ -628,7 +641,10 @@ export function useDownloadPipelines({
 
   const handleRetryMissingArchive = useCallback(() => {
     if (!archiveProgress?.failedItems?.length || progressiveState?.isRunning) return;
-    const pool = lastArchiveImagesRef.current.length > 0 ? lastArchiveImagesRef.current : images;
+    const pool =
+      lastArchiveImagesRef.current.length > 0
+        ? lastArchiveImagesRef.current
+        : (imagesProp ?? useCaptureStore.getState().images);
     const failedIds = new Set(archiveProgress.failedItems.map((f) => f.id));
     const failedUrls = new Set(archiveProgress.failedItems.map((f) => f.url));
     const missingTargets = pool.filter(
@@ -653,7 +669,7 @@ export function useDownloadPipelines({
     if (targetsToDownload.length > 0) {
       void handleDownloadIndividually(targetsToDownload);
     }
-  }, [archiveProgress?.failedItems, handleDownloadIndividually, images, progressiveState?.isRunning]);
+  }, [archiveProgress?.failedItems, handleDownloadIndividually, imagesProp, progressiveState?.isRunning]);
 
   const handleDismissDirectSave = useCallback(() => {
     if (!progressiveState?.isRunning) {
@@ -665,6 +681,10 @@ export function useDownloadPipelines({
 
   const handleDownloadArchiveChecksum = useCallback(() => {
     if (!archiveProgress) return;
+    const cap = useCaptureStore.getState();
+    const notify = showToastProp ?? useWorkspaceStore.getState().showToast;
+    const effectivePageTitle = pageTitleProp ?? cap.pageTitle;
+    const effectiveSourceUrl = sourceUrlProp ?? cap.sourceUrl;
     const entries = archiveProgress.checksumEntries || [];
     if (archiveProgress.archiveSha256) {
       const sidecarText = formatArchiveSidecarSha256Text({
@@ -676,34 +696,49 @@ export function useDownloadPipelines({
       });
       const sidecarName = `${archiveProgress.filename}.sha256`;
       triggerTextDownload(sidecarText, sidecarName, 'text/plain');
-      showToast(`Downloaded checksum file ${sidecarName}`);
+      notify(`Downloaded checksum file ${sidecarName}`);
       return;
     }
     if (entries.length > 0) {
-      const manifestName = buildChecksumManifestFilename(pageTitle, sourceUrl, '_SHA256SUMS.sha256');
+      const manifestName = buildChecksumManifestFilename(
+        effectivePageTitle,
+        effectiveSourceUrl,
+        '_SHA256SUMS.sha256'
+      );
       triggerTextDownload(formatSha256SumsText(entries), manifestName, 'text/plain');
-      showToast(`Downloaded checksum manifest ${manifestName}`);
+      notify(`Downloaded checksum manifest ${manifestName}`);
     }
-  }, [archiveProgress, pageTitle, showToast, sourceUrl]);
+  }, [archiveProgress, pageTitleProp, showToastProp, sourceUrlProp]);
 
   const handleDownloadDirectChecksum = useCallback(() => {
     if (!progressiveState || progressiveState.checksumEntries.length === 0) return;
-    const manifestName = buildChecksumManifestFilename(pageTitle, sourceUrl, '_SHA256SUMS.sha256');
+    const cap = useCaptureStore.getState();
+    const notify = showToastProp ?? useWorkspaceStore.getState().showToast;
+    const effectivePageTitle = pageTitleProp ?? cap.pageTitle;
+    const effectiveSourceUrl = sourceUrlProp ?? cap.sourceUrl;
+    const manifestName = buildChecksumManifestFilename(
+      effectivePageTitle,
+      effectiveSourceUrl,
+      '_SHA256SUMS.sha256'
+    );
     const text = formatSha256SumsText(progressiveState.checksumEntries, [
       `Ultimate Image Processor Direct Save Checksums`,
-      `Title: ${pageTitle || sourceUrl || 'Gallery'}`,
+      `Title: ${effectivePageTitle || effectiveSourceUrl || 'Gallery'}`,
       `Saved: ${progressiveState.saved} of ${progressiveState.total} images`,
       `Verify locally with: sha256sum -c ${manifestName}`,
     ]);
     triggerTextDownload(text, manifestName, 'text/plain');
-    showToast(`Downloaded checksum manifest ${manifestName}`);
-  }, [pageTitle, progressiveState, showToast, sourceUrl]);
+    notify(`Downloaded checksum manifest ${manifestName}`);
+  }, [pageTitleProp, progressiveState, showToastProp, sourceUrlProp]);
 
   const handleOpenArchiveChecksumVerifier = useCallback(() => {
     if (!archiveProgress) return;
     const targetImages =
-      lastArchiveImagesRef.current.length > 0 ? lastArchiveImagesRef.current : images;
-    setChecksumModalState({
+      lastArchiveImagesRef.current.length > 0
+        ? lastArchiveImagesRef.current
+        : (imagesProp ?? useCaptureStore.getState().images);
+    const setModal = setChecksumModalStateProp ?? useCaptureStore.getState().setChecksumModalState;
+    setModal({
       isOpen: true,
       images: targetImages,
       initialEntries: archiveProgress.checksumEntries,
@@ -717,20 +752,23 @@ export function useDownloadPipelines({
       },
       initialTab: 'verify',
     });
-  }, [archiveProgress, images, setChecksumModalState]);
+  }, [archiveProgress, imagesProp, setChecksumModalStateProp]);
 
   const handleOpenDirectChecksumVerifier = useCallback(() => {
     if (!progressiveState) return;
     const targetImages =
-      lastDirectSaveImagesRef.current.length > 0 ? lastDirectSaveImagesRef.current : images;
-    setChecksumModalState({
+      lastDirectSaveImagesRef.current.length > 0
+        ? lastDirectSaveImagesRef.current
+        : (imagesProp ?? useCaptureStore.getState().images);
+    const setModal = setChecksumModalStateProp ?? useCaptureStore.getState().setChecksumModalState;
+    setModal({
       isOpen: true,
       images: targetImages,
       initialEntries: progressiveState.checksumEntries,
       archiveMeta: null,
       initialTab: 'verify',
     });
-  }, [images, progressiveState, setChecksumModalState]);
+  }, [imagesProp, progressiveState, setChecksumModalStateProp]);
 
   const handleOpenGalleryChecksumVerifier = useCallback(
     (
@@ -738,7 +776,8 @@ export function useDownloadPipelines({
       initialEntries?: ChecksumEntry[],
       initialTab: 'manifest' | 'verify' = 'manifest'
     ) => {
-      setChecksumModalState({
+      const setModal = setChecksumModalStateProp ?? useCaptureStore.getState().setChecksumModalState;
+      setModal({
         isOpen: true,
         images: targetImages,
         initialEntries,
@@ -746,7 +785,7 @@ export function useDownloadPipelines({
         initialTab,
       });
     },
-    [setChecksumModalState]
+    [setChecksumModalStateProp]
   );
 
   const handleDownloadMissingFromChecksum = useCallback(

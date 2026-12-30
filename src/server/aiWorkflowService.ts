@@ -26,6 +26,8 @@ import {
 import { buildCompressedArchive, type ArchiveEntry } from './archiveBuilder.ts';
 import { decodeInputBase64Image } from './imageProcessService.ts';
 
+import { WorkloadOverloadError } from './workloadGovernor.ts';
+
 export const MAX_SERVER_WORKFLOW_RUN_ITEMS = 24;
 export const DEFAULT_SERVER_WORKFLOW_RUN_ITEMS = 8;
 
@@ -98,12 +100,16 @@ export interface RunWorkflowRequestInput extends PlanWorkflowRequestInput {
   imageSize?: GeminiImageSize;
   maxRunImages?: number;
   responseType?: 'json' | 'zip';
+  deferZipBuild?: boolean;
+  signal?: AbortSignal;
+  onItemProgress?: (info: { completed: number; total: number; currentItem: string }) => void;
 }
 
 export async function executeWorkflowOnServer(input: RunWorkflowRequestInput): Promise<{
   plan: AiGalleryWorkflowPlan;
   items: AiWorkflowStepItem[];
   summary: ReturnType<typeof summarizeWorkflowItems>;
+  archiveEntries?: ArchiveEntry[];
   zipBuffer?: Buffer;
 }> {
   const planned = await planWorkflowOnServer(input);
@@ -124,9 +130,18 @@ export async function executeWorkflowOnServer(input: RunWorkflowRequestInput): P
   const archiveEntries: ArchiveEntry[] = [];
 
   for (let i = 0; i < runItems.length; i++) {
+    if (input.signal?.aborted) {
+      throw new Error('Workflow execution was cancelled.');
+    }
+
     const item = runItems[i];
     item.status = 'processing';
     item.startedAt = Date.now();
+    input.onItemProgress?.({
+      completed: i,
+      total: runItems.length,
+      currentItem: item.zipPath || `stage_${i + 1}`,
+    });
 
     const useEditMode =
       Boolean(anchorDataUrl) &&
@@ -142,6 +157,7 @@ export async function executeWorkflowOnServer(input: RunWorkflowRequestInput): P
         imageSize,
         batchCount: 1,
         initImageDataUrl: useEditMode ? anchorDataUrl : undefined,
+        signal: input.signal,
       });
 
       const first = genResult.images[0];
@@ -181,15 +197,24 @@ export async function executeWorkflowOnServer(input: RunWorkflowRequestInput): P
         }
       }
     } catch (err: unknown) {
+      if (err instanceof WorkloadOverloadError) {
+        throw err;
+      }
       item.status = 'error';
       item.finishedAt = Date.now();
       item.error = err instanceof Error ? err.message : 'Workflow step generation failed.';
     }
+
+    input.onItemProgress?.({
+      completed: i + 1,
+      total: runItems.length,
+      currentItem: item.zipPath || `stage_${i + 1}`,
+    });
   }
 
   let zipBuffer: Buffer | undefined;
-  if (input.responseType === 'zip' && archiveEntries.length > 0) {
-    const built = await buildCompressedArchive(archiveEntries, 'zip');
+  if (input.responseType === 'zip' && archiveEntries.length > 0 && !input.deferZipBuild) {
+    const built = await buildCompressedArchive(archiveEntries, 'zip', { signal: input.signal });
     zipBuffer = built.buffer;
   }
 
@@ -197,6 +222,7 @@ export async function executeWorkflowOnServer(input: RunWorkflowRequestInput): P
     plan: planned.plan,
     items: planned.items,
     summary: summarizeWorkflowItems(planned.items),
+    ...(input.responseType === 'zip' ? { archiveEntries } : {}),
     zipBuffer,
   };
 }

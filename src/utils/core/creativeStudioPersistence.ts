@@ -39,7 +39,17 @@ import {
   type GifPlaybackOrder,
 } from '@/utils/gif-maker/gifMakerLogic';
 import type { ImageGenStyleIntensity } from '@/utils/image-gen/imageGenStyles';
-import type { AiWorkflowConsistencyMode } from '@/utils/image-gen/aiWorkflowPlanner';
+import type {
+  AiWorkflowAspectRatio,
+  AiWorkflowConsistencyMode,
+} from '@/utils/image-gen/aiWorkflowPlanner';
+import type { BatchResolutionMode } from '@/utils/image-gen/batchImageGenLogic';
+import type { InpaintSettings, OutpaintSettings } from '@/utils/image-gen/inpaintOutpaintLogic';
+import type { ImageGenResolutionMode } from '@/utils/image-gen/localImageGenConfig';
+import {
+  sanitizeInpaintSettings,
+  sanitizeOutpaintSettings,
+} from '@/utils/image-gen/imageGenFormPersistence';
 import {
   isPersistableImageUrl,
   sanitizeImagesForSqliteSnapshot,
@@ -621,6 +631,9 @@ export interface ImageGenSessionSnapshot {
   activeFamousPresetId: string | null;
   width: number;
   height: number;
+  enforceCustomExactPixels?: boolean;
+  img2imgResolutionMode?: ImageGenResolutionMode;
+  batchResolutionMode?: BatchResolutionMode;
   steps: number;
   cfgScale: number;
   sampler: string;
@@ -632,8 +645,15 @@ export interface ImageGenSessionSnapshot {
   extraReferences: ImageGenExtraRefSnapshot[];
   batchQueue: ImageGenBatchItemSnapshot[];
   wfBriefPrompt: string;
+  wfScriptText?: string;
+  wfScriptPrefix?: string;
+  wfScriptSuffix?: string;
+  wfScriptNeg?: string;
+  wfScriptRatio?: AiWorkflowAspectRatio;
   wfConsistencyMode: AiWorkflowConsistencyMode;
   wfReferenceDataUrl: string;
+  inpaintSettings?: InpaintSettings;
+  outpaintSettings?: OutpaintSettings;
   history: ImageGenHistoryItemSnapshot[];
   selectedArtifactId: string | null;
   updatedAt: number;
@@ -746,8 +766,17 @@ export function sanitizeImageGenSessionSnapshot(raw: unknown): ImageGenSessionSn
         : null,
     width: Math.max(64, Math.min(4096, Math.round(Number(obj.width) || 1024))),
     height: Math.max(64, Math.min(4096, Math.round(Number(obj.height) || 1024))),
+    ...(typeof obj.enforceCustomExactPixels === 'boolean'
+      ? { enforceCustomExactPixels: obj.enforceCustomExactPixels }
+      : {}),
+    ...(obj.img2imgResolutionMode === 'custom' || obj.img2imgResolutionMode === 'original'
+      ? { img2imgResolutionMode: obj.img2imgResolutionMode }
+      : {}),
+    ...(obj.batchResolutionMode === 'custom' || obj.batchResolutionMode === 'original'
+      ? { batchResolutionMode: obj.batchResolutionMode }
+      : {}),
     steps: Math.max(1, Math.min(150, Math.round(Number(obj.steps) || 28))),
-    cfgScale: Math.max(1, Math.min(30, Number(obj.cfgScale) || 7)),
+    cfgScale: Math.round(Math.max(0.5, Math.min(30, Number(obj.cfgScale) || 7)) * 10) / 10,
     sampler: typeof obj.sampler === 'string' ? obj.sampler.slice(0, 80) : 'DPM++ 2M',
     scheduler: typeof obj.scheduler === 'string' ? obj.scheduler.slice(0, 80) : 'auto',
     seed: Number.isFinite(Number(obj.seed)) ? Math.round(Number(obj.seed)) : -1,
@@ -759,10 +788,19 @@ export function sanitizeImageGenSessionSnapshot(raw: unknown): ImageGenSessionSn
     extraReferences,
     batchQueue,
     wfBriefPrompt: typeof obj.wfBriefPrompt === 'string' ? obj.wfBriefPrompt.slice(0, 2000) : '',
+    ...(typeof obj.wfScriptText === 'string' ? { wfScriptText: obj.wfScriptText.slice(0, 24000) } : {}),
+    ...(typeof obj.wfScriptPrefix === 'string' ? { wfScriptPrefix: obj.wfScriptPrefix.slice(0, 2000) } : {}),
+    ...(typeof obj.wfScriptSuffix === 'string' ? { wfScriptSuffix: obj.wfScriptSuffix.slice(0, 2000) } : {}),
+    ...(typeof obj.wfScriptNeg === 'string' ? { wfScriptNeg: obj.wfScriptNeg.slice(0, 2000) } : {}),
+    ...(typeof obj.wfScriptRatio === 'string' && obj.wfScriptRatio.trim()
+      ? { wfScriptRatio: obj.wfScriptRatio.trim() as AiWorkflowAspectRatio }
+      : {}),
     wfConsistencyMode,
     wfReferenceDataUrl: isPersistableImageUrl(obj.wfReferenceDataUrl, 96_000)
       ? String(obj.wfReferenceDataUrl).trim()
       : '',
+    ...(obj.inpaintSettings ? { inpaintSettings: sanitizeInpaintSettings(obj.inpaintSettings) } : {}),
+    ...(obj.outpaintSettings ? { outpaintSettings: sanitizeOutpaintSettings(obj.outpaintSettings) } : {}),
     history,
     selectedArtifactId:
       typeof obj.selectedArtifactId === 'string' && historyIds.has(obj.selectedArtifactId)

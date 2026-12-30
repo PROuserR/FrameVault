@@ -31,6 +31,7 @@ import {
 import { WorkspaceTabId } from '@/components/layout/Header';
 import { STUDIO_NAV_ITEMS } from '@/components/layout/StudioSidebar';
 import { useWorkspaceSearchQuery } from '@/hooks/useWorkspaceQueries';
+import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
 
 interface CommandAction {
   id: string;
@@ -356,19 +357,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           } else {
             onSelectTab('gallery');
           }
-          if (typeof window !== 'undefined') {
-            const detail = {
-              source: targetSource,
-              albumId: res.kind === 'album' ? res.albumId || null : null,
-              tag: res.kind === 'tag' ? res.tag || null : null,
-              query: res.kind === 'file' ? res.queryText : '',
-            };
-            // Dispatch immediately and once more after lazy studio mounts
-            window.dispatchEvent(new CustomEvent('fv:gallery-focus-filter', { detail }));
-            window.setTimeout(() => {
-              window.dispatchEvent(new CustomEvent('fv:gallery-focus-filter', { detail }));
-            }, 220);
-          }
+          useAiSettingsStore.getState().requestGalleryFocusFilter({
+            source: targetSource,
+            albumId: res.kind === 'album' ? res.albumId || null : null,
+            tag: res.kind === 'tag' ? res.tag || null : null,
+            query: res.kind === 'file' ? res.queryText : '',
+          });
           onClose();
         },
       };
