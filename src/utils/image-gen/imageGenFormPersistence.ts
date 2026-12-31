@@ -53,7 +53,7 @@ const VALID_EDGE_FILLS = new Set<OutpaintEdgeFill>([
 const VALID_FILL_MODES = new Set<InpaintFillMode>([0, 1, 2, 3]);
 
 export interface ImageGenFormStateSnapshot {
-  studioWorkMode: 'single' | 'workflow';
+  studioWorkMode: 'single' | 'workflow' | 'album';
   mode: ImageGenGenerationMode;
   img2imgSubMode: Img2ImgEditSubMode;
   img2imgInputMode: 'single' | 'batch';
@@ -174,7 +174,12 @@ export function sanitizeImageGenFormState(raw: unknown): ImageGenFormStateSnapsh
     Math.round(clampFinite(obj.cfgScale, 0.5, 30, 7) * 10) / 10;
 
   return {
-    studioWorkMode: obj.studioWorkMode === 'workflow' ? 'workflow' : 'single',
+    studioWorkMode:
+      obj.studioWorkMode === 'workflow'
+        ? 'workflow'
+        : obj.studioWorkMode === 'album'
+          ? 'album'
+          : 'single',
     mode: obj.mode === 'img2img' ? 'img2img' : 'txt2img',
     img2imgSubMode:
       obj.img2imgSubMode === 'inpaint' || obj.img2imgSubMode === 'outpaint'

@@ -13,6 +13,8 @@ import type { NotificationInput } from '@/utils/core/notificationLogic';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { useCaptureStore } from '@/stores/useCaptureStore';
 import { pauseAllActiveMediaElements } from '@/utils/media/mediaMemoryManager';
+import { StudioErrorBoundary } from '@/components/diagnostics/StudioErrorBoundary';
+import { addBreadcrumb } from '@/utils/diagnostics/clientReporter';
 
 const StudioChunkLoadingFallback = () => (
   <div className="fv-surface rounded-2xl p-6 min-h-[340px] flex items-center justify-center">
@@ -525,10 +527,12 @@ export function StudioTabPanels(props: StudioTabPanelsProps) {
 
   useEffect(() => {
     pauseAllActiveMediaElements();
+    addBreadcrumb('navigation', `Switched to studio: ${activeTab}`, { studio: activeTab });
   }, [activeTab]);
 
   return (
-    <div className="space-y-6">
+    <StudioErrorBoundary key={activeTab} scopeLabel={`Studio (${activeTab})`}>
+      <div className="space-y-6">
       {activeTab === 'scraper' && (
         <CaptureTabPanel
           hasLinkQueueItems={props.hasLinkQueueItems}
@@ -612,6 +616,7 @@ export function StudioTabPanels(props: StudioTabPanelsProps) {
           showToast={props.showToast}
         />
       )}
-    </div>
+      </div>
+    </StudioErrorBoundary>
   );
 }

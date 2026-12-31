@@ -54,6 +54,7 @@ import { SamplingParametersSection } from '@/components/image-gen/SamplingParame
 import { ImageGenRightStage } from '@/components/image-gen/ImageGenRightStage';
 import { ImageGenPrimaryCta } from '@/components/image-gen/ImageGenPrimaryCta';
 import { AiMetadataInspectorCard } from '@/components/image-gen/AiMetadataInspectorCard';
+import { AlbumToPromptsPanel } from '@/components/image-gen/AlbumToPromptsPanel';
 import { useImageGenWorkflow } from '@/components/image-gen/hooks/useImageGenWorkflow';
 import { useImageGenEngine } from '@/components/image-gen/hooks/useImageGenEngine';
 import { useImageGenBatchAndFiles } from '@/components/image-gen/hooks/useImageGenBatchAndFiles';
@@ -145,7 +146,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
   }>({ status: 'idle', message: '' });
 
   // Core prompt & sampling parameters
-  const [studioWorkMode, setStudioWorkMode] = useState<'single' | 'workflow'>('single');
+  const [studioWorkMode, setStudioWorkMode] = useState<'single' | 'workflow' | 'album'>('single');
   const [mode, setMode] = useState<ImageGenGenerationMode>('txt2img');
   const [prompt, setPrompt] = useState<string>('');
   const [negativePrompt, setNegativePrompt] = useState<string>(
@@ -808,70 +809,114 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
         onNotify={onNotify}
       />
 
-      {/* Main Two-Column Image Studio Workbench */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start min-w-0">
+      {/* Unified Top-Level Studio Mode Switcher Bar */}
+      <div className="fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-bold text-[#111113] dark:text-[#F4F4F6]">
+            Studio Mode
+          </span>
+          <span className="text-xs text-zinc-500 dark:text-zinc-400">
+            {studioWorkMode === 'album'
+              ? 'Album to Prompts Pipeline'
+              : studioWorkMode === 'workflow'
+                ? 'AI Prompt Workflow'
+                : mode === 'txt2img'
+                  ? 'Text to Image Generation'
+                  : 'AI Edit (Img2Img / Inpaint)'}
+          </span>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Generation Mode"
+          className="fv-mobile-rail w-full sm:w-auto grid grid-cols-2 sm:inline-flex p-0.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0"
+        >
+          <button
+            type="button"
+            role="radio"
+            data-testid="img-gen-mode-txt2img"
+            aria-checked={studioWorkMode === 'single' && mode === 'txt2img'}
+            onClick={() => {
+              setStudioWorkMode('single');
+              setMode('txt2img');
+            }}
+            className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              studioWorkMode === 'single' && mode === 'txt2img'
+                ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
+                : 'text-zinc-500 dark:text-zinc-400'
+            }`}
+          >
+            Text to Image
+          </button>
+          <button
+            type="button"
+            role="radio"
+            data-testid="img-gen-mode-img2img"
+            aria-checked={studioWorkMode === 'single' && mode === 'img2img'}
+            onClick={() => {
+              setStudioWorkMode('single');
+              setMode('img2img');
+            }}
+            className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              studioWorkMode === 'single' && mode === 'img2img'
+                ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
+                : 'text-zinc-500 dark:text-zinc-400'
+            }`}
+          >
+            AI Edit
+          </button>
+          <button
+            type="button"
+            role="radio"
+            data-testid="img-gen-mode-workflow"
+            aria-checked={studioWorkMode === 'workflow'}
+            onClick={() => setStudioWorkMode('workflow')}
+            className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              studioWorkMode === 'workflow'
+                ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
+                : 'text-zinc-500 dark:text-zinc-400'
+            }`}
+          >
+            AI Workflow
+          </button>
+          <button
+            type="button"
+            role="radio"
+            data-testid="img-gen-mode-album"
+            aria-checked={studioWorkMode === 'album'}
+            onClick={() => setStudioWorkMode('album')}
+            className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              studioWorkMode === 'album'
+                ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
+                : 'text-zinc-500 dark:text-zinc-400'
+            }`}
+          >
+            Album Prompts
+          </button>
+        </div>
+      </div>
+
+      {studioWorkMode === 'album' ? (
+        <AlbumToPromptsPanel
+          onNotify={onNotify}
+          onSendToPromptBox={(p) => {
+            setPrompt(p);
+            setStudioWorkMode('single');
+            setMode('txt2img');
+            onNotify?.('Loaded prompt into Text to Image studio');
+          }}
+          onUseAsImg2ImgReference={(dataUrl, p) => {
+            canvas.setInitImageDataUrl(dataUrl);
+            setPrompt(p);
+            setStudioWorkMode('single');
+            setMode('img2img');
+            onNotify?.('Loaded image & prompt into AI Edit studio');
+          }}
+          onStageInTray={onStageInTray}
+        />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start min-w-0">
         {/* Left Control Rail */}
         <div className="lg:col-span-5 xl:col-span-4 fv-surface border border-[#E2E2DF] dark:border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4 min-w-0">
-          {/* Generation Mode Switch */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <span className="text-xs font-semibold text-[#111113] dark:text-zinc-200 whitespace-nowrap">
-              Mode
-            </span>
-            <div
-              role="radiogroup"
-              aria-label="Generation Mode"
-              className="fv-mobile-rail w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-0.5 rounded-lg bg-[#F6F6F4] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] shrink-0"
-            >
-              <button
-                type="button"
-                role="radio"
-                data-testid="img-gen-mode-txt2img"
-                aria-checked={studioWorkMode === 'single' && mode === 'txt2img'}
-                onClick={() => {
-                  setStudioWorkMode('single');
-                  setMode('txt2img');
-                }}
-                className={`min-h-[38px] sm:min-h-0 px-2 sm:px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  studioWorkMode === 'single' && mode === 'txt2img'
-                    ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
-                    : 'text-zinc-500 dark:text-zinc-400'
-                }`}
-              >
-                Text to Image
-              </button>
-              <button
-                type="button"
-                role="radio"
-                data-testid="img-gen-mode-img2img"
-                aria-checked={studioWorkMode === 'single' && mode === 'img2img'}
-                onClick={() => {
-                  setStudioWorkMode('single');
-                  setMode('img2img');
-                }}
-                className={`min-h-[38px] sm:min-h-0 px-2 sm:px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  studioWorkMode === 'single' && mode === 'img2img'
-                    ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
-                    : 'text-zinc-500 dark:text-zinc-400'
-                }`}
-              >
-                AI Edit
-              </button>
-              <button
-                type="button"
-                role="radio"
-                data-testid="img-gen-mode-workflow"
-                aria-checked={studioWorkMode === 'workflow'}
-                onClick={() => setStudioWorkMode('workflow')}
-                className={`min-h-[38px] sm:min-h-0 px-2 sm:px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  studioWorkMode === 'workflow'
-                    ? 'bg-white dark:bg-[#27272F] text-[#111113] dark:text-[#F4F4F6] shadow-xs'
-                    : 'text-zinc-500 dark:text-zinc-400'
-                }`}
-              >
-                AI Workflow
-              </button>
-            </div>
-          </div>
 
           {studioWorkMode === 'workflow' ? (
             <PromptScriptPanel
@@ -1160,6 +1205,7 @@ export const ImageGenStudio: React.FC<ImageGenStudioProps> = ({
           handleClearHistory={runner.handleClearHistory}
         />
       </div>
+      )}
     </section>
   );
 };

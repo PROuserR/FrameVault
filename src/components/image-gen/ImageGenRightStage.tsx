@@ -35,8 +35,8 @@ const InpaintOutpaintCanvas = dynamic(
 );
 
 interface ImageGenRightStageProps {
-  studioWorkMode: 'single' | 'workflow';
-  setStudioWorkMode: Dispatch<SetStateAction<'single' | 'workflow'>>;
+  studioWorkMode: 'single' | 'workflow' | 'album';
+  setStudioWorkMode: Dispatch<SetStateAction<'single' | 'workflow' | 'album'>>;
   wfPlan: AiGalleryWorkflowPlan | null;
   wfItems: AiWorkflowStepItem[];
   workflowSummary: AiWorkflowSummary;

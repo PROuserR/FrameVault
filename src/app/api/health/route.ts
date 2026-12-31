@@ -30,6 +30,9 @@ export async function GET(req: NextRequest) {
         openapi: `${origin}/api/openapi.json`,
         presets: `${origin}/api/presets`,
         jobs: `${origin}/api/jobs`,
+        diagnosticsLogs: `${origin}/api/diagnostics/logs`,
+        diagnosticsCrashes: `${origin}/api/diagnostics/crashes`,
+        diagnosticsExport: `${origin}/api/diagnostics/export`,
         exportProject: `${origin}/api/export-full-project`,
       },
       captureAndTasks: {
@@ -97,6 +100,8 @@ export async function GET(req: NextRequest) {
       animatedGifEncoder: true,
       archiveZip: true,
       smbClient: true,
+      crashReporting: true,
+      structuredLogging: true,
       geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
       gemmaServerUrlConfigured: Boolean((process.env.GEMMA_SERVER_URL || '').trim()),
     },

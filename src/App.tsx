@@ -544,20 +544,7 @@ export default function App() {
             showToast={showToast}
           />
 
-          <footer className="hidden md:block mt-auto border-t border-[#E2E2DF] dark:border-white/[0.07] py-4 px-4 sm:px-6 lg:px-8 bg-[#F6F6F4]/80 dark:bg-[#09090B]/80 backdrop-blur-md transition-colors">
-            <div className="w-full sm:pr-16 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#64646D] dark:text-[#8E909C]">
-              <div className="flex items-center gap-2">
-                <span className="font-display font-semibold text-[#111113] dark:text-[#F4F4F6]">
-                  FrameVault
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>Capture, Local AI Synthesis &amp; Precision Grading Suite</span>
-              </div>
-              <div className="font-mono text-[11px]">
-                Press ⌘K to switch studios or launch actions
-              </div>
-            </div>
-          </footer>
+
 
           <MobileBottomNav
             activeTab={activeTab}

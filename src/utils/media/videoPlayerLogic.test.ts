@@ -7,13 +7,17 @@ import {
   buildVideoFilterCss,
   buildVideoTransformCss,
   clampMediaTime,
+  clampSeekPreviewPercent,
   clampVolume,
+  classifyPlayerViewportLayout,
+  classifyVideoTapZone,
   computeBufferedSegments,
   computeSeekTimeFromClientX,
   convertSrtToVtt,
   cycleVideoFitMode,
   formatRemainingTime,
   hasCustomVideoAdjustments,
+  isConsecutiveTap,
   shouldLoopToA,
   stepPlaybackRate,
 } from '@/utils/media/videoPlayerLogic';
@@ -103,4 +107,47 @@ test('buildSnapshotFilename sanitizes names and formats minute/hour stamps clean
   assert.equal(buildSnapshotFilename('My Vacation Clip.mp4', 75), 'My_Vacation_Clip_frame_1m15s.png');
   assert.equal(buildSnapshotFilename('film.mkv', 3725), 'film_frame_1h02m05s.png');
   assert.equal(buildSnapshotFilename('', -10), 'video_frame_0m00s.png');
+});
+
+test('classifyPlayerViewportLayout distinguishes portrait, short-landscape mobile, and desktop', () => {
+  assert.equal(classifyPlayerViewportLayout(390, 844), 'portrait');
+  assert.equal(classifyPlayerViewportLayout(375, 667), 'portrait');
+  assert.equal(classifyPlayerViewportLayout(844, 390), 'short-landscape');
+  assert.equal(classifyPlayerViewportLayout(667, 375), 'short-landscape');
+  assert.equal(classifyPlayerViewportLayout(1440, 900), 'desktop');
+  assert.equal(classifyPlayerViewportLayout(1024, 768), 'desktop');
+});
+
+test('classifyVideoTapZone, isConsecutiveTap, and clampSeekPreviewPercent support mobile touch gestures', () => {
+  assert.equal(classifyVideoTapZone(0.15), 'rewind');
+  assert.equal(classifyVideoTapZone(0.5), 'toggle');
+  assert.equal(classifyVideoTapZone(0.85), 'forward');
+
+  assert.equal(
+    isConsecutiveTap(
+      { x: 60, y: 200, timeMs: 1000, action: 'rewind' },
+      { x: 70, y: 210, timeMs: 1180, action: 'rewind' }
+    ),
+    true
+  );
+  assert.equal(
+    isConsecutiveTap(
+      { x: 60, y: 200, timeMs: 1000, action: 'rewind' },
+      { x: 320, y: 210, timeMs: 1180, action: 'forward' }
+    ),
+    false
+  );
+  assert.equal(
+    isConsecutiveTap(
+      { x: 60, y: 200, timeMs: 1000, action: 'rewind' },
+      { x: 65, y: 205, timeMs: 1450, action: 'rewind' }
+    ),
+    false
+  );
+
+  // On narrow 240px timeline bar with frame preview (76px half-width), edge percentages clamp safely inside
+  const leftClamped = clampSeekPreviewPercent(2, 240, true);
+  assert.ok(leftClamped > 25 && leftClamped < 40);
+  const rightClamped = clampSeekPreviewPercent(99, 240, true);
+  assert.ok(rightClamped > 60 && rightClamped < 75);
 });

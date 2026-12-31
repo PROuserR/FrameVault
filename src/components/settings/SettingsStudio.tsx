@@ -6,6 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DiagnosticsSection } from '@/components/settings/DiagnosticsSection';
 import { SqliteBackupSection } from '@/components/settings/SqliteBackupSection';
 import {
   BookmarkCheck,
@@ -118,6 +119,7 @@ import { LocalAccountCard } from '@/components/settings/LocalAccountCard';
 import { SettingsExportPresetsSection, emptyExportDraft, type ExportPresetDraft } from '@/components/settings/SettingsExportPresetsSection';
 import { EngineConnectorPanel } from '@/components/image-gen/EngineConnectorPanel';
 import type { WorkspaceTabId } from '@/components/layout/Header';
+import type { NotificationInput } from '@/utils/core/notificationLogic';
 
 interface SettingsStudioProps {
   themeConfig: StudioThemeConfig;
@@ -139,10 +141,10 @@ interface SettingsStudioProps {
   onOpenSetupWizard?: () => void;
   onOpenSetupDocs?: () => void;
   requestedSectionTarget?: {
-    id: 'settings-section-account' | 'settings-section-backup';
+    id: 'settings-section-account' | 'settings-section-backup' | 'settings-section-diagnostics';
     nonce: number;
   } | null;
-  onNotify?: (message: string) => void;
+  onNotify?: (message: string, options?: Omit<NotificationInput, 'message'>) => void;
 }
 
 const PRESET_SWATCH_CLASSES: Record<
@@ -1519,7 +1521,12 @@ export const SettingsStudio: React.FC<SettingsStudioProps> = ({
         </section>
       )}
 
-      {/* SECTION 5: STORAGE & MAINTENANCE */}
+      {/* SECTION 5B: CRASH REPORTS & SYSTEM LOGS */}
+      {visibleSectionIds.has('diagnostics') && (
+        <DiagnosticsSection onNotify={onNotify} />
+      )}
+
+      {/* SECTION 6: STORAGE & MAINTENANCE */}
       {visibleSectionIds.has('storage-reset') && (
         <section
           id="settings-section-storage-reset"

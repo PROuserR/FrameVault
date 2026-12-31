@@ -8,6 +8,16 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { LocalProfilePayload, SafeUser } from '../authLogic';
 import type { VisualFingerprint, VisualSearchIndexStats } from '@/utils/gallery/visualSearchLogic';
+import type {
+  AppLogRecord,
+  CrashReportInput,
+  CrashReportRecord,
+  CrashStatus,
+  DiagnosticLogInput,
+  DiagnosticsSummary,
+  LogLevel,
+  TelemetrySource,
+} from '@/utils/diagnostics/telemetryLogic';
 import {
   DEFAULT_PIXEL_BLAST_DECK_ID,
   DEFAULT_PIXEL_BLAST_DECK_NAME,
@@ -178,6 +188,24 @@ export interface SqliteStore {
   upsertVisualIndexEntries: (entries: VisualIndexUpsertInput[]) => number;
   getVisualIndexStats: (scope?: string) => VisualSearchIndexStats;
   clearVisualIndex: (scope?: string) => number;
+  insertDiagnosticLogs: (entries: DiagnosticLogInput[]) => number;
+  queryDiagnosticLogs: (filter?: {
+    level?: LogLevel | 'all';
+    source?: TelemetrySource | 'all';
+    search?: string;
+    limit?: number;
+  }) => AppLogRecord[];
+  clearDiagnosticLogs: () => number;
+  upsertCrashReport: (input: CrashReportInput) => CrashReportRecord;
+  listCrashReports: (filter?: {
+    status?: CrashStatus | 'all';
+    source?: TelemetrySource | 'all';
+    search?: string;
+    limit?: number;
+  }) => CrashReportRecord[];
+  updateCrashStatus: (id: string, status: CrashStatus) => CrashReportRecord | null;
+  clearCrashReports: () => number;
+  getDiagnosticsSummary: () => DiagnosticsSummary;
   close: () => void;
 }
 
@@ -334,6 +362,49 @@ CREATE TABLE IF NOT EXISTS visual_search_index (
 
 CREATE INDEX IF NOT EXISTS idx_visual_search_scope ON visual_search_index(scope);
 CREATE INDEX IF NOT EXISTS idx_visual_search_hash ON visual_search_index(content_hash);
+
+CREATE TABLE IF NOT EXISTS app_logs (
+  id TEXT PRIMARY KEY,
+  ts INTEGER NOT NULL,
+  level TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'server',
+  module TEXT NOT NULL DEFAULT 'app',
+  request_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  route TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL,
+  context_json TEXT,
+  stack TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_logs_ts ON app_logs(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_app_logs_level_ts ON app_logs(level, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_app_logs_source_ts ON app_logs(source, ts DESC);
+
+CREATE TABLE IF NOT EXISTS crash_reports (
+  id TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'open',
+  source TEXT NOT NULL DEFAULT 'client',
+  severity TEXT NOT NULL DEFAULT 'error',
+  error_name TEXT NOT NULL DEFAULT 'Error',
+  message TEXT NOT NULL,
+  stack TEXT,
+  component_stack TEXT,
+  route TEXT NOT NULL DEFAULT '',
+  release_version TEXT NOT NULL DEFAULT '1.1.0',
+  session_id TEXT NOT NULL DEFAULT '',
+  user_agent TEXT NOT NULL DEFAULT '',
+  breadcrumbs_json TEXT NOT NULL DEFAULT '[]',
+  context_json TEXT,
+  occurrence_count INTEGER NOT NULL DEFAULT 1,
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  acknowledged_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_crash_reports_last_seen ON crash_reports(last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_crash_reports_status ON crash_reports(status, last_seen_at DESC);
 `;
 
 export function openAndMigrateSqliteDb(dbPath: string): {

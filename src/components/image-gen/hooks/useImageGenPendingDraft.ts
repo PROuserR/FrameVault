@@ -64,7 +64,7 @@ export interface UseImageGenPendingDraftArgs {
   isGenerating: boolean;
   promptUndoSnapshotRef: React.MutableRefObject<PromptUndoSnapshot | null>;
   abortRef: React.MutableRefObject<AbortController | null>;
-  setStudioWorkMode: React.Dispatch<React.SetStateAction<'single' | 'workflow'>>;
+  setStudioWorkMode: React.Dispatch<React.SetStateAction<'single' | 'workflow' | 'album'>>;
   setWfScriptText: React.Dispatch<React.SetStateAction<string>>;
   setWfScriptPrefix: React.Dispatch<React.SetStateAction<string>>;
   setWfScriptSuffix: React.Dispatch<React.SetStateAction<string>>;

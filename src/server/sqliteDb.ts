@@ -11,6 +11,7 @@
 
 import { resolve } from 'node:path';
 import { createAuthRepository } from './db/authRepository';
+import { createDiagnosticsRepository } from './db/diagnosticsRepository';
 import { createGalleryRepository } from './db/galleryRepository';
 import { createPixelBlastRepository } from './db/pixelBlastRepository';
 import {
@@ -83,6 +84,7 @@ export function createSqliteStore(dbPath: string): SqliteStore {
   const galleryRepo = createGalleryRepository(db);
   const pixelBlastRepo = createPixelBlastRepository(db, ensureAtLeastOneDeck);
   const visualSearchRepo = createVisualSearchRepository(db);
+  const diagnosticsRepo = createDiagnosticsRepository(db);
 
   return {
     dbPath: resolvedPath,
@@ -91,6 +93,7 @@ export function createSqliteStore(dbPath: string): SqliteStore {
     ...galleryRepo,
     ...pixelBlastRepo,
     ...visualSearchRepo,
+    ...diagnosticsRepo,
     close() {
       db.close();
     },

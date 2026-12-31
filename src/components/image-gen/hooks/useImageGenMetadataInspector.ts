@@ -20,7 +20,7 @@ interface UseImageGenMetadataInspectorOptions {
   settings: ImageGenEndpointSettings;
   updateSettings: (next: ImageGenEndpointSettings) => void;
   autoMatchImageDimensions: (dataUrl: string) => void;
-  setStudioWorkMode: (mode: 'single' | 'workflow') => void;
+  setStudioWorkMode: (mode: 'single' | 'workflow' | 'album') => void;
   setMode: (mode: ImageGenGenerationMode) => void;
   setImg2imgInputMode: (mode: 'single' | 'batch') => void;
   setInitImageDataUrl: (url: string) => void;

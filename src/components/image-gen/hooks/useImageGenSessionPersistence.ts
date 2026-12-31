@@ -61,7 +61,7 @@ export interface UseImageGenSessionPersistenceArgs {
   pendingPromptDraft?: ImageGenPromptDraft | null;
   seededInitImage?: ScrapedImage | null;
   seededBatchImages?: ScrapedImage[] | null;
-  studioWorkMode: 'single' | 'workflow';
+  studioWorkMode: 'single' | 'workflow' | 'album';
   mode: ImageGenGenerationMode;
   img2imgSubMode: Img2ImgEditSubMode;
   img2imgInputMode: 'single' | 'batch';
@@ -123,7 +123,7 @@ export interface UseImageGenSessionPersistenceArgs {
   setSeed: React.Dispatch<React.SetStateAction<number>>;
   setDenoisingStrength: React.Dispatch<React.SetStateAction<number>>;
   setBatchCount: React.Dispatch<React.SetStateAction<number>>;
-  setStudioWorkMode: React.Dispatch<React.SetStateAction<'single' | 'workflow'>>;
+  setStudioWorkMode: React.Dispatch<React.SetStateAction<'single' | 'workflow' | 'album'>>;
   setMode: React.Dispatch<React.SetStateAction<ImageGenGenerationMode>>;
   setImg2imgSubMode: React.Dispatch<React.SetStateAction<Img2ImgEditSubMode>>;
   setImg2imgInputMode: React.Dispatch<React.SetStateAction<'single' | 'batch'>>;

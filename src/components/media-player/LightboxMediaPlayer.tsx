@@ -44,17 +44,22 @@ import {
   buildVideoTransformCss,
   clampMediaTime,
   clampVolume,
+  classifyPlayerViewportLayout,
+  classifyVideoTapZone,
   computeBufferedSegments,
   computeSeekTimeFromClientX,
   convertSrtToVtt,
   cycleVideoFitMode,
   formatRemainingTime,
   hasCustomVideoAdjustments,
+  isConsecutiveTap,
   shouldLoopToA,
   stepPlaybackRate,
   type BufferedSegmentPercent,
+  type PlayerViewportLayout,
   type VideoAdjustments,
   type VideoFitMode,
+  type VideoTapZoneAction,
 } from '@/utils/media/videoPlayerLogic';
 import {
   VIDEO_SEEK_PREVIEW_MAX_WIDTH,
@@ -120,6 +125,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
   onPrevItem,
   onNextItem,
   onFullscreenChange,
+  onToggleUiHidden,
   onMetadata,
   transformStyle,
   stageBounds,
@@ -132,6 +138,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
   const onEndedNextRef = useRef(onEndedNext);
   const autoPlayNextRef = useRef(autoPlayNext);
   const hasMultipleRef = useRef(hasMultipleItems);
+  const isSheetOrModalOpenRef = useRef(false);
   const hudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const subtitleUrlRef = useRef<string | null>(null);
@@ -194,10 +201,52 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
   const [hoverSeek, setHoverSeek] = useState<{ time: number; pct: number } | null>(null);
   const [hoverSeekFrame, setHoverSeekFrame] = useState<string | null>(null);
 
-  // Brief center feedback HUD pill
+  // Brief center feedback HUD pill & native double-tap seek ripple
   const [hudMessage, setHudMessage] = useState<string | null>(null);
+  const [viewportLayout, setViewportLayout] = useState<PlayerViewportLayout>(() =>
+    typeof window !== 'undefined'
+      ? classifyPlayerViewportLayout(window.innerWidth, window.innerHeight)
+      : 'desktop'
+  );
+  const [seekRipple, setSeekRipple] = useState<{
+    side: 'left' | 'right';
+    totalSeconds: number;
+    key: number;
+  } | null>(null);
+  const stageTapStartRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    timeMs: number;
+    pointerType: string;
+  } | null>(null);
+  const lastStageTapRef = useRef<{
+    x: number;
+    y: number;
+    timeMs: number;
+    action: VideoTapZoneAction;
+  } | null>(null);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seekRippleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seekAccumRef = useRef<{ side: 'left' | 'right'; total: number; expiresAt: number } | null>(
+    null
+  );
 
   const isEffectiveFullscreen = isNativeFullscreen || isCinemaFullscreen;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncLayout = () => {
+      setViewportLayout(classifyPlayerViewportLayout(window.innerWidth, window.innerHeight));
+    };
+    syncLayout();
+    window.addEventListener('resize', syncLayout);
+    window.addEventListener('orientationchange', syncLayout);
+    return () => {
+      window.removeEventListener('resize', syncLayout);
+      window.removeEventListener('orientationchange', syncLayout);
+    };
+  }, []);
 
   // Hydrate persisted player preferences once on mount (SSR-safe)
   useEffect(() => {
@@ -289,6 +338,10 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
   }, [onEndedNext, autoPlayNext, hasMultipleItems]);
 
   useEffect(() => {
+    isSheetOrModalOpenRef.current = settingsOpen || markersOpen || gifModalOpen;
+  }, [settingsOpen, markersOpen, gifModalOpen]);
+
+  useEffect(() => {
     return () => {
       // Flush last watched position when leaving the lightbox/player
       if (latestDurationRef.current > 0) {
@@ -302,6 +355,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
       if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current);
       if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+      if (seekRippleTimerRef.current) clearTimeout(seekRippleTimerRef.current);
       pauseMediaElement(mediaRef.current, true);
       if (scrubVideoRef.current) {
         pauseMediaElement(scrubVideoRef.current, true);
@@ -1179,7 +1234,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
           data-testid="fullscreen-top-bar"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
-          className={`absolute top-0 inset-x-0 z-40 flex items-center justify-between gap-3 px-3 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/85 via-black/45 to-transparent transition-opacity duration-200 ${
+          onPointerUp={(e) => e.stopPropagation()}
+          className={`absolute top-0 inset-x-0 z-40 flex items-center justify-between gap-2 sm:gap-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] short-landscape:pt-2 pb-5 short-landscape:pb-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent transition-opacity duration-200 ${
             fsControlsVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
         >
@@ -1201,7 +1257,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                 onClick={onPrevItem}
                 aria-label="Previous media"
                 title="Previous (←)"
-                className="w-9 h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-white flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 sm:w-9 sm:h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-white flex items-center justify-center cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -1212,7 +1268,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                 onClick={onNextItem}
                 aria-label="Next media"
                 title="Next (→)"
-                className="w-9 h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-white flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 sm:w-9 sm:h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-white flex items-center justify-center cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -1222,7 +1278,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               download={item.filename}
               aria-label={`Download ${item.filename}`}
               title="Download"
-              className="hidden sm:flex w-9 h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-white items-center justify-center"
+              className="hidden sm:flex short-landscape:hidden md:short-landscape:flex w-9 h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.12] text-white items-center justify-center"
             >
               <Download className="w-4 h-4" />
             </a>
@@ -1231,7 +1287,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               onClick={() => void exitFullscreen()}
               aria-label="Exit fullscreen"
               title="Exit fullscreen (Esc / F)"
-              className="h-9 px-3 rounded-xl bg-white/[0.12] hover:bg-white/[0.2] border border-white/[0.18] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="h-11 sm:h-9 px-3 rounded-xl bg-white/[0.12] hover:bg-white/[0.2] border border-white/[0.18] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Minimize className="w-4 h-4" />
               <span className="hidden sm:inline">Exit</span>
@@ -1275,7 +1331,113 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
           }
         >
           <div
+            data-media-gesture-surface="true"
             style={isEffectiveFullscreen ? undefined : transformStyle}
+            onPointerDown={(e) => {
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              stageTapStartRef.current = {
+                pointerId: e.pointerId,
+                x: e.clientX,
+                y: e.clientY,
+                timeMs: performance.now(),
+                pointerType: e.pointerType,
+              };
+            }}
+            onPointerUp={(e) => {
+              const start = stageTapStartRef.current;
+              stageTapStartRef.current = null;
+              if (!start || start.pointerId !== e.pointerId) return;
+              const now = performance.now();
+              const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+              if (dist > 14 || now - start.timeMs > 350) return;
+
+              if (settingsOpen || markersOpen) {
+                setSettingsOpen(false);
+                setMarkersOpen(false);
+                lastStageTapRef.current = null;
+                if (singleTapTimerRef.current) {
+                  clearTimeout(singleTapTimerRef.current);
+                  singleTapTimerRef.current = null;
+                }
+                return;
+              }
+
+              // Desktop mouse: single click toggles chrome/fullscreen HUD; double-click handled below
+              if (start.pointerType === 'mouse') {
+                if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+                singleTapTimerRef.current = setTimeout(() => {
+                  singleTapTimerRef.current = null;
+                  if (isEffectiveFullscreen) {
+                    setFsControlsVisible((v) => !v);
+                  } else {
+                    onToggleUiHidden();
+                  }
+                }, 220);
+                return;
+              }
+
+              // Touch/pen: detect native double-tap seek (-10s / +10s) & double-tap center play/pause
+              const rect = e.currentTarget.getBoundingClientRect();
+              const normX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+              const zoneAction = classifyVideoTapZone(normX);
+              const tapPoint = { x: e.clientX, y: e.clientY, timeMs: now, action: zoneAction };
+
+              if (isConsecutiveTap(lastStageTapRef.current, tapPoint, 300, 68)) {
+                if (singleTapTimerRef.current) {
+                  clearTimeout(singleTapTimerRef.current);
+                  singleTapTimerRef.current = null;
+                }
+                lastStageTapRef.current = tapPoint;
+
+                if (zoneAction === 'rewind' || zoneAction === 'forward') {
+                  const side = zoneAction === 'rewind' ? 'left' : 'right';
+                  const delta = zoneAction === 'rewind' ? -10 : 10;
+                  const prevAccum = seekAccumRef.current;
+                  const total =
+                    prevAccum && prevAccum.side === side && now < prevAccum.expiresAt
+                      ? prevAccum.total + 10
+                      : 10;
+                  seekAccumRef.current = { side, total, expiresAt: now + 650 };
+                  seekBy(delta);
+                  setSeekRipple({ side, totalSeconds: total, key: Date.now() });
+                  if (seekRippleTimerRef.current) clearTimeout(seekRippleTimerRef.current);
+                  seekRippleTimerRef.current = setTimeout(() => {
+                    setSeekRipple(null);
+                    seekRippleTimerRef.current = null;
+                  }, 560);
+                } else {
+                  togglePlayPause();
+                }
+                return;
+              }
+
+              lastStageTapRef.current = tapPoint;
+              if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+              singleTapTimerRef.current = setTimeout(() => {
+                singleTapTimerRef.current = null;
+                if (isEffectiveFullscreen) {
+                  setFsControlsVisible((v) => !v);
+                } else {
+                  onToggleUiHidden();
+                }
+              }, 240);
+            }}
+            onPointerCancel={() => {
+              stageTapStartRef.current = null;
+            }}
+            onDoubleClick={(e) => {
+              if (e.detail === 0) return;
+              // Desktop double-click on stage toggles fullscreen; cancel pending single-click chrome toggle
+              if (singleTapTimerRef.current) {
+                clearTimeout(singleTapTimerRef.current);
+                singleTapTimerRef.current = null;
+              }
+              lastStageTapRef.current = null;
+              e.stopPropagation();
+              if (viewportLayout === 'desktop') {
+                void toggleFullscreen();
+              }
+            }}
             className={`relative flex items-center justify-center w-full h-full max-w-full max-h-full ${
               isSwiping || isEffectiveFullscreen ? '' : 'transition-transform duration-200 ease-out'
             }`}
@@ -1290,23 +1452,6 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               crossOrigin="anonymous"
               data-testid="lightbox-video-element"
               data-fit-mode={fitMode}
-              onClick={
-                isEffectiveFullscreen
-                  ? () => {
-                      if (settingsOpen) {
-                        setSettingsOpen(false);
-                      } else if (isPlaying) {
-                        setFsControlsVisible((v) => !v);
-                      } else {
-                        wakeFsControls();
-                      }
-                    }
-                  : undefined
-              }
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                void toggleFullscreen();
-              }}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
                 const prefs = loadPlayerPreferences();
@@ -1367,7 +1512,12 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                   void mediaRef.current?.play().catch(() => {});
                   return;
                 }
-                if (!isLooping && autoPlayNextRef.current && hasMultipleRef.current) {
+                if (
+                  !isLooping &&
+                  autoPlayNextRef.current &&
+                  hasMultipleRef.current &&
+                  !isSheetOrModalOpenRef.current
+                ) {
                   onEndedNextRef.current();
                 }
               }}
@@ -1407,17 +1557,41 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               </div>
             )}
 
+            {/* Double-Tap Seek Ripple Overlay (mobile touch left/right zones) */}
+            {seekRipple && (
+              <div
+                key={seekRipple.key}
+                data-testid={`double-tap-seek-${seekRipple.side}`}
+                className={`pointer-events-none absolute inset-y-4 ${
+                  seekRipple.side === 'left' ? 'left-3 right-[62%]' : 'left-[62%] right-3'
+                } flex items-center justify-center z-30`}
+              >
+                <div className="fv-seek-ripple px-4 py-3 rounded-full bg-black/75 border border-white/20 backdrop-blur-md flex flex-col items-center gap-0.5 text-white shadow-2xl">
+                  {seekRipple.side === 'left' ? (
+                    <RotateCcw className="w-5 h-5" />
+                  ) : (
+                    <RotateCw className="w-5 h-5" />
+                  )}
+                  <span className="text-xs font-mono tabular-nums font-bold">
+                    {seekRipple.side === 'left' ? `-${seekRipple.totalSeconds}s` : `+${seekRipple.totalSeconds}s`}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* Center Play Overlay when Paused */}
             {!isPlaying && !isBuffering && (
               <button
                 type="button"
                 data-lightbox-chrome="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                onPointerUp={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
                   togglePlayPause();
                 }}
                 aria-label={`Play ${item.filename}`}
-                className="absolute w-16 h-16 sm:w-[4.5rem] sm:h-[4.5rem] rounded-full bg-black/65 hover:bg-blue-600/90 border border-white/25 text-white flex items-center justify-center backdrop-blur-md shadow-2xl transition-all hover:scale-105 cursor-pointer"
+                className="absolute w-16 h-16 sm:w-[4.5rem] sm:h-[4.5rem] short-landscape:w-14 short-landscape:h-14 rounded-full bg-black/65 hover:bg-blue-600/90 border border-white/25 text-white flex items-center justify-center backdrop-blur-md shadow-2xl transition-all hover:scale-105 active:scale-95 cursor-pointer z-20"
               >
                 <Play className="w-7 h-7 ml-1 fill-white" />
               </button>
@@ -1430,8 +1604,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                 className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-30 max-w-[90%] sm:max-w-[78%] text-center transition-all duration-200 ${
                   isEffectiveFullscreen
                     ? fsControlsVisible
-                      ? 'bottom-28 sm:bottom-32'
-                      : 'bottom-8 sm:bottom-10'
+                      ? 'bottom-28 sm:bottom-32 short-landscape:bottom-24'
+                      : 'bottom-8 sm:bottom-10 short-landscape:bottom-5'
                     : 'bottom-3 sm:bottom-4'
                 }`}
               >
@@ -1446,7 +1620,7 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
               <div
                 data-testid="video-hud-pill"
                 className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-lg bg-black/80 border border-white/15 backdrop-blur-md text-xs font-mono tabular-nums font-medium text-white shadow-xl ${
-                  isEffectiveFullscreen ? 'top-20 sm:top-20' : 'top-3 sm:top-4'
+                  isEffectiveFullscreen ? 'top-20 short-landscape:top-14' : 'top-3 sm:top-4'
                 }`}
               >
                 {hudMessage}
@@ -1455,11 +1629,12 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
           </div>
         </div>
       ) : (
-        /* Audio Studio Stage */
+        /* Audio Studio Stage — Portrait column & Short-Landscape horizontal split */
         <div className="flex-1 min-h-0 w-full flex items-center justify-center">
           <div
             style={transformStyle}
-            className={`flex flex-col items-center justify-center gap-4 sm:gap-5 px-4 sm:px-6 py-2 max-w-md w-full ${
+            data-testid="audio-stage-card"
+            className={`flex flex-col short-landscape:flex-row items-center justify-center gap-3.5 sm:gap-5 short-landscape:gap-6 px-4 sm:px-6 py-2 max-w-md short-landscape:max-w-2xl w-full ${
               isSwiping ? '' : 'transition-transform duration-200 ease-out'
             }`}
           >
@@ -1522,6 +1697,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
 
             <div
               data-lightbox-chrome="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 togglePlayPause();
@@ -1535,48 +1712,50 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
                   togglePlayPause();
                 }
               }}
-              className="relative w-40 h-40 sm:w-48 sm:h-48 rounded-full bg-gradient-to-br from-[#1C1C24] via-[#101015] to-[#09090B] border border-white/[0.14] shadow-2xl flex items-center justify-center cursor-pointer group"
+              className="relative w-36 h-36 sm:w-48 sm:h-48 short-landscape:w-28 short-landscape:h-28 shrink-0 rounded-full bg-gradient-to-br from-[#1C1C24] via-[#101015] to-[#09090B] border border-white/[0.14] shadow-2xl flex items-center justify-center cursor-pointer group active:scale-95 transition-transform"
             >
               <div
-                className={`absolute inset-3 rounded-full border border-white/[0.08] ${
+                className={`absolute inset-2.5 sm:inset-3 rounded-full border border-white/[0.08] ${
                   isPlaying ? 'animate-[spin_9s_linear_infinite]' : ''
                 }`}
               >
                 <div className="w-2 h-2 rounded-full bg-blue-500/80 mx-auto mt-1.5" />
               </div>
-              <div className="w-16 h-16 rounded-full bg-blue-600/20 border border-blue-400/35 text-blue-300 flex items-center justify-center group-hover:bg-blue-600/35 transition-colors">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 short-landscape:w-12 short-landscape:h-12 rounded-full bg-blue-600/20 border border-blue-400/35 text-blue-300 flex items-center justify-center group-hover:bg-blue-600/35 transition-colors">
                 {isPlaying ? (
-                  <Pause className="w-7 h-7 fill-current" />
+                  <Pause className="w-6 h-6 sm:w-7 sm:h-7 fill-current" />
                 ) : (
-                  <Music className="w-7 h-7" />
+                  <Music className="w-6 h-6 sm:w-7 sm:h-7" />
                 )}
               </div>
             </div>
 
-            <div className="text-center space-y-1.5 min-w-0 max-w-full">
-              <h3 className="font-display text-base sm:text-lg font-bold text-white truncate px-2">
-                {item.filename}
-              </h3>
-              <p className="text-xs font-mono text-zinc-400">
-                {item.format} · {item.subfolder}
-                {safeDuration > 0 ? ` · ${formatMediaDuration(safeDuration)}` : ''}
-              </p>
-            </div>
+            <div className="flex flex-col items-center short-landscape:items-start gap-2.5 min-w-0 max-w-full short-landscape:flex-1">
+              <div className="text-center short-landscape:text-left space-y-1 min-w-0 max-w-full">
+                <h3 className="font-display text-base sm:text-lg short-landscape:text-base font-bold text-white truncate px-2 short-landscape:px-0">
+                  {item.filename}
+                </h3>
+                <p className="text-xs font-mono text-zinc-400">
+                  {item.format} · {item.subfolder}
+                  {safeDuration > 0 ? ` · ${formatMediaDuration(safeDuration)}` : ''}
+                </p>
+              </div>
 
-            {/* Minimal Animated Level Bars */}
-            <div className="flex items-end justify-center gap-1 h-7" aria-hidden="true">
-              {[0.45, 0.85, 0.6, 1, 0.55, 0.9, 0.4, 0.75, 0.5, 0.8].map((peak, i) => (
-                <span
-                  key={i}
-                  style={{
-                    height: isPlaying ? `${Math.round(peak * 100)}%` : '22%',
-                    animationDelay: `${i * 90}ms`,
-                  }}
-                  className={`w-1 rounded-full transition-all duration-300 ${
-                    isPlaying ? 'bg-blue-400 animate-pulse' : 'bg-white/20'
-                  }`}
-                />
-              ))}
+              {/* Minimal Animated Level Bars */}
+              <div className="flex items-end justify-center short-landscape:justify-start gap-1 h-6 short-landscape:h-5" aria-hidden="true">
+                {[0.45, 0.85, 0.6, 1, 0.55, 0.9, 0.4, 0.75, 0.5, 0.8].map((peak, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      height: isPlaying ? `${Math.round(peak * 100)}%` : '22%',
+                      animationDelay: `${i * 90}ms`,
+                    }}
+                    className={`w-1 rounded-full transition-all duration-300 ${
+                      isPlaying ? 'bg-blue-400 animate-pulse' : 'bg-white/20'
+                    }`}
+                  />
+                ))}
+              </div>
             </div>
           </div>
         </div>
@@ -1590,6 +1769,8 @@ export const LightboxMediaPlayer: React.FC<LightboxMediaPlayerProps> = ({
           downloadHref={downloadHref}
           isEffectiveFullscreen={isEffectiveFullscreen}
           effectiveChromeHidden={effectiveChromeHidden}
+          viewportLayout={viewportLayout}
+          portalTarget={isNativeFullscreen ? playerContainerRef.current : undefined}
           resumeChipSec={resumeChipSec}
           handleStartOver={handleStartOver}
           dismissResumeChip={dismissResumeChip}

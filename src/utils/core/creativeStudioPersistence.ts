@@ -619,7 +619,7 @@ export interface ImageGenBatchItemSnapshot {
 }
 
 export interface ImageGenSessionSnapshot {
-  studioWorkMode: 'single' | 'workflow';
+  studioWorkMode: 'single' | 'workflow' | 'album';
   mode: 'txt2img' | 'img2img';
   img2imgSubMode: 'standard' | 'inpaint' | 'outpaint';
   img2imgInputMode: 'single' | 'batch';
@@ -740,7 +740,12 @@ export function sanitizeImageGenSessionSnapshot(raw: unknown): ImageGenSessionSn
       : 'chain-first-output';
 
   return {
-    studioWorkMode: obj.studioWorkMode === 'workflow' ? 'workflow' : 'single',
+    studioWorkMode:
+      obj.studioWorkMode === 'workflow'
+        ? 'workflow'
+        : obj.studioWorkMode === 'album'
+          ? 'album'
+          : 'single',
     mode: obj.mode === 'img2img' ? 'img2img' : 'txt2img',
     img2imgSubMode:
       obj.img2imgSubMode === 'inpaint' || obj.img2imgSubMode === 'outpaint'

@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import App from '@/App';
 import { createStudioQueryClient, setSharedQueryClient } from '@/utils/core/queryClient';
+import { StudioErrorBoundary } from '@/components/diagnostics/StudioErrorBoundary';
+import { initClientCrashReporter } from '@/utils/diagnostics/clientReporter';
 
 const WorkstationLoadingShell = () => (
   <div className="min-h-screen flex text-[#111113] dark:text-[#F4F4F6] font-sans">
@@ -55,8 +57,10 @@ export function ClientAppMount() {
 
   useEffect(() => {
     setSharedQueryClient(queryClient);
+    const cleanupReporter = initClientCrashReporter();
     setMounted(true);
     return () => {
+      cleanupReporter();
       setSharedQueryClient(null);
     };
   }, [queryClient]);
@@ -66,8 +70,10 @@ export function ClientAppMount() {
   }
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
+    <StudioErrorBoundary scopeLabel="FrameVault Workspace" fullViewport>
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    </StudioErrorBoundary>
   );
 }

@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Play,
   Pause,
@@ -34,9 +34,11 @@ import {
 import {
   DEFAULT_VIDEO_ADJUSTMENTS,
   VIDEO_FIT_MODE_LABELS,
+  clampSeekPreviewPercent,
   formatRemainingTime,
   stepPlaybackRate,
   type BufferedSegmentPercent,
+  type PlayerViewportLayout,
   type VideoAdjustments,
   type VideoFitMode,
 } from '@/utils/media/videoPlayerLogic';
@@ -53,6 +55,8 @@ export interface LightboxTransportBarProps {
   downloadHref: string;
   isEffectiveFullscreen: boolean;
   effectiveChromeHidden: boolean;
+  viewportLayout: PlayerViewportLayout;
+  portalTarget?: HTMLElement | null;
   resumeChipSec: number | null;
   handleStartOver: () => void;
   dismissResumeChip: () => void;
@@ -140,6 +144,8 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
   downloadHref,
   isEffectiveFullscreen,
   effectiveChromeHidden,
+  viewportLayout,
+  portalTarget,
   resumeChipSec,
   handleStartOver,
   dismissResumeChip,
@@ -214,10 +220,29 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
   handleUploadSubtitleFile,
   handleRemoveSubtitle,
 }) => {
+  const [isScrubbingTouch, setIsScrubbingTouch] = useState(false);
+
+  const clearSeekPreview = () => {
+    setIsScrubbingTouch(false);
+    setHoverSeek(null);
+    setHoverSeekFrame(null);
+    scrubActiveKeyRef.current = null;
+    if (scrubTimerRef.current) {
+      clearTimeout(scrubTimerRef.current);
+      scrubTimerRef.current = null;
+    }
+  };
+
+  const seekContainerWidth = seekBarRef.current?.clientWidth || (viewportLayout === 'portrait' ? 250 : 600);
+  const clampedTooltipPct = hoverSeek
+    ? clampSeekPreviewPercent(hoverSeek.pct, seekContainerWidth, Boolean(kind === 'video' && hoverSeekFrame))
+    : 0;
+
   return (
     <div
       data-lightbox-chrome="true"
       data-testid="media-transport-bar"
+      data-viewport-layout={viewportLayout}
       aria-hidden={effectiveChromeHidden}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -225,8 +250,8 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
       onPointerUp={(e) => e.stopPropagation()}
       className={`${
         isEffectiveFullscreen
-          ? 'absolute bottom-0 inset-x-0 z-40 px-3 sm:px-6 pt-8 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 via-black/65 to-transparent flex justify-center'
-          : 'relative shrink-0 w-full max-w-3xl z-30'
+          ? 'absolute bottom-0 inset-x-0 z-40 px-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:px-6 pt-6 short-landscape:pt-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] short-landscape:pb-[max(0.375rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 via-black/65 to-transparent flex justify-center'
+          : 'relative shrink-0 w-full max-w-3xl z-30 short-landscape:max-w-4xl'
       } transition-all duration-200 ${
         effectiveChromeHidden
           ? 'opacity-0 translate-y-2 pointer-events-none'
@@ -236,8 +261,8 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
       <div
         className={`relative w-full ${
           isEffectiveFullscreen
-            ? 'max-w-5xl rounded-2xl bg-[#0D0D12]/80 border border-white/[0.12] backdrop-blur-lg px-3 sm:px-4 py-2.5 shadow-2xl space-y-2'
-            : 'rounded-2xl bg-[#111114]/92 border border-white/[0.12] backdrop-blur-md px-2.5 sm:px-4 py-2.5 shadow-2xl space-y-2'
+            ? 'max-w-5xl rounded-2xl bg-[#0D0D12]/84 border border-white/[0.12] backdrop-blur-lg px-2.5 sm:px-4 py-2 short-landscape:py-1.5 shadow-2xl space-y-1 sm:space-y-2 short-landscape:space-y-1'
+            : 'rounded-2xl bg-[#111114]/94 border border-white/[0.12] backdrop-blur-md px-2.5 sm:px-4 py-2 short-landscape:py-1.5 shadow-2xl space-y-1 sm:space-y-2 short-landscape:space-y-1'
         }`}
       >
         {/* Resumed Playback Position Chip */}
@@ -257,7 +282,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                 type="button"
                 data-testid="resume-start-over-btn"
                 onClick={handleStartOver}
-                className="font-semibold text-sky-200 hover:text-white underline underline-offset-2 cursor-pointer"
+                className="font-semibold text-sky-200 hover:text-white underline underline-offset-2 cursor-pointer min-h-[32px] px-1"
               >
                 Start over
               </button>
@@ -265,7 +290,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                 type="button"
                 onClick={dismissResumeChip}
                 aria-label="Dismiss resume notice"
-                className="text-sky-200/75 hover:text-white cursor-pointer"
+                className="text-sky-200/75 hover:text-white cursor-pointer w-7 h-7 flex items-center justify-center rounded-lg"
               >
                 ×
               </button>
@@ -273,7 +298,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
           </div>
         )}
 
-        {/* Seek Bar Row */}
+        {/* Seek Bar Row — Thumb-ergonomic 44px touch target on mobile */}
         <div className="flex items-center gap-2 sm:gap-2.5">
           <span
             data-testid="media-current-time"
@@ -284,35 +309,33 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
 
           <div
             ref={seekBarRef}
-            onPointerMove={handleSeekPointerMove}
-            onPointerLeave={() => {
-              setHoverSeek(null);
-              setHoverSeekFrame(null);
-              scrubActiveKeyRef.current = null;
-              if (scrubTimerRef.current) {
-                clearTimeout(scrubTimerRef.current);
-                scrubTimerRef.current = null;
-              }
+            onPointerDown={(e) => {
+              setIsScrubbingTouch(true);
+              handleSeekPointerMove(e);
             }}
-            className="relative flex-1 h-6 flex items-center group"
+            onPointerMove={handleSeekPointerMove}
+            onPointerUp={() => {
+              if (isScrubbingTouch) clearSeekPreview();
+            }}
+            onPointerCancel={clearSeekPreview}
+            onPointerLeave={() => {
+              if (!isScrubbingTouch) clearSeekPreview();
+            }}
+            className="relative flex-1 h-11 sm:h-7 short-landscape:h-8 flex items-center group touch-none"
           >
-            {/* Hover Live Frame + Timestamp Preview Tooltip */}
+            {/* Hover / Scrub Live Frame + Timestamp Preview Tooltip */}
             {hoverSeek && safeDuration > 0 && (
               <div
                 data-testid="seek-hover-tooltip"
-                style={{
-                  left: hoverSeekFrame
-                    ? `clamp(76px, ${hoverSeek.pct}%, calc(100% - 76px))`
-                    : `clamp(24px, ${hoverSeek.pct}%, calc(100% - 24px))`,
-                }}
+                style={{ left: `${clampedTooltipPct}%` }}
                 className={`pointer-events-none absolute -translate-x-1/2 z-40 flex flex-col items-center gap-1 ${
-                  hoverSeekFrame ? 'bottom-full mb-2.5' : '-top-7'
+                  kind === 'video' && hoverSeekFrame ? 'bottom-full mb-1.5' : '-top-7'
                 }`}
               >
                 {kind === 'video' && hoverSeekFrame && (
                   <div
                     data-testid="seek-hover-frame"
-                    className="w-36 aspect-video rounded-lg overflow-hidden bg-black border border-white/20 shadow-2xl"
+                    className="w-32 sm:w-36 aspect-video rounded-lg overflow-hidden bg-black border border-white/20 shadow-2xl"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -329,7 +352,11 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
             )}
 
             {/* Track Base + Multi-Segment Buffered Spans */}
-            <div className="relative w-full h-1.5 rounded-full bg-white/15 overflow-hidden group-hover:h-2 transition-all">
+            <div
+              className={`relative w-full rounded-full bg-white/15 overflow-hidden transition-all ${
+                isScrubbingTouch ? 'h-2.5' : 'h-1.5 group-hover:h-2'
+              }`}
+            >
               {bufferedSegments.map((seg, idx) => (
                 <div
                   key={idx}
@@ -377,13 +404,13 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
             {loopAPct !== null && (
               <span
                 style={{ left: `${loopAPct}%` }}
-                className="pointer-events-none absolute top-0.5 -translate-x-1/2 w-1 h-3 rounded-full bg-amber-300"
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1 h-3 rounded-full bg-amber-300"
               />
             )}
             {loopBPct !== null && (
               <span
                 style={{ left: `${loopBPct}%` }}
-                className="pointer-events-none absolute top-0.5 -translate-x-1/2 w-1 h-3 rounded-full bg-amber-300"
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1 h-3 rounded-full bg-amber-300"
               />
             )}
 
@@ -395,11 +422,15 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               step={0.05}
               value={Math.min(currentTime, safeDuration || 1)}
               onChange={handleSeekChange}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              onTouchEnd={clearSeekPreview}
+              onTouchCancel={clearSeekPreview}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer touch-none"
             />
             <div
-              style={{ left: `calc(${progressPct}% - 6px)` }}
-              className="pointer-events-none absolute w-3 h-3 rounded-full bg-white shadow-md ring-2 ring-blue-500/60 transition-transform group-hover:scale-115"
+              style={{ left: `calc(${progressPct}% - 7px)` }}
+              className={`pointer-events-none absolute w-3.5 h-3.5 sm:w-3 sm:h-3 rounded-full bg-white shadow-md ring-2 ring-blue-500/70 transition-transform ${
+                isScrubbingTouch ? 'scale-125' : 'group-hover:scale-115'
+              }`}
             />
           </div>
 
@@ -415,7 +446,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
             }
             title={showRemaining ? 'Show total duration' : 'Show remaining time'}
             aria-label={showRemaining ? 'Show total duration' : 'Show remaining time'}
-            className="text-[11px] font-mono tabular-nums text-zinc-400 hover:text-zinc-200 min-w-[42px] text-left shrink-0 cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400/70"
+            className="text-[11px] font-mono tabular-nums text-zinc-400 hover:text-zinc-200 min-w-[42px] min-h-[36px] sm:min-h-0 flex items-center justify-start shrink-0 cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-400/70"
           >
             {showRemaining
               ? formatRemainingTime(currentTime, safeDuration)
@@ -423,16 +454,16 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
           </button>
         </div>
 
-        {/* Transport Buttons Row */}
+        {/* Transport Buttons Row — Adaptive Touch Hitboxes across Portrait & Landscape */}
         <div className="flex items-center justify-between gap-1 sm:gap-2">
-          {/* Left: Play/Pause, Frame Step (video desktop), Skip ±10s, Volume */}
+          {/* Left: Play/Pause, Frame Step (desktop/landscape), Skip ±10s, Mute & Volume */}
           <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
             <button
               type="button"
               onClick={togglePlayPause}
               aria-label={isPlaying ? 'Pause media' : 'Play media'}
               title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
-              className="w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-11 h-11 sm:w-9 sm:h-9 short-landscape:w-10 short-landscape:h-10 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white flex items-center justify-center shrink-0 cursor-pointer transition-transform"
             >
               {isPlaying ? (
                 <Pause className="w-4 h-4 fill-white" />
@@ -447,7 +478,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                 onClick={() => stepFrame(-1)}
                 aria-label="Previous frame"
                 title="Previous frame (,)"
-                className="hidden sm:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
+                className="hidden sm:flex short-landscape:hidden md:short-landscape:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
               >
                 <SkipBack className="w-3.5 h-3.5" />
               </button>
@@ -458,7 +489,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               onClick={() => seekBy(-10)}
               aria-label="Rewind 10 seconds"
               title="Rewind 10s (J)"
-              className="relative w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+              className="relative w-10 h-11 sm:w-8 sm:h-8 short-landscape:w-10 short-landscape:h-10 rounded-lg text-zinc-300 hover:text-white active:bg-white/[0.12] hover:bg-white/[0.08] flex items-center justify-center cursor-pointer shrink-0"
             >
               <RotateCcw className="w-4 h-4" />
               <span className="absolute text-[7px] font-bold font-mono leading-none mt-0.5">
@@ -471,7 +502,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               onClick={() => seekBy(10)}
               aria-label="Forward 10 seconds"
               title="Forward 10s (L)"
-              className="relative w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+              className="relative w-10 h-11 sm:w-8 sm:h-8 short-landscape:w-10 short-landscape:h-10 rounded-lg text-zinc-300 hover:text-white active:bg-white/[0.12] hover:bg-white/[0.08] flex items-center justify-center cursor-pointer shrink-0"
             >
               <RotateCw className="w-4 h-4" />
               <span className="absolute text-[7px] font-bold font-mono leading-none mt-0.5">
@@ -485,7 +516,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                 onClick={() => stepFrame(1)}
                 aria-label="Next frame"
                 title="Next frame (.)"
-                className="hidden sm:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
+                className="hidden sm:flex short-landscape:hidden md:short-landscape:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
               >
                 <SkipForward className="w-3.5 h-3.5" />
               </button>
@@ -496,7 +527,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               onClick={toggleMute}
               aria-label={isMuted || volume === 0 ? 'Unmute audio' : 'Mute audio'}
               title="Mute (M)"
-              className="w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+              className="w-10 h-11 sm:w-8 sm:h-8 short-landscape:w-10 short-landscape:h-10 rounded-lg text-zinc-300 hover:text-white active:bg-white/[0.12] hover:bg-white/[0.08] flex items-center justify-center cursor-pointer shrink-0"
             >
               {isMuted || volume === 0 ? (
                 <VolumeX className="w-4 h-4 text-amber-300" />
@@ -513,29 +544,32 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               step={0.05}
               value={isMuted ? 0 : volume}
               onChange={(e) => setVolumeLevel(Number(e.target.value))}
-              className="hidden sm:block w-16 lg:w-20 h-1 accent-blue-500 cursor-pointer"
+              className="hidden md:block short-landscape:hidden w-16 lg:w-20 h-1 accent-blue-500 cursor-pointer"
             />
           </div>
 
-          {/* Right: Speed, Loop, Video Extras (Fit/Snapshot/Captions/Settings/PiP), Download, Fullscreen */}
+          {/* Right: Speed, Adaptive Secondary Controls, Bookmarks, Settings, Fullscreen */}
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 relative">
             <button
               type="button"
               onClick={() => applyPlaybackRate(stepPlaybackRate(playbackRate, 'up'))}
               aria-label={`Playback speed ${playbackRate}x`}
               title="Step playback speed (< / >)"
-              className="px-2 h-8 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[11px] font-mono tabular-nums font-semibold text-zinc-200 cursor-pointer"
+              className="px-2 sm:px-2 min-w-[40px] h-11 sm:h-8 short-landscape:h-10 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] active:bg-white/[0.16] border border-white/[0.08] text-[11px] font-mono tabular-nums font-semibold text-zinc-200 cursor-pointer whitespace-nowrap"
             >
               {playbackRate}×
             </button>
 
+            {/* On narrow portrait video, Loop/Captions/A-B/GIF/Download live inside the Settings bottom sheet to guarantee zero overflow and 44px hitboxes */}
             <button
               type="button"
               onClick={toggleLoop}
               aria-label={isLooping ? 'Disable loop' : 'Enable loop'}
               aria-pressed={isLooping}
               title="Loop current media"
-              className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              className={`${
+                kind === 'audio' ? 'flex w-10 h-11 sm:w-8 sm:h-8' : 'hidden sm:flex w-8 h-8 short-landscape:w-10 short-landscape:h-10'
+              } rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 ${
                 isLooping
                   ? 'bg-blue-600/25 text-blue-300 border border-blue-500/40'
                   : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
@@ -551,13 +585,9 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                 aria-label={autoPlayNext ? 'Disable auto-play next' : 'Enable auto-play next'}
                 aria-pressed={autoPlayNext}
                 title="Auto-play next item when finished"
-                className={`hidden sm:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer ${
-                  autoPlayNext
-                    ? 'bg-blue-600/25 text-blue-300 border border-blue-500/40'
-                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
-                }`}
+                className="hidden sm:flex short-landscape:hidden md:short-landscape:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 text-zinc-300 hover:text-white hover:bg-white/[0.08]"
               >
-                <ListVideo className="w-4 h-4" />
+                <ListVideo className={`w-4 h-4 ${autoPlayNext ? 'text-blue-300' : ''}`} />
               </button>
             )}
 
@@ -568,13 +598,9 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                 aria-label={subtitlesEnabled ? 'Hide captions' : 'Show captions'}
                 aria-pressed={subtitlesEnabled}
                 title="Toggle captions (C)"
-                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-                  subtitlesEnabled
-                    ? 'bg-blue-600/25 text-blue-300 border border-blue-500/40'
-                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
-                }`}
+                className="hidden sm:flex w-8 h-8 short-landscape:w-10 short-landscape:h-10 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 text-zinc-300 hover:text-white hover:bg-white/[0.08]"
               >
-                <Subtitles className="w-4 h-4" />
+                <Subtitles className={`w-4 h-4 ${subtitlesEnabled ? 'text-blue-300' : ''}`} />
               </button>
             )}
 
@@ -590,7 +616,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               aria-label="Bookmarks and clip markers"
               aria-expanded={markersOpen}
               title="Bookmarks & saved A-B clips (B to quick-mark)"
-              className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              className={`relative w-10 h-11 sm:w-8 sm:h-8 short-landscape:w-10 short-landscape:h-10 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                 markersOpen
                   ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40'
                   : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
@@ -598,7 +624,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
             >
               <Bookmark className={`w-4 h-4 ${markers.length > 0 ? 'fill-sky-400/35 text-sky-300' : ''}`} />
               {markers.length > 0 && !markersOpen && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-sky-500 text-[9px] font-mono font-bold text-white flex items-center justify-center">
+                <span className="absolute top-1.5 right-1 sm:-top-0.5 sm:-right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-sky-500 text-[9px] font-mono font-bold text-white flex items-center justify-center">
                   {markers.length > 9 ? '9+' : markers.length}
                 </span>
               )}
@@ -611,7 +637,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                   onClick={handleCycleFitMode}
                   aria-label={`Aspect fit: ${VIDEO_FIT_MODE_LABELS[fitMode]}`}
                   title={`Aspect fit: ${VIDEO_FIT_MODE_LABELS[fitMode]} (A)`}
-                  className={`hidden sm:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer ${
+                  className={`hidden sm:flex short-landscape:w-10 short-landscape:h-10 w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0 ${
                     fitMode !== 'contain'
                       ? 'bg-blue-600/25 text-blue-300 border border-blue-500/40'
                       : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
@@ -646,7 +672,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                         ? 'Mark loop end (B)'
                         : `Looping ${formatMediaDuration(loopA)}–${formatMediaDuration(loopB)} (click to clear)`
                   }
-                  className={`px-1.5 h-8 rounded-lg text-[10px] font-mono font-bold tracking-wide flex items-center justify-center border transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`hidden sm:flex px-1.5 h-8 short-landscape:h-10 rounded-lg text-[10px] font-mono font-bold tracking-wide items-center justify-center border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     loopA !== null && loopB !== null
                       ? 'bg-emerald-600/30 text-emerald-200 border-emerald-500/50'
                       : loopA !== null
@@ -669,7 +695,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                   }}
                   aria-label="Create GIF from clip"
                   title="Extract animated GIF from video clip"
-                  className={`px-1.5 h-8 rounded-lg text-[10px] font-mono font-bold tracking-wide flex items-center justify-center border transition-colors cursor-pointer ${
+                  className={`hidden sm:flex px-1.5 h-8 short-landscape:h-10 rounded-lg text-[10px] font-mono font-bold tracking-wide items-center justify-center border transition-colors cursor-pointer shrink-0 ${
                     gifModalOpen
                       ? 'bg-blue-600/30 text-blue-200 border-blue-500/45'
                       : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.08] text-zinc-200'
@@ -683,7 +709,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                   onClick={handleCaptureSnapshot}
                   aria-label="Capture video frame snapshot"
                   title="Save current frame as PNG"
-                  className="hidden sm:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
+                  className="hidden md:flex short-landscape:hidden w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer shrink-0"
                 >
                   <Camera className="w-4 h-4" />
                 </button>
@@ -694,7 +720,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                     onClick={() => void togglePip()}
                     aria-label="Picture in picture"
                     title="Picture in Picture (P)"
-                    className="hidden sm:flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer"
+                    className="hidden md:flex short-landscape:hidden w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center cursor-pointer shrink-0"
                   >
                     <PictureInPicture2 className="w-4 h-4" />
                   </button>
@@ -710,15 +736,15 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                   aria-label="Video settings"
                   aria-expanded={settingsOpen}
                   title="Video settings (Speed, Fit, A-B Loop, Picture, Captions)"
-                  className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                  className={`relative w-10 h-11 sm:w-8 sm:h-8 short-landscape:w-10 short-landscape:h-10 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                     settingsOpen
                       ? 'bg-blue-600/30 text-blue-200 border border-blue-500/45'
                       : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
                   }`}
                 >
                   <SlidersHorizontal className="w-4 h-4" />
-                  {hasActiveSettingsBadge && !settingsOpen && (
-                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-blue-400" />
+                  {(hasActiveSettingsBadge || (viewportLayout === 'portrait' && isLooping)) && !settingsOpen && (
+                    <span className="absolute top-2 right-1.5 sm:top-1.5 sm:right-1.5 w-1.5 h-1.5 rounded-full bg-blue-400" />
                   )}
                 </button>
               </>
@@ -729,7 +755,11 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               download={item.filename}
               aria-label={`Download ${item.filename}`}
               title="Download media"
-              className="flex w-8 h-8 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center"
+              className={`${
+                kind === 'audio'
+                  ? 'flex w-10 h-11 sm:w-8 sm:h-8'
+                  : 'hidden sm:flex short-landscape:hidden md:short-landscape:flex w-8 h-8'
+              } rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.08] items-center justify-center shrink-0`}
             >
               <Download className="w-4 h-4" />
             </a>
@@ -740,7 +770,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                 onClick={() => void toggleFullscreen()}
                 aria-label={isEffectiveFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                 title={isEffectiveFullscreen ? 'Exit fullscreen (Esc / F)' : 'Fullscreen (F)'}
-                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                className={`w-10 h-11 sm:w-8 sm:h-8 short-landscape:w-10 short-landscape:h-10 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                   isEffectiveFullscreen
                     ? 'bg-white/[0.15] text-white border border-white/[0.2]'
                     : 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
@@ -754,7 +784,7 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               </button>
             )}
 
-            {/* Bookmarks & Saved Clip Markers Popover (video & audio) */}
+            {/* Bookmarks & Saved Clip Markers Popover / Sheet */}
             <MediaMarkersPopover
               isOpen={markersOpen}
               onClose={() => setMarkersOpen(false)}
@@ -772,9 +802,11 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
               onLoadClipLoop={handleLoadClipLoop}
               onOpenClipInGif={kind === 'video' ? handleOpenClipInGif : undefined}
               onDeleteMarker={handleDeleteMarker}
+              viewportLayout={viewportLayout}
+              portalTarget={portalTarget}
             />
 
-            {/* Video Player Settings Popover */}
+            {/* Video Player Settings Popover / Sheet */}
             {kind === 'video' && (
               <VideoPlayerSettingsMenu
                 isOpen={settingsOpen}
@@ -808,6 +840,25 @@ export const LightboxTransportBar: React.FC<LightboxTransportBarProps> = ({
                 onToggleSubtitles={handleToggleSubtitles}
                 onRemoveSubtitle={handleRemoveSubtitle}
                 isFullscreen={isEffectiveFullscreen}
+                viewportLayout={viewportLayout}
+                portalTarget={portalTarget}
+                isLooping={isLooping}
+                onToggleLoop={toggleLoop}
+                volume={volume}
+                isMuted={isMuted}
+                onChangeVolume={setVolumeLevel}
+                onToggleMute={toggleMute}
+                onStepFrame={stepFrame}
+                onCaptureSnapshot={handleCaptureSnapshot}
+                pipSupported={pipSupported}
+                onTogglePip={togglePip}
+                onOpenGifExtractor={() => {
+                  setGifOverrideRange(null);
+                  mediaRef.current?.pause();
+                  setGifModalOpen(true);
+                }}
+                downloadHref={downloadHref}
+                downloadFilename={item.filename}
               />
             )}
           </div>

@@ -47,6 +47,7 @@ export type SettingsSectionId =
   | 'ai-engines'
   | 'export-presets'
   | 'workspace-capture'
+  | 'diagnostics'
   | 'storage-reset';
 
 export type SettingsFilterTab = 'all' | SettingsSectionId;
@@ -167,6 +168,23 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
       'cookie',
       'sessionid',
       'max posts',
+    ],
+  },
+  {
+    id: 'diagnostics',
+    title: 'Crash Reports & Logs',
+    subtitle: 'Client/server crash reports, rotating system logs, stack traces & redacted bundles',
+    keywords: [
+      'crash',
+      'error',
+      'logs',
+      'logging',
+      'diagnostics',
+      'stack trace',
+      'report',
+      'telemetry',
+      'debug',
+      'audit',
     ],
   },
   {

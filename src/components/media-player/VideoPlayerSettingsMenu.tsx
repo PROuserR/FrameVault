@@ -6,13 +6,22 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookmarkPlus,
+  Camera,
+  Download,
+  Film,
   FlipHorizontal2,
-  RotateCcw,
-  Upload,
-  Trash2,
+  PictureInPicture2,
   Repeat,
+  RotateCcw,
+  SkipBack,
+  SkipForward,
+  Trash2,
+  Upload,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { formatMediaDuration } from '@/utils/gallery/folderGalleryLogic';
@@ -21,6 +30,7 @@ import {
   VIDEO_FIT_MODE_LABELS,
   VIDEO_PLAYBACK_RATES,
   hasCustomVideoAdjustments,
+  type PlayerViewportLayout,
   type VideoAdjustments,
   type VideoFitMode,
 } from '@/utils/media/videoPlayerLogic';
@@ -52,6 +62,21 @@ interface VideoPlayerSettingsMenuProps {
   onToggleSubtitles: () => void;
   onRemoveSubtitle: () => void;
   isFullscreen?: boolean;
+  viewportLayout?: PlayerViewportLayout;
+  portalTarget?: HTMLElement | null;
+  isLooping?: boolean;
+  onToggleLoop?: () => void;
+  volume?: number;
+  isMuted?: boolean;
+  onChangeVolume?: (val: number) => void;
+  onToggleMute?: () => void;
+  onStepFrame?: (dir: -1 | 1) => void;
+  onCaptureSnapshot?: () => void;
+  pipSupported?: boolean;
+  onTogglePip?: () => void;
+  onOpenGifExtractor?: () => void;
+  downloadHref?: string;
+  downloadFilename?: string;
 }
 
 const SHORTCUT_ROWS: Array<{ keys: string; label: string }> = [
@@ -94,10 +119,28 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
   onToggleSubtitles,
   onRemoveSubtitle,
   isFullscreen,
+  viewportLayout = 'desktop',
+  portalTarget,
+  isLooping,
+  onToggleLoop,
+  volume,
+  isMuted,
+  onChangeVolume,
+  onToggleMute,
+  onStepFrame,
+  onCaptureSnapshot,
+  pipSupported,
+  onTogglePip,
+  onOpenGifExtractor,
+  downloadHref,
+  downloadFilename,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('playback');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const isSheetMode = viewportLayout !== 'desktop';
+  const isShortLandscape = viewportLayout === 'short-landscape';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -134,24 +177,41 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
     { id: 'keys', label: 'Keys' },
   ];
 
-  return (
+  const rowHeightClass = isSheetMode ? 'min-h-[44px]' : 'h-8';
+
+  const panelBody = (
     <div
       ref={menuRef}
-      role="region"
+      role={isSheetMode ? 'dialog' : 'region'}
+      aria-modal={isSheetMode || undefined}
       aria-label="Video player settings"
       data-testid="video-settings-menu"
+      data-sheet-mode={isSheetMode ? viewportLayout : 'popover'}
       data-lightbox-chrome="true"
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
-      className={`absolute right-0 bottom-full mb-2.5 w-[min(352px,calc(100vw-24px))] max-h-[min(390px,62vh)] flex flex-col rounded-2xl bg-[#111116]/95 border border-white/[0.14] backdrop-blur-xl shadow-2xl overflow-hidden z-50 text-zinc-200 ${
-        isFullscreen ? 'mr-0' : ''
-      }`}
+      className={
+        isShortLandscape
+          ? 'fixed top-2 bottom-2 right-[max(0.5rem,env(safe-area-inset-right))] w-[min(390px,calc(100vw-24px))] max-h-[calc(100dvh-16px)] flex flex-col rounded-2xl bg-[#111116]/96 border border-white/[0.14] backdrop-blur-xl shadow-2xl overflow-hidden z-[10002] text-zinc-200 animate-fadeIn'
+          : isSheetMode
+            ? 'fixed inset-x-0 bottom-0 max-h-[82dvh] flex flex-col rounded-t-3xl bg-[#111116]/98 border-t border-white/[0.15] backdrop-blur-xl shadow-2xl overflow-hidden z-[10002] text-zinc-200 pb-[max(0.5rem,env(safe-area-inset-bottom))] animate-fadeIn'
+            : `absolute right-0 bottom-full mb-2.5 w-[min(356px,calc(100vw-24px))] max-h-[min(420px,64vh)] flex flex-col rounded-2xl bg-[#111116]/95 border border-white/[0.14] backdrop-blur-xl shadow-2xl overflow-hidden z-50 text-zinc-200 ${
+                isFullscreen ? 'mr-0' : ''
+              }`
+      }
     >
+      {/* Mobile Portrait Grab Handle */}
+      {isSheetMode && !isShortLandscape && (
+        <div className="pt-2.5 pb-0.5 flex justify-center shrink-0" aria-hidden="true">
+          <span className="w-10 h-1 rounded-full bg-white/25" />
+        </div>
+      )}
+
       {/* Header Tabs */}
-      <div className="flex items-center justify-between gap-1 border-b border-white/[0.08] px-2 py-1.5 bg-white/[0.02]">
-        <div className="grid grid-cols-4 gap-0.5 flex-1 min-w-0">
+      <div className="flex items-center justify-between gap-1.5 border-b border-white/[0.08] px-2.5 py-2 bg-white/[0.02] shrink-0">
+        <div className="grid grid-cols-4 gap-1 flex-1 min-w-0">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -159,7 +219,9 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center justify-center px-1.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+                className={`flex items-center justify-center px-2 ${
+                  isSheetMode ? 'min-h-[40px]' : 'py-1.5'
+                } rounded-lg text-xs sm:text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
                   active
                     ? 'bg-blue-600/25 text-blue-200 border border-blue-500/35'
                     : 'text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent'
@@ -174,27 +236,145 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
           type="button"
           onClick={onClose}
           aria-label="Close video settings"
-          className="w-7 h-7 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center shrink-0 cursor-pointer"
+          className={`${
+            isSheetMode ? 'w-11 h-11' : 'w-7 h-7'
+          } rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center shrink-0 cursor-pointer`}
         >
-          <X className="w-3.5 h-3.5" />
+          <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
         </button>
       </div>
 
       {/* Body */}
-      <div className="p-3 overflow-y-auto space-y-4">
+      <div className="p-3.5 sm:p-3 overflow-y-auto overscroll-contain space-y-4">
         {activeTab === 'playback' && (
           <>
+            {/* Mobile Quick Tools Grid (surfaces controls hidden on narrow portrait/landscape bars) */}
+            {isSheetMode && (
+              <div className="space-y-2.5 pb-3 border-b border-white/[0.08]">
+                <span className="block text-xs font-semibold text-zinc-300">
+                  Quick Tools
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {onStepFrame && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onStepFrame(-1)}
+                        className="min-h-[44px] px-2 rounded-xl text-xs font-medium border bg-white/[0.04] border-white/[0.08] text-zinc-200 flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <SkipBack className="w-3.5 h-3.5 shrink-0" />
+                        <span>-1 Frame</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onStepFrame(1)}
+                        className="min-h-[44px] px-2 rounded-xl text-xs font-medium border bg-white/[0.04] border-white/[0.08] text-zinc-200 flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <SkipForward className="w-3.5 h-3.5 shrink-0" />
+                        <span>+1 Frame</span>
+                      </button>
+                    </>
+                  )}
+
+                  {onCaptureSnapshot && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCaptureSnapshot();
+                        onClose();
+                      }}
+                      className="min-h-[44px] px-2 rounded-xl text-xs font-medium border bg-white/[0.04] border-white/[0.08] text-zinc-200 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      <span>Snapshot</span>
+                    </button>
+                  )}
+
+                  {onOpenGifExtractor && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenGifExtractor();
+                      }}
+                      className="min-h-[44px] px-2 rounded-xl text-xs font-medium border bg-white/[0.04] border-white/[0.08] text-zinc-200 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Film className="w-3.5 h-3.5 shrink-0" />
+                      <span>Make GIF</span>
+                    </button>
+                  )}
+
+                  {pipSupported && onTogglePip && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onTogglePip();
+                        onClose();
+                      }}
+                      className="min-h-[44px] px-2 rounded-xl text-xs font-medium border bg-white/[0.04] border-white/[0.08] text-zinc-200 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <PictureInPicture2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>PiP</span>
+                    </button>
+                  )}
+
+                  {downloadHref && (
+                    <a
+                      href={downloadHref}
+                      download={downloadFilename}
+                      className={`${
+                        pipSupported ? '' : 'col-span-2'
+                      } min-h-[44px] px-2 rounded-xl text-xs font-medium border bg-white/[0.04] border-white/[0.08] text-zinc-200 flex items-center justify-center gap-1.5 whitespace-nowrap`}
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Save File</span>
+                    </a>
+                  )}
+                </div>
+
+                {typeof volume === 'number' && onChangeVolume && onToggleMute && (
+                  <div className="flex items-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={onToggleMute}
+                      aria-label={isMuted || volume === 0 ? 'Unmute audio' : 'Mute audio'}
+                      className="w-11 h-11 rounded-xl bg-white/[0.05] border border-white/[0.08] text-zinc-200 flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      {isMuted || volume === 0 ? (
+                        <VolumeX className="w-4 h-4 text-amber-300" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      aria-label="Volume slider"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={isMuted ? 0 : volume}
+                      onChange={(e) => onChangeVolume(Number(e.target.value))}
+                      className="flex-1 h-2 accent-blue-500 cursor-pointer"
+                    />
+                    <span className="text-xs font-mono tabular-nums text-zinc-400 min-w-[36px] text-right">
+                      {isMuted ? '0%' : `${Math.round(volume * 100)}%`}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Speed Grid */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                <span className="text-xs font-semibold text-zinc-300">
                   Speed
                 </span>
-                <span className="text-[11px] font-mono tabular-nums text-blue-300">
+                <span className="text-xs font-mono tabular-nums text-blue-300">
                   {playbackRate}×
                 </span>
               </div>
-              <div className="grid grid-cols-5 gap-1">
+              <div className="grid grid-cols-5 gap-1.5">
                 {VIDEO_PLAYBACK_RATES.map((rate) => {
                   const selected = Math.abs(playbackRate - rate) < 0.01;
                   return (
@@ -203,7 +383,9 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                       type="button"
                       onClick={() => onChangePlaybackRate(rate)}
                       aria-pressed={selected}
-                      className={`h-7 rounded-lg text-[11px] font-mono tabular-nums font-medium border transition-colors cursor-pointer ${
+                      className={`${
+                        isSheetMode ? 'min-h-[44px]' : 'h-7'
+                      } rounded-lg text-xs sm:text-[11px] font-mono tabular-nums font-medium border transition-colors cursor-pointer ${
                         selected
                           ? 'bg-blue-600 border-blue-400 text-white'
                           : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.1]'
@@ -218,10 +400,10 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
 
             {/* Aspect Fit Mode */}
             <div className="space-y-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+              <span className="block text-xs font-semibold text-zinc-300">
                 Frame Fit
               </span>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-3 gap-1.5">
                 {VIDEO_FIT_MODES.map((mode) => {
                   const selected = fitMode === mode;
                   return (
@@ -230,7 +412,7 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                       type="button"
                       onClick={() => onChangeFitMode(mode)}
                       aria-pressed={selected}
-                      className={`h-8 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                      className={`${rowHeightClass} rounded-lg text-xs sm:text-[11px] font-medium border transition-colors cursor-pointer ${
                         selected
                           ? 'bg-blue-600/25 border-blue-500/45 text-blue-200'
                           : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.1]'
@@ -246,8 +428,8 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
             {/* A-B Loop */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <Repeat className="w-3 h-3" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
+                  <Repeat className="w-3.5 h-3.5" />
                   A-B Loop
                 </span>
                 {(loopA !== null || loopB !== null) && (
@@ -257,11 +439,11 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                   </span>
                 )}
               </div>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={onSetLoopA}
-                  className={`h-8 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                  className={`${rowHeightClass} rounded-lg text-xs sm:text-[11px] font-medium border transition-colors cursor-pointer ${
                     loopA !== null
                       ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
                       : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.1]'
@@ -272,7 +454,7 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                 <button
                   type="button"
                   onClick={onSetLoopB}
-                  className={`h-8 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                  className={`${rowHeightClass} rounded-lg text-xs sm:text-[11px] font-medium border transition-colors cursor-pointer ${
                     loopB !== null
                       ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
                       : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.1]'
@@ -284,7 +466,7 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                   type="button"
                   onClick={onClearLoopAB}
                   disabled={loopA === null && loopB === null}
-                  className="h-8 rounded-lg text-[11px] font-medium border border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className={`${rowHeightClass} rounded-lg text-xs sm:text-[11px] font-medium border border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer`}
                 >
                   Clear
                 </button>
@@ -293,7 +475,9 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                 <button
                   type="button"
                   onClick={onSaveLoopAsMarker}
-                  className="w-full h-7 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                  className={`w-full ${
+                    isSheetMode ? 'min-h-[44px]' : 'h-7'
+                  } rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 text-xs sm:text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer`}
                 >
                   <BookmarkPlus className="w-3.5 h-3.5" />
                   <span>Save A-B Range as Clip Marker</span>
@@ -301,25 +485,49 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
               )}
             </div>
 
-            {/* Auto-play Next */}
-            {hasMultipleItems && (
-              <div className="flex items-center justify-between pt-2 border-t border-white/[0.08]">
-                <span className="text-xs text-zinc-300">Auto-play next item</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autoPlayNext}
-                  onClick={onToggleAutoPlayNext}
-                  className={`relative w-10 h-5 rounded-full transition-colors cursor-pointer ${
-                    autoPlayNext ? 'bg-blue-600' : 'bg-white/15'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
-                      autoPlayNext ? 'left-[22px]' : 'left-0.5'
-                    }`}
-                  />
-                </button>
+            {/* Playback Toggles (Loop + Auto-play Next) */}
+            {(onToggleLoop || hasMultipleItems) && (
+              <div className="pt-2 border-t border-white/[0.08] space-y-1">
+                {onToggleLoop && isSheetMode && (
+                  <div className="flex items-center justify-between min-h-[44px]">
+                    <span className="text-xs text-zinc-300">Loop current video</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(isLooping)}
+                      onClick={onToggleLoop}
+                      className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer ${
+                        isLooping ? 'bg-blue-600' : 'bg-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                          isLooping ? 'left-[24px]' : 'left-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
+                {hasMultipleItems && (
+                  <div className="flex items-center justify-between min-h-[44px]">
+                    <span className="text-xs text-zinc-300">Auto-play next item</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoPlayNext}
+                      onClick={onToggleAutoPlayNext}
+                      className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer ${
+                        autoPlayNext ? 'bg-blue-600' : 'bg-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                          autoPlayNext ? 'left-[24px]' : 'left-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -328,8 +536,8 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
         {activeTab === 'picture' && (
           <div className="space-y-3">
             {/* Brightness */}
-            <label className="block space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
+            <label className="block space-y-1.5">
+              <div className="flex items-center justify-between text-xs sm:text-[11px]">
                 <span className="text-zinc-300 font-medium">Brightness</span>
                 <span className="font-mono tabular-nums text-zinc-400">
                   {Math.round(adjustments.brightness * 100)}%
@@ -345,13 +553,13 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                 onChange={(e) =>
                   onChangeAdjustments({ ...adjustments, brightness: Number(e.target.value) })
                 }
-                className="w-full h-1.5 accent-blue-500 cursor-pointer"
+                className="w-full h-2 accent-blue-500 cursor-pointer"
               />
             </label>
 
             {/* Contrast */}
-            <label className="block space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
+            <label className="block space-y-1.5">
+              <div className="flex items-center justify-between text-xs sm:text-[11px]">
                 <span className="text-zinc-300 font-medium">Contrast</span>
                 <span className="font-mono tabular-nums text-zinc-400">
                   {Math.round(adjustments.contrast * 100)}%
@@ -367,13 +575,13 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                 onChange={(e) =>
                   onChangeAdjustments({ ...adjustments, contrast: Number(e.target.value) })
                 }
-                className="w-full h-1.5 accent-blue-500 cursor-pointer"
+                className="w-full h-2 accent-blue-500 cursor-pointer"
               />
             </label>
 
             {/* Saturation */}
-            <label className="block space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
+            <label className="block space-y-1.5">
+              <div className="flex items-center justify-between text-xs sm:text-[11px]">
                 <span className="text-zinc-300 font-medium">Saturation</span>
                 <span className="font-mono tabular-nums text-zinc-400">
                   {Math.round(adjustments.saturation * 100)}%
@@ -389,7 +597,7 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                 onChange={(e) =>
                   onChangeAdjustments({ ...adjustments, saturation: Number(e.target.value) })
                 }
-                className="w-full h-1.5 accent-blue-500 cursor-pointer"
+                className="w-full h-2 accent-blue-500 cursor-pointer"
               />
             </label>
 
@@ -400,7 +608,7 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                   onChangeAdjustments({ ...adjustments, flipH: !adjustments.flipH })
                 }
                 aria-pressed={adjustments.flipH}
-                className={`flex-1 h-8 rounded-lg text-xs font-medium border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                className={`flex-1 ${rowHeightClass} rounded-lg text-xs font-medium border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   adjustments.flipH
                     ? 'bg-blue-600/25 border-blue-500/45 text-blue-200'
                     : 'bg-white/[0.04] border-white/[0.08] text-zinc-300 hover:bg-white/[0.1]'
@@ -413,7 +621,7 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                 type="button"
                 onClick={onResetAdjustments}
                 disabled={!isAdjusted}
-                className="flex-1 h-8 rounded-lg text-xs font-medium border border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 cursor-pointer"
+                className={`flex-1 ${rowHeightClass} rounded-lg text-xs font-medium border border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5 cursor-pointer`}
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset</span>
@@ -442,7 +650,9 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="w-full h-9 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/35 text-blue-200 text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className={`w-full ${
+                isSheetMode ? 'min-h-[44px]' : 'h-9'
+              } rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/35 text-blue-200 text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer`}
             >
               <Upload className="w-3.5 h-3.5" />
               <span>{subtitleName ? 'Replace Subtitle (.vtt / .srt)' : 'Load Subtitle (.vtt / .srt)'}</span>
@@ -458,32 +668,34 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
                     type="button"
                     onClick={onRemoveSubtitle}
                     aria-label="Remove subtitle track"
-                    className="w-7 h-7 rounded-lg text-zinc-400 hover:text-red-300 hover:bg-red-500/10 flex items-center justify-center shrink-0 cursor-pointer"
+                    className={`${
+                      isSheetMode ? 'w-10 h-10' : 'w-7 h-7'
+                    } rounded-lg text-zinc-400 hover:text-red-300 hover:bg-red-500/10 flex items-center justify-center shrink-0 cursor-pointer`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-zinc-400">Display captions</span>
+                  <span className="text-xs text-zinc-400">Display captions</span>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={subtitlesEnabled}
                     onClick={onToggleSubtitles}
-                    className={`relative w-10 h-5 rounded-full transition-colors cursor-pointer ${
+                    className={`relative w-11 h-6 rounded-full transition-colors cursor-pointer ${
                       subtitlesEnabled ? 'bg-blue-600' : 'bg-white/15'
                     }`}
                   >
                     <span
-                      className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
-                        subtitlesEnabled ? 'left-[22px]' : 'left-0.5'
+                      className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                        subtitlesEnabled ? 'left-[24px]' : 'left-1'
                       }`}
                     />
                   </button>
                 </div>
               </div>
             ) : (
-              <p className="text-[11px] text-zinc-400 leading-relaxed">
+              <p className="text-xs sm:text-[11px] text-zinc-400 leading-relaxed">
                 Load any local <span className="font-mono text-zinc-300">.vtt</span> or{' '}
                 <span className="font-mono text-zinc-300">.srt</span> subtitle file. SRT files are
                 converted automatically in your browser.
@@ -493,7 +705,23 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
         )}
 
         {activeTab === 'keys' && (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
+            {isSheetMode && (
+              <div className="mb-2 pb-2 border-b border-white/[0.08] space-y-1 text-xs text-zinc-300">
+                <div className="flex items-center justify-between py-0.5">
+                  <span>Seek -10s / +10s</span>
+                  <span className="font-mono text-[11px] text-zinc-400">Double-tap L / R</span>
+                </div>
+                <div className="flex items-center justify-between py-0.5">
+                  <span>Show / Hide UI</span>
+                  <span className="font-mono text-[11px] text-zinc-400">Single tap stage</span>
+                </div>
+                <div className="flex items-center justify-between py-0.5">
+                  <span>Play / Pause</span>
+                  <span className="font-mono text-[11px] text-zinc-400">Double-tap center</span>
+                </div>
+              </div>
+            )}
             {SHORTCUT_ROWS.map((row) => (
               <div
                 key={row.keys}
@@ -510,4 +738,26 @@ export const VideoPlayerSettingsMenu: React.FC<VideoPlayerSettingsMenuProps> = (
       </div>
     </div>
   );
+
+  if (isSheetMode && typeof document !== 'undefined') {
+    const target = portalTarget || document.body;
+    return createPortal(
+      <>
+        <div
+          aria-hidden="true"
+          data-lightbox-chrome="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[10001] bg-black/55 backdrop-blur-[2px]"
+        />
+        {panelBody}
+      </>,
+      target
+    );
+  }
+
+  return panelBody;
 };

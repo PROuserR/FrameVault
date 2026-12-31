@@ -707,7 +707,7 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
                 onPointerCancel={handleTimelinePointerUp}
                 role="presentation"
                 title="Drag handles to trim or click anywhere to scrub playhead"
-                className="relative h-10 rounded-lg bg-[#EEEEEC] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] overflow-visible cursor-pointer select-none touch-none"
+                className="relative h-12 sm:h-10 rounded-lg bg-[#EEEEEC] dark:bg-[#09090B] border border-[#E2E2DF] dark:border-white/[0.08] overflow-visible cursor-pointer select-none touch-none"
               >
                 {/* Active Selected Clip Region */}
                 <div
@@ -718,7 +718,7 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
                   className="absolute inset-y-0 bg-blue-600/20 dark:bg-blue-500/25 border-y border-blue-600/60 dark:border-blue-400/60 pointer-events-none"
                 />
 
-                {/* Draggable Start Trim Handle */}
+                {/* Draggable Start Trim Handle (44px touch hitbox wrapping crisp handle blade) */}
                 <button
                   type="button"
                   data-trim-handle="start"
@@ -729,12 +729,14 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
                     setDraggingHandle('start');
                   }}
                   style={{ left: `${startPct}%` }}
-                  className="absolute -top-1 -bottom-1 -translate-x-1/2 w-3.5 rounded-sm bg-blue-600 hover:bg-blue-500 border border-white/80 shadow cursor-ew-resize flex items-center justify-center z-10 touch-none"
+                  className="absolute -top-1.5 -bottom-1.5 -translate-x-1/2 w-11 sm:w-6 cursor-ew-resize flex items-center justify-center z-10 touch-none group"
                 >
-                  <span className="w-0.5 h-3.5 rounded-full bg-white/90" />
+                  <span className="w-3.5 h-full rounded-sm bg-blue-600 group-hover:bg-blue-500 border border-white/80 shadow flex items-center justify-center">
+                    <span className="w-0.5 h-4 rounded-full bg-white/90" />
+                  </span>
                 </button>
 
-                {/* Draggable End Trim Handle */}
+                {/* Draggable End Trim Handle (44px touch hitbox wrapping crisp handle blade) */}
                 <button
                   type="button"
                   data-trim-handle="end"
@@ -745,9 +747,11 @@ export const VideoClipExtractorPanel: React.FC<VideoClipExtractorPanelProps> = (
                     setDraggingHandle('end');
                   }}
                   style={{ left: `${endPct}%` }}
-                  className="absolute -top-1 -bottom-1 -translate-x-1/2 w-3.5 rounded-sm bg-blue-600 hover:bg-blue-500 border border-white/80 shadow cursor-ew-resize flex items-center justify-center z-10 touch-none"
+                  className="absolute -top-1.5 -bottom-1.5 -translate-x-1/2 w-11 sm:w-6 cursor-ew-resize flex items-center justify-center z-10 touch-none group"
                 >
-                  <span className="w-0.5 h-3.5 rounded-full bg-white/90" />
+                  <span className="w-3.5 h-full rounded-sm bg-blue-600 group-hover:bg-blue-500 border border-white/80 shadow flex items-center justify-center">
+                    <span className="w-0.5 h-4 rounded-full bg-white/90" />
+                  </span>
                 </button>
 
                 {/* Playhead Needle */}

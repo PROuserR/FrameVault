@@ -643,7 +643,11 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
       }
     }
 
-    if (isLightboxTapGesture(startTap, { x: e.clientX, y: e.clientY, timeMs: endTime })) {
+    const targetEl = e.target as HTMLElement | null;
+    const insideMediaGestureSurface =
+      isMediaPlayback && Boolean(targetEl?.closest('[data-media-gesture-surface="true"]'));
+
+    if (!insideMediaGestureSurface && isLightboxTapGesture(startTap, { x: e.clientX, y: e.clientY, timeMs: endTime })) {
       if (tapToggleTimerRef.current) {
         clearTimeout(tapToggleTimerRef.current);
       }
@@ -1091,11 +1095,11 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           }}
           className="fixed inset-0 z-50 backdrop-blur-md flex flex-col text-[#F4F4F6] select-none overflow-hidden"
         >
-          {/* Top Bar (Mobile-safe: dedicated left Back button & compact right controls so exit is NEVER clipped!) */}
+          {/* Top Bar (Mobile-safe: dedicated left Back button, horizontal safe-area insets, & compact short-landscape chrome) */}
           <header
             data-lightbox-chrome="true"
             aria-hidden={isUiHidden}
-            className={`absolute top-0 inset-x-0 z-20 min-h-14 pt-[env(safe-area-inset-top)] px-2.5 sm:px-6 border-b border-white/[0.08] flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-[#0D0D10]/90 backdrop-blur-md transition-[opacity,transform] duration-200 ${
+            className={`absolute top-0 inset-x-0 z-20 min-h-14 short-landscape:min-h-11 pt-[env(safe-area-inset-top)] pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:px-6 border-b border-white/[0.08] flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-[#0D0D10]/90 backdrop-blur-md transition-[opacity,transform] duration-200 ${
               isUiHidden
                 ? 'opacity-0 -translate-y-2 pointer-events-none'
                 : 'opacity-100 translate-y-0'
@@ -1337,11 +1341,11 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                   ? 'p-0'
                   : isMediaPlayback
                     ? items.length > 1
-                      ? 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-[calc(7.75rem+env(safe-area-inset-bottom))] sm:pb-24'
-                      : 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:pb-6'
+                      ? 'pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-6 pt-14 sm:pt-[4.25rem] short-landscape:pt-12 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:pb-24 short-landscape:pb-[max(0.5rem,env(safe-area-inset-bottom))]'
+                      : 'pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-6 pt-14 sm:pt-[4.25rem] short-landscape:pt-12 pb-[calc(4.25rem+env(safe-area-inset-bottom))] sm:pb-6 short-landscape:pb-[max(0.5rem,env(safe-area-inset-bottom))]'
                     : items.length > 1
-                      ? 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-36 sm:pb-[9.5rem]'
-                      : 'px-2 sm:px-6 pt-16 sm:pt-[4.5rem] pb-20'
+                      ? 'pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-6 pt-16 sm:pt-[4.5rem] pb-36 sm:pb-[9.5rem]'
+                      : 'pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-6 pt-16 sm:pt-[4.5rem] pb-20'
               } ${
                 !isMediaPlayback && zoom > 1.01
                   ? isDragging
@@ -1693,12 +1697,14 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
             )}
           </AnimatePresence>
 
-          {/* Desktop Bottom Thumbnail Filmstrip */}
+          {/* Desktop Bottom Thumbnail Filmstrip (hidden on short-landscape media playback so video fills viewport) */}
           {items.length > 1 && (
             <div
               data-lightbox-chrome="true"
               aria-hidden={isUiHidden}
-              className={`hidden sm:flex absolute bottom-0 inset-x-0 z-20 h-20 px-4 border-t border-white/[0.08] bg-[#0D0D10]/95 backdrop-blur-md items-center gap-2 overflow-x-auto shrink-0 transition-[opacity,transform] duration-200 ${
+              className={`hidden sm:flex ${
+                isMediaPlayback ? 'short-landscape:hidden' : ''
+              } absolute bottom-0 inset-x-0 z-20 h-20 px-4 border-t border-white/[0.08] bg-[#0D0D10]/95 backdrop-blur-md items-center gap-2 overflow-x-auto shrink-0 transition-[opacity,transform] duration-200 ${
                 isUiHidden
                   ? 'opacity-0 translate-y-2 pointer-events-none'
                   : 'opacity-100 translate-y-0'

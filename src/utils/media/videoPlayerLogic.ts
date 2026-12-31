@@ -205,3 +205,72 @@ export function buildSnapshotFilename(originalFilename: string, currentTimeSec: 
   const stamp = h > 0 ? `${h}h${String(m).padStart(2, '0')}m${String(s).padStart(2, '0')}s` : `${m}m${String(s).padStart(2, '0')}s`;
   return `${base}_frame_${stamp}.png`;
 }
+
+export type PlayerViewportLayout = 'portrait' | 'short-landscape' | 'desktop';
+
+/**
+ * Classifies the player viewport layout using both width and height so mobile phones
+ * in landscape (e.g. 844x390 or 667x375) receive compact landscape chrome instead of
+ * overflowing vertically on desktop-height breakpoints.
+ */
+export function classifyPlayerViewportLayout(
+  width: number,
+  height: number
+): PlayerViewportLayout {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return 'desktop';
+  }
+  if (width > height && height <= 540) {
+    return 'short-landscape';
+  }
+  if (width < 640) {
+    return 'portrait';
+  }
+  return 'desktop';
+}
+
+export type VideoTapZoneAction = 'rewind' | 'toggle' | 'forward';
+
+/**
+ * Divides the video stage horizontally into left rewind (-10s), center toggle, and
+ * right forward (+10s) tap zones using normalized `[0, 1]` X coordinates.
+ */
+export function classifyVideoTapZone(normalizedX: number): VideoTapZoneAction {
+  if (!Number.isFinite(normalizedX)) return 'toggle';
+  const clamped = Math.max(0, Math.min(1, normalizedX));
+  if (clamped < 0.34) return 'rewind';
+  if (clamped > 0.66) return 'forward';
+  return 'toggle';
+}
+
+/** Evaluates whether two taps qualify as a native mobile double-tap gesture on the same zone. */
+export function isConsecutiveTap(
+  prev: { x: number; y: number; timeMs: number; action: VideoTapZoneAction } | null,
+  next: { x: number; y: number; timeMs: number; action: VideoTapZoneAction },
+  maxIntervalMs = 300,
+  maxDistancePx = 56
+): boolean {
+  if (!prev) return false;
+  if (prev.action !== next.action) return false;
+  const dt = next.timeMs - prev.timeMs;
+  if (dt < 0 || dt > maxIntervalMs) return false;
+  return Math.hypot(next.x - prev.x, next.y - prev.y) <= maxDistancePx;
+}
+
+/**
+ * Clamps horizontal seek-preview tooltip percent safely inside container edges on narrow screens.
+ */
+export function clampSeekPreviewPercent(
+  pct: number,
+  containerWidthPx: number,
+  hasThumbnailFrame: boolean
+): number {
+  const safePct = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+  if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) {
+    return safePct;
+  }
+  const halfBadgePx = hasThumbnailFrame ? Math.min(76, containerWidthPx * 0.42) : 24;
+  const minPct = Math.min(48, (halfBadgePx / containerWidthPx) * 100);
+  return Math.max(minPct, Math.min(100 - minPct, safePct));
+}
+

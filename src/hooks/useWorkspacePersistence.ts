@@ -171,7 +171,7 @@ export function useWorkspacePersistence({
   );
 
   const handleOpenSettingsSection = useCallback(
-    (sectionId: 'settings-section-account' | 'settings-section-backup') => {
+    (sectionId: 'settings-section-account' | 'settings-section-backup' | 'settings-section-diagnostics') => {
       setRequestedSettingsSection({ id: sectionId, nonce: Date.now() });
       handleSelectTab('settings');
       let attempts = 0;

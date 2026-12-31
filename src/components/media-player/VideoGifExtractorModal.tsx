@@ -424,11 +424,11 @@ export const VideoGifExtractorModal: React.FC<VideoGifExtractorModalProps> = ({
       onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-[10010] flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5 sm:p-4 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
     >
-      <div className="w-[min(440px,calc(100vw-24px))] max-h-[88vh] flex flex-col rounded-2xl bg-[#111116] border border-white/[0.14] shadow-2xl overflow-hidden text-zinc-200">
+      <div className="w-[min(460px,calc(100vw-20px))] short-landscape:w-[min(640px,calc(100vw-24px))] max-h-[92dvh] flex flex-col rounded-2xl bg-[#111116] border border-white/[0.14] shadow-2xl overflow-hidden text-zinc-200">
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.08] bg-white/[0.02]">
+        <div className="flex items-center justify-between gap-2 px-4 py-2.5 sm:py-3 border-b border-white/[0.08] bg-white/[0.02] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Film className="w-4 h-4 text-blue-400 shrink-0" />
             <div className="min-w-0">
@@ -440,14 +440,14 @@ export const VideoGifExtractorModal: React.FC<VideoGifExtractorModalProps> = ({
             type="button"
             onClick={isExporting ? handleCancel : onClose}
             aria-label="Close GIF extractor"
-            className="w-8 h-8 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center shrink-0 cursor-pointer"
+            className="w-10 h-10 sm:w-8 sm:h-8 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-4 overflow-y-auto space-y-4">
+        <div className="p-3.5 sm:p-4 overflow-y-auto overscroll-contain space-y-3.5 sm:space-y-4">
           {result ? (
             /* Result Preview State */
             <div className="space-y-3" data-testid="gif-export-result">
@@ -710,7 +710,7 @@ export const VideoGifExtractorModal: React.FC<VideoGifExtractorModalProps> = ({
                   <button
                     type="button"
                     onClick={handleCancel}
-                    className="flex-1 h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-white text-xs font-semibold cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-white text-xs font-semibold cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -720,7 +720,7 @@ export const VideoGifExtractorModal: React.FC<VideoGifExtractorModalProps> = ({
                     data-testid="gif-export-generate-btn"
                     onClick={() => void handleExtractGif()}
                     disabled={safeDuration <= 0}
-                    className="flex-1 h-10 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    className="flex-1 min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <Film className="w-4 h-4" />
                     <span>Create GIF</span>

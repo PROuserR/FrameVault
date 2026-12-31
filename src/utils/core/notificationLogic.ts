@@ -58,7 +58,14 @@ export function inferNotificationVariant(message: string): NotificationVariant {
   if (!lower) return 'info';
 
   if (
-    /\b(failed|error|rejected|could not|unable to|exception|crash|denied)\b/.test(lower)
+    /\b(failed|error|rejected|could not|unable to|exception|denied)\b/.test(lower)
+  ) {
+    return 'error';
+  }
+
+  if (
+    /\bcrash\b/.test(lower) &&
+    !/\b(marked|cleared|exported|recorded|copied|verification|crash report)\b/.test(lower)
   ) {
     return 'error';
   }
@@ -72,7 +79,7 @@ export function inferNotificationVariant(message: string): NotificationVariant {
   }
 
   if (
-    /\b(loaded|saved|downloaded|exported|copied|staged|resolved|completed|verified|cleared|applied|generated|extracted|finished)\b/.test(
+    /\b(loaded|saved|downloaded|exported|copied|staged|resolved|completed|verified|cleared|applied|generated|extracted|finished|recorded|acknowledged)\b/.test(
       lower
     )
   ) {

@@ -236,6 +236,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
+      {
+        id: 'action-open-diagnostics',
+        label: 'Open Crash Reports & System Logs',
+        detail: 'Inspect client/server crash reports, live event logs & export redacted diagnostics',
+        category: 'Quick Actions' as const,
+        icon: Settings,
+        run: () => {
+          onSelectTab('settings');
+          onClose();
+          window.setTimeout(() => {
+            document.getElementById('settings-section-diagnostics')?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'start',
+            });
+          }, 120);
+        },
+      },
       ...(onOpenSetupWizard
         ? [
             {

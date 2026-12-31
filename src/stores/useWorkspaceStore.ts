@@ -55,7 +55,7 @@ export interface SeededChatPromptPayload {
 }
 
 export interface RequestedSettingsSectionPayload {
-  id: 'settings-section-account' | 'settings-section-backup';
+  id: 'settings-section-account' | 'settings-section-backup' | 'settings-section-diagnostics';
   nonce: number;
 }
 

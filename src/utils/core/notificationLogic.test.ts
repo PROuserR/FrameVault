@@ -14,6 +14,10 @@ test('inferNotificationVariant classifies success, warning, error, and info mess
   assert.equal(inferNotificationVariant('ZIP archive download cancelled.'), 'warning');
   assert.equal(inferNotificationVariant('Could not open folder picker: Permission denied.'), 'error');
   assert.equal(inferNotificationVariant('Batch download failed: HTTP 500'), 'error');
+  assert.equal(inferNotificationVariant('Application crash detected in gallery studio'), 'error');
+  assert.equal(inferNotificationVariant('Crash report marked acknowledged.'), 'success');
+  assert.equal(inferNotificationVariant('Recorded diagnostic verification crash and log event.'), 'success');
+  assert.equal(inferNotificationVariant('Cleared 3 crash reports.'), 'success');
   assert.equal(inferNotificationVariant('Scanning directory metadata...'), 'info');
 });
 
