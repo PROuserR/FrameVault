@@ -6,7 +6,6 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   ChevronDown,
   Download,
@@ -216,7 +215,6 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
             ] as const
           ).map(({ id, label, icon: Icon }) => {
             const active = browseMode === id;
-            const pillId = `folder-browse-mode-${ariaLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
             return (
               <button
                 key={id}
@@ -230,10 +228,9 @@ export const FolderBreadcrumbBar: React.FC<FolderBreadcrumbBarProps> = ({
                 }`}
               >
                 {active && (
-                  <motion.span
-                    layoutId={pillId}
-                    transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.8 }}
-                    className="absolute inset-0 rounded-md bg-white dark:bg-[#1E1E26] shadow-xs pointer-events-none"
+                  <span
+                    aria-hidden="true"
+                    className="fv-pop-in absolute inset-0 rounded-md bg-white dark:bg-[#1E1E26] shadow-xs pointer-events-none"
                   />
                 )}
                 <Icon className="relative z-10 w-3.5 h-3.5" />
@@ -274,8 +271,6 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
   onExpandAll,
   onCollapseAll,
 }) => {
-  const treePillId = `folder-tree-active-${ariaLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-
   const renderNode = (node: FolderTreeNode): React.ReactNode => {
     const hasChildren = node.children.length > 0;
     const isExpanded = expandedPaths.has(node.path);
@@ -293,10 +288,9 @@ export const FolderTreeSidebar: React.FC<FolderTreeSidebarProps> = ({
           style={{ paddingLeft: `${6 + indentPx}px` }}
         >
           {isActive && (
-            <motion.span
-              layoutId={treePillId}
-              transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
-              className="absolute inset-0 rounded-lg bg-blue-50 dark:bg-blue-950/45 pointer-events-none"
+            <span
+              aria-hidden="true"
+              className="fv-pop-in absolute inset-0 rounded-lg bg-blue-50 dark:bg-blue-950/45 pointer-events-none"
             />
           )}
           {hasChildren ? (

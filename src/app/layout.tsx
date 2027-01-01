@@ -17,14 +17,14 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 
 const bricolageGrotesque = Bricolage_Grotesque({
   subsets: ['latin'],
-  weight: ['500', '600', '700', '800'],
+  weight: ['600', '700'],
   variable: '--font-bricolage',
   display: 'swap',
 });
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ['latin'],
-  weight: ['400', '500', '600'],
+  weight: ['400', '500'],
   variable: '--font-jetbrains',
   display: 'swap',
 });

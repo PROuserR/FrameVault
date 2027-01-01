@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   X,
   Download,
@@ -176,7 +176,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
   return (
     <AnimatePresence>
       {image && (
-        <motion.div
+        <m.div
           key="capture-lightbox-backdrop"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -185,7 +185,7 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-zinc-950/85 backdrop-blur-md"
           onClick={onClose}
         >
-          <motion.div
+          <m.div
             key="capture-lightbox-dialog"
             role="dialog"
             aria-modal="true"
@@ -590,8 +590,8 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
             </div>
           </div>
         </div>
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

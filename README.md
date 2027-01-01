@@ -194,8 +194,8 @@ Every package is chosen for **local-first speed**, **minimal complexity**, and *
 ## 🚀 Quick Start
 
 ### 📋 Prerequisites
-- **Node.js 20+** (22+ recommended) & **npm 10+**
-- *(Optional)* **Python 3.10+** (`npm run setup:python`) for offline Face & ID clustering
+- **Bun 1.2+** & **Node.js 22+** *(Node `22+` supplies `node:sqlite`, `sharp`, and Playwright runtime APIs)*
+- *(Optional)* **Python 3.10+** (`bun run setup:python`) for offline Face & ID clustering
 - *(Optional)* **ComfyUI**, **SD WebUI / Forge**, **Ollama**, or **`llama.cpp`** for local AI
 
 ### 🔑 1. Environment Variables *(Optional)*
@@ -210,12 +210,12 @@ Copy `.env.example` to `.env`:
 
 ### 💻 2. Install, Test & Launch
 ```bash
-npm install       # Install dependencies
-npm run dev       # Start FrameVault on http://localhost:3000
-npm test          # Run unit test suite (node:test via tsx)
-npm run lint      # Strict TypeScript check (tsc --noEmit)
-npm run build     # Build production bundles
-npm start         # Run production server
+bun install       # Install dependencies (matches bun.lock)
+bun run dev       # Start FrameVault on http://localhost:3000
+bun run test      # Run unit test suite (node:test via tsx)
+bun run lint      # Strict TypeScript check (tsc --noEmit)
+bun run build     # Cross-platform production build
+bun run start     # Run production server
 ```
 
 ---

@@ -6,7 +6,6 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
 import {
   Search,
   Loader2,
@@ -29,13 +28,38 @@ import {
   Plus,
   Upload,
 } from 'lucide-react';
-import { HERO_ARTISTIC_ATRIUM } from '@/utils/gallery/artisticGalleryAssets';
-import { SAMPLE_PRESETS, NESTED_HUB_PRESET } from '@/utils/scraper/samplePages';
-import {
-  OPEN_TAB_HARVESTER_SCRIPT,
-  INSTAGRAM_PROFILE_HARVESTER_SCRIPT,
-} from '@/utils/scraper/harvesterScripts';
 import { parseLinkListInput } from '@/utils/scraper/linkQueueLogic';
+
+interface SamplePresetMeta {
+  id: string;
+  name: string;
+  category: string;
+  imageCount: number;
+}
+
+const SAMPLE_PRESET_META: SamplePresetMeta[] = [
+  {
+    id: 'nature_wildlife',
+    name: 'National Parks & Wildlife Photo Gallery',
+    category: 'Nature & Landscape',
+    imageCount: 8,
+  },
+  {
+    id: 'architectural_showcase',
+    name: 'Metropolitan Architecture & Modern Spaces',
+    category: 'Architecture',
+    imageCount: 6,
+  },
+  {
+    id: 'ecommerce_store',
+    name: 'Artisan Hardware & Scandinavian Goods',
+    category: 'E-Commerce / Shopify',
+    imageCount: 6,
+  },
+];
+
+const NESTED_HUB_DESCRIPTION =
+  'Parent hub page linking to 3 independent child galleries, each with its own thumbnails linking to full-res master subpages.';
 import type { WorkspaceTabId } from '@/components/layout/Header';
 import {
   SQLITE_KV_KEYS,
@@ -352,14 +376,18 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
     }
   };
 
-  const handleSelectPreset = (presetUrl: string, presetHtml?: string) => {
-    setUrl(presetUrl);
+  const handleSelectSamplePreset = async (presetId: string) => {
+    const { SAMPLE_PRESETS } = await import('@/utils/scraper/samplePages');
+    const preset = SAMPLE_PRESETS.find((item) => item.id === presetId);
+    if (!preset) return;
+    setUrl(preset.url);
     setMode('url');
-    onScrape(presetUrl, presetHtml, followLinkedPages, relayUrl);
+    onScrape(preset.url, preset.html, followLinkedPages, relayUrl);
   };
 
   const handleCopyHarvester = async () => {
     try {
+      const { OPEN_TAB_HARVESTER_SCRIPT } = await import('@/utils/scraper/harvesterScripts');
       await navigator.clipboard.writeText(OPEN_TAB_HARVESTER_SCRIPT);
       setCopiedHarvester(true);
       setTimeout(() => setCopiedHarvester(false), 2500);
@@ -370,6 +398,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
 
   const handleCopyIgHarvester = async () => {
     try {
+      const { INSTAGRAM_PROFILE_HARVESTER_SCRIPT } = await import('@/utils/scraper/harvesterScripts');
       await navigator.clipboard.writeText(INSTAGRAM_PROFILE_HARVESTER_SCRIPT);
       setCopiedIgHarvester(true);
       setTimeout(() => setCopiedIgHarvester(false), 2500);
@@ -399,10 +428,6 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
   };
 
   const resolvedIgValue = igProfileInput || (/instagram\.com|^@/i.test(url) ? url : '');
-  const visibleSamples = SAMPLE_PRESETS.filter(
-    (preset) => preset.id !== 'imagefap_gallery' && preset.id !== 'imagefap_jessie_rogers'
-  );
-  const firstSample = visibleSamples[0];
 
   return (
     <div className="space-y-5">
@@ -442,7 +467,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
             <div
               role="tablist"
               aria-label="Extraction Source Mode"
-              className="fv-mobile-rail flex items-center gap-x-1 border-b border-[#E2E2DF] dark:border-white/[0.08] mb-5"
+              className="fv-mobile-rail flex items-center gap-x-0.5 sm:gap-x-1 border-b border-[#E2E2DF] dark:border-white/[0.08] mb-5"
             >
               {(
                 [
@@ -453,7 +478,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
                     icon: Link2,
                     alert: false,
                   },
-                  { id: 'nested', label: 'Nested Galleries', icon: FolderTree, alert: false },
+                  { id: 'nested', label: 'Nested', icon: FolderTree, alert: false },
                   {
                     id: 'instagram',
                     label: 'Instagram',
@@ -462,7 +487,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
                   },
                   {
                     id: 'harvester',
-                    label: 'Tab Harvester',
+                    label: 'Harvester',
                     icon: ShieldAlert,
                     alert: geoBlocked,
                   },
@@ -495,10 +520,9 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
                     />
                     <span>{item.label}</span>
                     {isSelected && (
-                      <motion.span
-                        layoutId="capture-mode-underline"
-                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
-                        className="absolute left-0 right-0 -bottom-px h-[2px] bg-[#2F6BFF] dark:bg-[#3B6CFF] rounded-full"
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 right-0 -bottom-px h-[2px] bg-[#2F6BFF] dark:bg-[#3B6CFF] rounded-full transition-opacity duration-150"
                       />
                     )}
                   </button>
@@ -762,11 +786,11 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
 
                 <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap shrink-0">
                   <span className="text-[#71717A] whitespace-nowrap">Try sample:</span>
-                  {visibleSamples.map((preset) => (
+                  {SAMPLE_PRESET_META.map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
-                      onClick={() => handleSelectPreset(preset.url, preset.html)}
+                      onClick={() => void handleSelectSamplePreset(preset.id)}
                       className="px-2 py-1 rounded-lg text-xs font-medium text-[#111113] dark:text-[#E4E4E7] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] border border-transparent hover:border-[#E2E2DF] dark:hover:border-white/[0.08] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {preset.name.split(' ')[0]}
@@ -780,7 +804,7 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
                       triggerNestedDiscovery('preset:nested_galleries_hub', true);
                     }}
                     className="px-2 py-1 rounded-lg text-xs font-medium text-[#111113] dark:text-[#E4E4E7] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] border border-transparent hover:border-[#E2E2DF] dark:hover:border-white/[0.08] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    title={NESTED_HUB_PRESET.description}
+                    title={NESTED_HUB_DESCRIPTION}
                   >
                     Nested Hub
                   </button>
@@ -1168,12 +1192,12 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
         {!compactHeader && (
           <aside className="lg:col-span-5 xl:col-span-4 fv-surface rounded-2xl border border-[#E2E2DF] dark:border-white/[0.08] p-5 sm:p-6 flex flex-col justify-between gap-4">
             <div className="space-y-3">
-              <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.08em] text-[#71717A]">
-                <span className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 font-semibold">
-                  <Globe className="w-3.5 h-3.5" />
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-[0.06em] text-[#71717A]">
+                <span className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 font-semibold whitespace-nowrap shrink-0">
+                  <Globe className="w-3.5 h-3.5 shrink-0" />
                   <span>Scraper Engine</span>
                 </span>
-                <span>Active v2.4</span>
+                <span className="truncate whitespace-nowrap text-right">Un-Shrink · Deep</span>
               </div>
 
               <div>
@@ -1187,11 +1211,11 @@ export const ScraperControls: React.FC<ScraperControlsProps> = ({
 
               {/* Sample Preset Buttons */}
               <div className="space-y-2 pt-1">
-                {visibleSamples.slice(0, 3).map((preset) => (
+                {SAMPLE_PRESET_META.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => handleSelectPreset(preset.url, preset.html)}
+                    onClick={() => void handleSelectSamplePreset(preset.id)}
                     className="w-full p-2.5 rounded-xl bg-[#F6F6F4] hover:bg-[#EEEEEC] dark:bg-[#09090B] dark:hover:bg-white/[0.05] border border-[#E2E2DF] dark:border-white/[0.08] flex items-center justify-between gap-2 text-left transition-colors cursor-pointer group"
                   >
                     <div className="min-w-0">

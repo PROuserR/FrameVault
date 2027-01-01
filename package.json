@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3000",
-    "build": "NODE_ENV=production next build",
+    "build": "node scripts/cross-build.mjs",
     "start": "next start -H 0.0.0.0",
-    "clean": "rm -rf .next dist",
+    "clean": "node -e \"const fs=require('node:fs');for(const p of ['.next','dist'])fs.rmSync(p,{recursive:true,force:true})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test 'src/**/*.test.ts'",
-    "test:routes": "tsx --test 'src/app/api/**/*.test.ts'",
+    "test": "node scripts/run-tests.mjs",
+    "test:routes": "node scripts/run-tests.mjs src/app/api",
     "setup:python": "node scripts/setup-python.mjs"
   },
   "dependencies": {

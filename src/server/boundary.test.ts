@@ -27,6 +27,7 @@ function collectSourceFiles(dir: string): string[] {
 
 function isServerEntryFile(rel: string): boolean {
   return (
+    rel === 'instrumentation.ts' ||
     rel.startsWith('server/') ||
     rel.startsWith('app/api/') ||
     /^app\/.*\/route\.(ts|tsx)$/.test(rel)

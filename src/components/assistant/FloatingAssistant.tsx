@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   ArrowUpRight,
   Compass,
@@ -221,7 +221,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
   return (
     <>
       {!isOpen && (
-        <motion.button
+        <m.button
           type="button"
           data-testid="floating-assistant-trigger"
           aria-label="Open chat assistant"
@@ -241,12 +241,12 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
               {attachments.length}
             </span>
           )}
-        </motion.button>
+        </m.button>
       )}
 
       <AnimatePresence>
         {isOpen && (
-          <motion.div
+          <m.div
             key="floating-assistant-scrim"
             aria-hidden="true"
             initial={{ opacity: 0 }}
@@ -257,7 +257,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
           />
         )}
         {isOpen && (
-          <motion.section
+          <m.section
             key="floating-assistant-panel"
             role="dialog"
             aria-modal="false"
@@ -516,7 +516,7 @@ export const FloatingAssistant: React.FC<FloatingAssistantProps> = ({
                 />
               </>
             )}
-          </motion.section>
+          </m.section>
         )}
       </AnimatePresence>
     </>

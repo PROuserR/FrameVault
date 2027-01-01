@@ -62,3 +62,32 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+export async function DELETE(req: NextRequest) {
+  const action = (req.nextUrl.searchParams.get('action') || 'clear-terminal').trim();
+  const queue = getBackgroundJobQueue();
+
+  let affectedCount = 0;
+  if (action === 'cancel-all') {
+    affectedCount = queue.cancelAllJobs().length;
+  } else if (action === 'clear-terminal') {
+    affectedCount = queue.clearTerminalJobs();
+  } else {
+    return NextResponse.json(
+      { error: 'Unsupported jobs batch action. Expected cancel-all or clear-terminal.' },
+      { status: 400 }
+    );
+  }
+
+  return NextResponse.json({
+    action,
+    affectedCount,
+    jobs: queue.listJobs(),
+    stats: queue.getStats(),
+    workload: getServerWorkloadTelemetry(),
+    workers: {
+      playwrightPool: getPlaywrightBrowserPool().getStats(),
+      pythonWorker: getPythonClassifierWorker().getStats(),
+    },
+  });
+}

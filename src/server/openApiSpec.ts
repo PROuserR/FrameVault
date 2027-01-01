@@ -52,6 +52,7 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
       { name: 'Auth & Profiles', description: 'Local SQLite user accounts, Bearer sessions, and synced user preferences' },
       { name: 'Local Storage', description: 'Persistent SQLite workspace state, virtual albums, gallery file store, backups, and Pixel Blast decks' },
       { name: 'Background Jobs', description: 'Async background worker queue with SSE live progress streaming, cancellation, and ZIP artifacts' },
+      { name: 'Diagnostics & Telemetry', description: 'Structured runtime log ingestion, crash reporting, and redacted diagnostics export' },
     ],
     paths: {
       '/api/health': {
@@ -812,6 +813,25 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
           responses: { '200': { description: 'Enhanced prompt, negative prompt, matched styleIds, and variations.' } },
         },
       },
+      '/api/ai/album-prompts': {
+        post: {
+          tags: ['AI Generation & Workflows'],
+          summary: 'Generate per-image prompts across a directory or album of images using Online Gemini or Local Gemma',
+          requestBody: jsonBody({
+            type: 'object',
+            properties: {
+              sourceDir: { type: 'string' },
+              images: { type: 'array', items: { type: 'object' } },
+              recursive: { type: 'boolean', default: true },
+              limit: { type: 'integer', default: 100 },
+              style: { type: 'string', default: 'detailed-gen' },
+              engine: { type: 'string', enum: ['gemini', 'gemma', 'custom'], default: 'gemini' },
+              model: { type: 'string' },
+            },
+          }),
+          responses: { '200': { description: 'NDJSON stream of per-image prompts and final results.' } },
+        },
+      },
 
       // --- Auth & Profiles ---
       '/api/auth/register': {
@@ -1094,6 +1114,14 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
           }),
           responses: { '202': { description: 'Accepted job snapshot and SSE stream URL.' } },
         },
+        delete: {
+          tags: ['Background Jobs'],
+          summary: 'Batch cancel all active jobs (?action=cancel-all) or clear finished jobs (?action=clear-terminal)',
+          parameters: [
+            { name: 'action', in: 'query', required: false, schema: { type: 'string', enum: ['cancel-all', 'clear-terminal'] } },
+          ],
+          responses: { '200': { description: 'Updated jobs list and queue statistics.' } },
+        },
       },
       '/api/jobs/[id]': {
         get: {
@@ -1115,6 +1143,54 @@ export function buildOpenApiDocument(serverUrl = 'http://localhost:3000') {
           tags: ['Background Jobs'],
           summary: 'Subscribe to Server-Sent Events (SSE) progress and completion updates for a job',
           responses: { '200': { description: 'text/event-stream emitting snapshot, progress, completed, failed, and cancelled events.' } },
+        },
+      },
+
+      // --- Diagnostics & Telemetry ---
+      '/api/diagnostics/crashes': {
+        get: {
+          tags: ['Diagnostics & Telemetry'],
+          summary: 'List crash reports and diagnostics health summary',
+          responses: { '200': { description: 'Diagnostics summary and filtered crash reports.' } },
+        },
+        post: {
+          tags: ['Diagnostics & Telemetry'],
+          summary: 'Submit or deduplicate a client or server crash report',
+          responses: { '201': { description: 'Stored crash report entry.' } },
+        },
+        patch: {
+          tags: ['Diagnostics & Telemetry'],
+          summary: 'Update crash report resolution status (open, acknowledged, resolved)',
+          responses: { '200': { description: 'Updated crash report entry.' } },
+        },
+        delete: {
+          tags: ['Diagnostics & Telemetry'],
+          summary: 'Clear stored crash reports from SQLite',
+          responses: { '200': { description: 'Deleted crash count.' } },
+        },
+      },
+      '/api/diagnostics/logs': {
+        get: {
+          tags: ['Diagnostics & Telemetry'],
+          summary: 'Query structured diagnostic logs by level, source, or search term',
+          responses: { '200': { description: 'Diagnostics summary and matching log entries.' } },
+        },
+        post: {
+          tags: ['Diagnostics & Telemetry'],
+          summary: 'Ingest a batch of structured client telemetry log events',
+          responses: { '201': { description: 'Accepted event count.' } },
+        },
+        delete: {
+          tags: ['Diagnostics & Telemetry'],
+          summary: 'Clear stored diagnostic logs from SQLite',
+          responses: { '200': { description: 'Deleted log count.' } },
+        },
+      },
+      '/api/diagnostics/export': {
+        get: {
+          tags: ['Diagnostics & Telemetry'],
+          summary: 'Download a redacted JSON diagnostics snapshot including runtime stats, crashes, and logs',
+          responses: { '200': { description: 'Redacted diagnostics JSON attachment.' } },
         },
       },
     },

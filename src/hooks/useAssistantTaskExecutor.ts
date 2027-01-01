@@ -23,7 +23,6 @@ import {
   createVirtualAlbum,
   searchWorkspaceSqlite,
 } from '@/utils/core/workspaceSqliteClient';
-import { SAMPLE_PRESETS } from '@/utils/scraper/samplePages';
 import type { ImageGenPromptDraft } from '@/utils/image-gen/promptArchitectLogic';
 import type { UnifiedEditorTool } from '@/utils/editor/unifiedEditorLogic';
 import type { NotificationInput } from '@/utils/core/notificationLogic';
@@ -214,6 +213,7 @@ export function useAssistantTaskExecutor({
 
         case 'run_sample_capture': {
           handleSelectTab('scraper');
+          const { SAMPLE_PRESETS } = await import('@/utils/scraper/samplePages');
           const sample = SAMPLE_PRESETS[0];
           if (sample) {
             void handleScrape(sample.url, sample.html, true, relayUrl);

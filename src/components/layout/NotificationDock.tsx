@@ -6,7 +6,8 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import dynamic from 'next/dynamic';
+import { AnimatePresence, m } from 'motion/react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -29,8 +30,18 @@ import { useBackgroundJobs } from '@/hooks/useBackgroundJobs';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import type { ArchiveDownloadProgress } from '@/utils/scraper/archiveDownloader';
 import type { ProgressiveDownloadProgress } from '@/utils/scraper/progressiveDownloader';
-import { ArchiveDownloadBar } from '@/components/scraper/ArchiveDownloadBar';
-import { ProgressiveDownloadBar } from '@/components/scraper/ProgressiveDownloadBar';
+
+const ArchiveDownloadBar = dynamic(
+  () => import('@/components/scraper/ArchiveDownloadBar').then((mod) => mod.ArchiveDownloadBar),
+  { ssr: false }
+);
+const ProgressiveDownloadBar = dynamic(
+  () =>
+    import('@/components/scraper/ProgressiveDownloadBar').then(
+      (mod) => mod.ProgressiveDownloadBar
+    ),
+  { ssr: false }
+);
 
 interface NotificationDockProps {
   notifications?: NotificationItem[];
@@ -216,7 +227,7 @@ const ToastCard: React.FC<ToastCardProps> = ({ item, onDismiss }) => {
           aria-hidden="true"
           className="absolute bottom-0 inset-x-0 h-[2px] bg-slate-200/70 dark:bg-white/[0.06]"
         >
-          <motion.div
+          <m.div
             key={`${item.id}-${item.createdAt}-${isPaused ? 'paused' : 'running'}`}
             initial={{ scaleX: progressFraction }}
             animate={{
@@ -237,12 +248,14 @@ const ToastCard: React.FC<ToastCardProps> = ({ item, onDismiss }) => {
 
 interface BackgroundJobCardProps {
   job: BackgroundJobSnapshot;
+  onInspect: () => void;
   onCancel: (id: string) => void;
   onDismiss: (id: string) => void;
 }
 
 const BackgroundJobCard: React.FC<BackgroundJobCardProps> = ({
   job,
+  onInspect,
   onCancel,
   onDismiss,
 }) => {
@@ -280,6 +293,13 @@ const BackgroundJobCard: React.FC<BackgroundJobCardProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onInspect}
+            className="min-h-[32px] px-2 py-1 rounded-lg border border-[#E2E2DF] dark:border-white/[0.12] hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08] text-[11px] font-medium text-zinc-600 dark:text-zinc-300 cursor-pointer"
+          >
+            Queue
+          </button>
           {!terminal ? (
             <button
               type="button"
@@ -374,9 +394,9 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
   const onDismissNotification = onDismissProp ?? storeDismissNotification;
   const onClearAllNotifications = onClearAllProp ?? storeClearAllNotifications;
 
-  const { jobs: backgroundJobs, cancelJob, dismissJob } = useBackgroundJobs();
+  const { jobs: backgroundJobs, cancelJob, dismissJob, openDrawer, isDrawerOpen } = useBackgroundJobs();
 
-  const visibleBackgroundJobs = backgroundJobs.slice(0, 2);
+  const visibleBackgroundJobs = isDrawerOpen ? [] : backgroundJobs.slice(0, 2);
   const hasContent =
     notifications.length > 0 ||
     Boolean(archiveProgress) ||
@@ -419,11 +439,10 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
       )}
 
       {/* Floating Download Progress Cards (zero document push + persists across studios) */}
-      <AnimatePresence mode="popLayout">
+      <AnimatePresence>
         {archiveProgress && (
-          <motion.div
+          <m.div
             key="dock-archive-progress"
-            layout
             initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
@@ -444,13 +463,12 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
               onDownloadChecksum={onDownloadArchiveChecksum}
               onOpenChecksumVerifier={onOpenArchiveChecksumVerifier}
             />
-          </motion.div>
+          </m.div>
         )}
 
         {progressiveState && onCancelDirectSave && onRetryFailedDirectSave && onDismissDirectSave && (
-          <motion.div
+          <m.div
             key="dock-progressive-progress"
-            layout
             initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
@@ -472,13 +490,12 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
               onOpenChecksumVerifier={onOpenDirectChecksumVerifier}
               onDismiss={onDismissDirectSave}
             />
-          </motion.div>
+          </m.div>
         )}
 
         {visibleBackgroundJobs.map((job) => (
-          <motion.div
+          <m.div
             key={`dock-job-${job.id}`}
-            layout
             initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
@@ -487,10 +504,11 @@ export const NotificationDock: React.FC<NotificationDockProps> = ({
           >
             <BackgroundJobCard
               job={job}
+              onInspect={openDrawer}
               onCancel={(id) => void cancelJob(id)}
               onDismiss={dismissJob}
             />
-          </motion.div>
+          </m.div>
         ))}
 
         {visibleNotifications.map((item) => (

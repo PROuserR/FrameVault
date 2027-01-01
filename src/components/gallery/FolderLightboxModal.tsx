@@ -7,7 +7,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   X,
   Download,
@@ -1069,7 +1069,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
   const modalContent = (
     <AnimatePresence>
       {item && (
-        <motion.div
+        <m.div
           key="folder-lightbox-dialog"
           role="dialog"
           aria-modal="true"
@@ -1463,7 +1463,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               {/* Transient subtle hint when UI is hidden */}
               <AnimatePresence>
                 {isUiHidden && showHiddenHint && (
-                  <motion.div
+                  <m.div
                     key="lightbox-hidden-hint"
                     data-testid="lightbox-ui-hidden-hint"
                     initial={{ opacity: 0, y: 8 }}
@@ -1473,7 +1473,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                     className="absolute bottom-8 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-[#111114]/80 border border-white/[0.12] text-xs font-medium text-zinc-200 backdrop-blur-md pointer-events-none shadow-lg whitespace-nowrap"
                   >
                     UI hidden · Tap image to show
-                  </motion.div>
+                  </m.div>
                 )}
               </AnimatePresence>
 
@@ -1650,7 +1650,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
             {/* Desktop Collapsible Right Metadata Sidebar */}
             <AnimatePresence initial={false}>
               {showInfo && !isUiHidden && (
-                <motion.aside
+                <m.aside
                   key="folder-lightbox-info-desktop"
                   data-lightbox-chrome="true"
                   initial={{ opacity: 0, x: 24 }}
@@ -1663,7 +1663,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                   } overflow-y-auto space-y-5 shrink-0 z-10`}
                 >
                   {inspectorBody}
-                </motion.aside>
+                </m.aside>
               )}
             </AnimatePresence>
           </div>
@@ -1672,7 +1672,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
           <AnimatePresence>
             {showInfo && !isUiHidden && (
               <>
-                <motion.div
+                <m.div
                   key="lightbox-sheet-backdrop"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -1680,7 +1680,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                   onClick={() => setShowInfo(false)}
                   className="sm:hidden fixed inset-0 z-30 bg-black/55"
                 />
-                <motion.aside
+                <m.aside
                   key="folder-lightbox-info-mobile"
                   data-lightbox-chrome="true"
                   initial={{ y: '100%' }}
@@ -1692,7 +1692,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
                 >
                   <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-1" />
                   {inspectorBody}
-                </motion.aside>
+                </m.aside>
               </>
             )}
           </AnimatePresence>
@@ -1915,7 +1915,7 @@ export const FolderLightboxModal: React.FC<FolderLightboxModalProps> = ({
               </button>
             </div>
           </div>
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

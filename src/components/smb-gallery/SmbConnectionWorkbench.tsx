@@ -302,7 +302,7 @@ export const SmbConnectionWorkbench: React.FC<SmbConnectionWorkbenchProps> = ({
 
         {runtimeContext?.isCloudOrIsolatedHost && (
           <p className="text-[11px] text-amber-700 dark:text-amber-300/90 bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-500/20 rounded-xl px-3.5 py-2.5 leading-relaxed">
-            This session is currently served from an isolated/cloud host with no physical Wi-Fi adapter attached. To detect real Macs, Windows shares, or NAS drives on your home Wi-Fi (<span className="font-mono">192.168.x.x</span>), run FrameVault locally (<span className="font-mono">npm run dev</span>) on your Wi-Fi computer—or click{' '}
+            This session is currently served from an isolated/cloud host with no physical Wi-Fi adapter attached. To detect real Macs, Windows shares, or NAS drives on your home Wi-Fi (<span className="font-mono">192.168.x.x</span>), run FrameVault locally (<span className="font-mono">bun run dev</span>) on your Wi-Fi computer—or click{' '}
             <span className="font-semibold">Simulate Studio NAS</span> to test the full SMB gallery workflow right now.
           </p>
         )}

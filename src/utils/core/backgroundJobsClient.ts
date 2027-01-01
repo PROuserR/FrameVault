@@ -10,6 +10,7 @@ import {
   type BackgroundJobEvent,
   type BackgroundJobKind,
   type BackgroundJobSnapshot,
+  type JobsTelemetryPayload,
 } from '@/utils/core/backgroundJobTypes';
 import type { FolderGalleryItem } from '@/utils/gallery/folderGalleryLogic';
 import { resolveFolderItemBlob } from '@/utils/gallery/folderThumbnailCache';
@@ -120,6 +121,34 @@ export function subscribeBackgroundJobs(listener: () => void): () => void {
   return useBackgroundJobsStore.subscribe((s) => s.jobs, listener);
 }
 
+export async function syncBackgroundJobsFromServer(): Promise<JobsTelemetryPayload | null> {
+  const store = useBackgroundJobsStore.getState();
+  store.setIsSyncing(true);
+  try {
+    const res = await fetch('/api/jobs', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as JobsTelemetryPayload;
+    if (!data || !Array.isArray(data.jobs)) return null;
+
+    store.replaceServerSnapshot({
+      jobs: data.jobs,
+      workload: data.workload,
+      workers: data.workers,
+    });
+
+    for (const job of data.jobs) {
+      if (!isTerminalJobStatus(job.status)) {
+        attachJobSseStream(job.id);
+      }
+    }
+    return data;
+  } catch {
+    return null;
+  } finally {
+    useBackgroundJobsStore.getState().setIsSyncing(false);
+  }
+}
+
 export async function enqueueBackgroundJob(input: {
   kind: BackgroundJobKind;
   title?: string;
@@ -160,6 +189,51 @@ export async function cancelBackgroundJob(jobId: string): Promise<BackgroundJobS
     }
     return null;
   } catch {
+    return null;
+  }
+}
+
+export async function cancelAllBackgroundJobs(): Promise<JobsTelemetryPayload | null> {
+  try {
+    const res = await fetch('/api/jobs?action=cancel-all', { method: 'DELETE' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as JobsTelemetryPayload;
+    if (Array.isArray(data.jobs)) {
+      for (const job of data.jobs) {
+        if (isTerminalJobStatus(job.status)) {
+          cleanupJobConnection(job.id);
+        }
+      }
+      useBackgroundJobsStore.getState().replaceServerSnapshot({
+        jobs: data.jobs,
+        workload: data.workload,
+        workers: data.workers,
+      });
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearTerminalServerJobs(): Promise<JobsTelemetryPayload | null> {
+  try {
+    const res = await fetch('/api/jobs?action=clear-terminal', { method: 'DELETE' });
+    if (!res.ok) {
+      useBackgroundJobsStore.getState().clearTerminalJobs();
+      return null;
+    }
+    const data = (await res.json()) as JobsTelemetryPayload;
+    if (Array.isArray(data.jobs)) {
+      useBackgroundJobsStore.getState().replaceServerSnapshot({
+        jobs: data.jobs,
+        workload: data.workload,
+        workers: data.workers,
+      });
+    }
+    return data;
+  } catch {
+    useBackgroundJobsStore.getState().clearTerminalJobs();
     return null;
   }
 }

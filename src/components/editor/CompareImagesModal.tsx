@@ -6,7 +6,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   Check,
   Maximize,
@@ -148,7 +148,7 @@ export const CompareImagesModal: React.FC<CompareImagesModalProps> = ({
 
   return (
     <AnimatePresence>
-      <motion.div
+      <m.div
         key="compare-modal-backdrop"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
@@ -157,7 +157,7 @@ export const CompareImagesModal: React.FC<CompareImagesModalProps> = ({
         onClick={onClose}
         className="fixed inset-0 z-50 bg-zinc-950/88 backdrop-blur-md flex items-center justify-center p-3 sm:p-5"
       >
-        <motion.div
+        <m.div
           role="dialog"
           aria-modal="true"
           aria-label="Side-by-Side Image Comparison"
@@ -425,8 +425,8 @@ export const CompareImagesModal: React.FC<CompareImagesModalProps> = ({
               </div>
             )}
           </div>
-        </motion.div>
-      </motion.div>
+        </m.div>
+      </m.div>
     </AnimatePresence>
   );
 };

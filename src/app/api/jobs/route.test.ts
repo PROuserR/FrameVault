@@ -193,3 +193,37 @@ test('POST /api/gif with async=true returns 202 background job and streams encod
   const bytes = Buffer.from(await downloadRes.arrayBuffer());
   assert.equal(bytes.subarray(0, 6).toString('ascii'), 'GIF89a');
 });
+
+test('DELETE /api/jobs supports cancel-all and clear-terminal batch controls', async () => {
+  const { DELETE: batchJobsAction } = await import('./route');
+
+  const enqueueOne = await enqueueJob(
+    new NextRequest('http://localhost:3000/api/jobs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'workspace-task',
+        title: 'Batch Cancel Target',
+        payload: { steps: 10, stepDelayMs: 40 },
+      }),
+    })
+  );
+  assert.equal(enqueueOne.status, 202);
+
+  const cancelAllRes = await batchJobsAction(
+    new NextRequest('http://localhost:3000/api/jobs?action=cancel-all', { method: 'DELETE' })
+  );
+  assert.equal(cancelAllRes.status, 200);
+  const cancelBody = await cancelAllRes.json();
+  assert.ok(cancelBody.affectedCount >= 1);
+  assert.equal(cancelBody.stats.running, 0);
+  assert.equal(cancelBody.stats.queued, 0);
+
+  const clearRes = await batchJobsAction(
+    new NextRequest('http://localhost:3000/api/jobs?action=clear-terminal', { method: 'DELETE' })
+  );
+  assert.equal(clearRes.status, 200);
+  const clearBody = await clearRes.json();
+  assert.ok(clearBody.affectedCount >= 1);
+  assert.equal(clearBody.jobs.length, 0);
+});

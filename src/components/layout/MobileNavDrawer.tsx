@@ -6,7 +6,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import { Command, Settings, X } from 'lucide-react';
 import type { WorkspaceTabId } from '@/utils/editor/unifiedEditorLogic';
 import { SIDEBAR_PARTITION_GROUPS } from '@/utils/editor/unifiedEditorLogic';
@@ -89,7 +89,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
           data-testid="mobile-nav-drawer"
         >
           {/* Scrim Backdrop */}
-          <motion.div
+          <m.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -100,7 +100,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
           />
 
           {/* Slide-over Navigation Sheet */}
-          <motion.aside
+          <m.aside
             initial={{ x: '-100%' }}
             animate={{ x: 0 }}
             exit={{ x: '-100%' }}
@@ -284,7 +284,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = React.memo(({
                 </span>
               </div>
             </div>
-          </motion.aside>
+          </m.aside>
         </div>
       )}
     </AnimatePresence>

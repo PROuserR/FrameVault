@@ -92,7 +92,7 @@ class PythonClassifierWorkerManager {
     if (!status.pythonExecutable) {
       throw new OfflineClassifierError(
         status.error ||
-          'Offline Python AI runtime could not be prepared. Run `npm run setup:python` or set HUMAN_CLASSIFIER_PYTHON.',
+          'Offline Python AI runtime could not be prepared. Run `bun run setup:python` or set HUMAN_CLASSIFIER_PYTHON.',
         500
       );
     }

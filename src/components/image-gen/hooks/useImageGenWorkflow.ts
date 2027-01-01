@@ -8,7 +8,6 @@
  */
 
 import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import JSZip from 'jszip';
 import type {
   GeneratedImageArtifact,
   ImageGenEndpointSettings,
@@ -465,6 +464,7 @@ export function useImageGenWorkflow(params: UseImageGenWorkflowParams) {
     if (doneItems.length === 0 || wfIsExportingZip || !wfPlan) return;
     setWfIsExportingZip(true);
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       for (const entry of doneItems) {
         const resp = await fetch(entry.outputArtifact!.dataUrl);

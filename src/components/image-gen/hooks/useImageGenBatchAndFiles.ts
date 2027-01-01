@@ -8,7 +8,6 @@
  */
 
 import { useCallback, useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import JSZip from 'jszip';
 import {
   buildDefaultExtraReferenceRole,
   MAX_EXTRA_REFERENCE_IMAGES,
@@ -496,6 +495,7 @@ export function useImageGenBatchAndFiles(params: UseImageGenBatchAndFilesParams)
     if (doneItems.length === 0 || isExportingBatchZip) return;
     setIsExportingBatchZip(true);
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       for (let i = 0; i < doneItems.length; i++) {
         const entry = doneItems[i];

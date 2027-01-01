@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import {
   Crop,
   FolderOpen,
@@ -836,6 +835,7 @@ export const CropResizeStudio: React.FC<CropResizeStudioProps> = ({
         return;
       }
 
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       const usedPaths = new Set<string>();
       let processedCount = 0;

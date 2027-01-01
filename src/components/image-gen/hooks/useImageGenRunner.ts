@@ -6,7 +6,6 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import type {
   GeneratedImageArtifact,
   ImageGenEndpointSettings,
@@ -405,6 +404,7 @@ export function useImageGenRunner({
     if (history.length === 0 || isExportingZip) return;
     setIsExportingZip(true);
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       for (let i = 0; i < history.length; i++) {
         const item = history[i];

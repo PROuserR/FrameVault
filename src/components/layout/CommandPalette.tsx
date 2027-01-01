@@ -6,7 +6,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   Search,
   ArrowRight,
@@ -27,11 +27,13 @@ import {
   Hash,
   FileImage,
   Loader2,
+  Activity,
 } from 'lucide-react';
 import { WorkspaceTabId } from '@/components/layout/Header';
 import { STUDIO_NAV_ITEMS } from '@/components/layout/StudioSidebar';
 import { useWorkspaceSearchQuery } from '@/hooks/useWorkspaceQueries';
 import { useAiSettingsStore } from '@/stores/useAiSettingsStore';
+import { useBackgroundJobsStore } from '@/stores/useBackgroundJobsStore';
 
 interface CommandAction {
   id: string;
@@ -237,6 +239,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       },
       {
+        id: 'action-open-job-center',
+        label: 'Open Job Center & Background Workers',
+        detail: 'Monitor live queue progress, cancel active jobs, and inspect server concurrency lanes',
+        category: 'Quick Actions' as const,
+        icon: Activity,
+        run: () => {
+          useBackgroundJobsStore.getState().setDrawerOpen(true);
+          onClose();
+        },
+      },
+      {
         id: 'action-open-diagnostics',
         label: 'Open Crash Reports & System Logs',
         detail: 'Inspect client/server crash reports, live event logs & export redacted diagnostics',
@@ -433,7 +446,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <motion.div
+        <m.div
           key="command-palette-backdrop"
           role="dialog"
           aria-modal="true"
@@ -445,7 +458,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           className="fixed inset-0 z-50 bg-black/45 dark:bg-black/65 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
           onClick={onClose}
         >
-          <motion.div
+          <m.div
             key="command-palette-card"
             initial={{ opacity: 0, y: -10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -502,9 +515,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       }`}
                     >
                       {isSelected && (
-                        <motion.span
-                          layoutId="cmd-palette-active-row"
-                          transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                        <span
+                          aria-hidden="true"
                           className="absolute inset-0 rounded-xl bg-blue-600 pointer-events-none"
                         />
                       )}
@@ -565,8 +577,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 {globalActions.length > 0 ? ` (${globalActions.length} from SQLite)` : ''}
               </span>
             </div>
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

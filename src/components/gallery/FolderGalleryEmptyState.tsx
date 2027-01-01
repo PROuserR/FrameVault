@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import { FolderOpen, ImagePlus, Loader2, Network, RefreshCw, Sparkles, X } from 'lucide-react';
 import { SAMPLE_FOLDER_BLUEPRINT } from '@/utils/gallery/folderGalleryHelpers';
 import type { PendingFolderReconnect } from '@/hooks/gallery/useFolderGallerySession';
@@ -32,7 +32,7 @@ export const FolderGalleryEmptyState: React.FC<FolderGalleryEmptyStateProps> = (
   onLoadSampleFolder,
 }) => {
   return (
-    <motion.div
+    <m.div
       animate={{ scale: isDragActive ? 1.008 : 1 }}
       transition={{ type: 'spring', stiffness: 360, damping: 28 }}
       className={`fv-surface border rounded-2xl p-6 sm:p-8 lg:p-10 transition-colors ${
@@ -149,7 +149,7 @@ export const FolderGalleryEmptyState: React.FC<FolderGalleryEmptyStateProps> = (
           }`}
         >
           <div className="flex items-center gap-3">
-            <motion.div
+            <m.div
               animate={{
                 y: isDragActive ? -3 : 0,
                 scale: isDragActive ? 1.06 : 1,
@@ -160,7 +160,7 @@ export const FolderGalleryEmptyState: React.FC<FolderGalleryEmptyStateProps> = (
               }`}
             >
               <FolderOpen className="w-5 h-5" />
-            </motion.div>
+            </m.div>
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-semibold text-[#111113] dark:text-[#F4F4F6]">
                 Drop a folder or images here
@@ -208,6 +208,6 @@ export const FolderGalleryEmptyState: React.FC<FolderGalleryEmptyStateProps> = (
           <div className="h-1 w-full rounded-full bg-blue-500/15 fv-loading-bar" />
         </div>
       )}
-    </motion.div>
+    </m.div>
   );
 };

@@ -1,11 +1,12 @@
 'use client';
 
-import type { ComponentProps } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import dynamic from 'next/dynamic';
 import { NotificationDock } from '@/components/layout/NotificationDock';
 import type { WorkspaceTabId } from '@/components/layout/Header';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import type { NotificationInput } from '@/utils/core/notificationLogic';
+import type { ClientPipelineStatusItem } from '@/utils/core/backgroundJobTypes';
 import type { StudioThemeConfig } from '@/utils/settings/studioThemes';
 import type { SetupWizardConfig } from '@/utils/settings/setupWizardLogic';
 import type { ImageGenPromptDraft } from '@/utils/image-gen/promptArchitectLogic';
@@ -20,6 +21,12 @@ import type {
 } from '@/components/assistant/FloatingAssistant';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { useCaptureStore } from '@/stores/useCaptureStore';
+import { useBackgroundJobsStore } from '@/stores/useBackgroundJobsStore';
+
+const JobCenterDrawer = dynamic(
+  () => import('@/components/layout/JobCenterDrawer').then((m) => m.JobCenterDrawer),
+  { ssr: false }
+);
 
 const LightboxModal = dynamic(
   () => import('@/components/scraper/LightboxModal').then((m) => m.LightboxModal),
@@ -207,6 +214,35 @@ function SetupWizardSlot({
   );
 }
 
+function JobCenterSlot({
+  clientPipelines,
+  onSelectTab,
+  showToast,
+}: {
+  clientPipelines: ClientPipelineStatusItem[];
+  onSelectTab: (tab: WorkspaceTabId) => void;
+  showToast: (message: string, options?: Omit<NotificationInput, 'message'>) => void;
+}) {
+  const isDrawerOpen = useBackgroundJobsStore((s) => s.isDrawerOpen);
+  const [hasOpenedDrawer, setHasOpenedDrawer] = useState(false);
+
+  useEffect(() => {
+    if (isDrawerOpen) {
+      setHasOpenedDrawer(true);
+    }
+  }, [isDrawerOpen]);
+
+  if (!hasOpenedDrawer && !isDrawerOpen) return null;
+
+  return (
+    <JobCenterDrawer
+      clientPipelines={clientPipelines}
+      onNavigateTab={onSelectTab}
+      onNotify={showToast}
+    />
+  );
+}
+
 function FloatingAssistantSlot({
   activeTab,
   onSendPromptDraftToGen,
@@ -236,6 +272,51 @@ function FloatingAssistantSlot({
   const seededChatPrompt = useWorkspaceStore((s) => s.seededChatPrompt);
   const setSeededChatPrompt = useWorkspaceStore((s) => s.setSeededChatPrompt);
   const extractedCount = useCaptureStore((s) => s.images.length);
+  const [hasActivatedAssistant, setHasActivatedAssistant] = useState(false);
+
+  const shouldMountAssistant =
+    hasActivatedAssistant ||
+    isAssistantOpen ||
+    gemmaSeedImages.length > 0 ||
+    Boolean(seededChatPrompt);
+
+  useEffect(() => {
+    if (isAssistantOpen || gemmaSeedImages.length > 0 || seededChatPrompt) {
+      setHasActivatedAssistant(true);
+    }
+  }, [isAssistantOpen, gemmaSeedImages.length, seededChatPrompt]);
+
+  if (!shouldMountAssistant) {
+    return (
+      <button
+        type="button"
+        data-testid="floating-assistant-trigger"
+        aria-label="Open chat assistant"
+        title="Chat & App Guide"
+        aria-expanded={false}
+        onClick={() => {
+          setHasActivatedAssistant(true);
+          setIsAssistantOpen(true);
+        }}
+        className="fixed bottom-[calc(4.65rem+env(safe-area-inset-bottom,0px))] right-4 md:bottom-5 md:right-5 z-[46] w-12 h-12 rounded-full bg-[#111113] hover:bg-[#27272B] dark:bg-blue-600 dark:hover:bg-blue-500 text-white border border-black/15 dark:border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_14px_30px_-8px_rgba(17,17,19,0.42)] dark:shadow-[0_14px_32px_-8px_rgba(0,0,0,0.65)] flex items-center justify-center cursor-pointer transition-transform duration-150 hover:-translate-y-0.5 hover:scale-[1.04] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F6F4] dark:focus-visible:ring-offset-[#09090B]"
+      >
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="w-[22px] h-[22px]">
+          <path
+            d="M12 3.5C6.753 3.5 2.5 7.212 2.5 11.79c0 2.025.833 3.88 2.216 5.318-.195 1.195-.672 2.306-1.404 3.243a.45.45 0 0 0 .383.724c1.694-.094 3.31-.54 4.716-1.304A10.7 10.7 0 0 0 12 20.08c5.247 0 9.5-3.712 9.5-8.29S17.247 3.5 12 3.5Z"
+            fill="currentColor"
+            fillOpacity="0.16"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="8.75" cy="11.8" r="1.15" fill="currentColor" />
+          <circle cx="12" cy="11.8" r="1.15" fill="currentColor" />
+          <circle cx="15.25" cy="11.8" r="1.15" fill="currentColor" />
+        </svg>
+      </button>
+    );
+  }
 
   return (
     <FloatingAssistant
@@ -281,6 +362,7 @@ export interface StudioWorkspaceModalsProps {
   onApplySetupWizard: (config: SetupWizardConfig) => void;
   onDismissSetupWizard: (dontShowAgain: boolean) => void;
   notificationDockProps: ComponentProps<typeof NotificationDock>;
+  clientPipelines: ClientPipelineStatusItem[];
   activeTab: WorkspaceTabId;
   onSendPromptDraftToGen: (draft: ImageGenPromptDraft) => void;
   onNavigateFromAssistant: (tab: WorkspaceTabId, editorTool?: UnifiedEditorTool) => void;
@@ -319,6 +401,7 @@ export function StudioWorkspaceModals({
   onApplySetupWizard,
   onDismissSetupWizard,
   notificationDockProps,
+  clientPipelines,
   activeTab,
   onSendPromptDraftToGen,
   onNavigateFromAssistant,
@@ -364,6 +447,12 @@ export function StudioWorkspaceModals({
       />
 
       <NotificationDock {...notificationDockProps} />
+
+      <JobCenterSlot
+        clientPipelines={clientPipelines}
+        onSelectTab={onSelectTab}
+        showToast={showToast}
+      />
 
       <FloatingAssistantSlot
         activeTab={activeTab}

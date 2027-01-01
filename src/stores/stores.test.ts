@@ -130,21 +130,21 @@ test('useWorkspaceStore tracks visitedTabs and replaces error/warning notices cl
   store.getState().clearAllNotifications();
 });
 
-test('useBackgroundJobsStore updates in place, caps history at 12, and clears terminal jobs', () => {
+test('useBackgroundJobsStore updates in place, caps history at 20, and clears terminal jobs', () => {
   const store = useBackgroundJobsStore;
-  store.setState({ jobs: [] });
+  store.setState({ jobs: [], workload: null, workers: null, isDrawerOpen: false });
 
-  for (let i = 1; i <= 14; i += 1) {
+  for (let i = 1; i <= 22; i += 1) {
     store.getState().upsertJob(makeJob(`j-${i}`, i % 2 === 0 ? 'completed' : 'running'));
   }
 
-  assert.equal(store.getState().jobs.length, 12);
-  assert.equal(store.getState().jobs[0].id, 'j-14');
+  assert.equal(store.getState().jobs.length, 20);
+  assert.equal(store.getState().jobs[0].id, 'j-22');
 
-  // Update existing running job j-13 -> completed
-  store.getState().upsertJob(makeJob('j-13', 'completed'));
+  // Update existing running job j-21 -> completed
+  store.getState().upsertJob(makeJob('j-21', 'completed'));
   assert.equal(
-    store.getState().jobs.find((j) => j.id === 'j-13')?.status,
+    store.getState().jobs.find((j) => j.id === 'j-21')?.status,
     'completed'
   );
 
@@ -153,6 +153,11 @@ test('useBackgroundJobsStore updates in place, caps history at 12, and clears te
     store.getState().jobs.every((j) => j.status === 'running'),
     true
   );
+
+  store.getState().toggleDrawer();
+  assert.equal(store.getState().isDrawerOpen, true);
+  store.getState().setDrawerOpen(false);
+  assert.equal(store.getState().isDrawerOpen, false);
 
   const remainingId = store.getState().jobs[0]?.id;
   if (remainingId) {

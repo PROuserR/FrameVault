@@ -6,7 +6,7 @@
  */
 
 import React, { useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   ChevronDown,
   ChevronUp,
@@ -58,7 +58,7 @@ export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
   return (
     <AnimatePresence initial={false}>
       {items.length > 0 && (
-        <motion.section
+        <m.section
           key="working-tray-bar"
           initial={{ opacity: 0, y: -8, scale: 0.99 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -189,7 +189,7 @@ export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
 
           <AnimatePresence initial={false}>
             {isExpanded && (
-              <motion.div
+              <m.div
                 key="tray-thumbs"
                 initial={{ opacity: 0, y: -4 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -197,10 +197,9 @@ export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
                 transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                 className="fv-mobile-rail flex items-center gap-2 pb-0.5 pt-0.5"
               >
-                <AnimatePresence initial={false} mode="popLayout">
+                <AnimatePresence initial={false}>
                   {items.map((item) => (
-                    <motion.div
-                      layout
+                    <m.div
                       key={item.id}
                       initial={{ opacity: 0, scale: 0.85 }}
                       animate={{ opacity: 1, scale: 1 }}
@@ -225,13 +224,13 @@ export const WorkingTrayBar: React.FC<WorkingTrayBarProps> = ({
                       >
                         <X className="w-3 h-3 md:w-2.5 md:h-2.5" />
                       </button>
-                    </motion.div>
+                    </m.div>
                   ))}
                 </AnimatePresence>
-              </motion.div>
+              </m.div>
             )}
           </AnimatePresence>
-        </motion.section>
+        </m.section>
       )}
     </AnimatePresence>
   );

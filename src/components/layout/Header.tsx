@@ -6,13 +6,15 @@
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
+  Activity,
   ChevronRight,
   Command,
   CornerLeftUp,
   FolderOpen,
   Layers,
+  Loader2,
   Menu,
   Moon,
   Sun,
@@ -20,6 +22,7 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import { FrameVaultLogo } from '@/components/layout/FrameVaultLogo';
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
+import { useBackgroundJobs } from '@/hooks/useBackgroundJobs';
 import {
   buildHeaderBreadcrumbSegments,
   getHeaderUpFolderTarget,
@@ -53,6 +56,7 @@ interface HeaderProps {
   onOpenCommandPalette: () => void;
   onOpenMobileMenu?: () => void;
   isMobileMenuOpen?: boolean;
+  activeClientJobsCount?: number;
 }
 
 const TAB_LABELS: Record<WorkspaceTabId, string> = {
@@ -75,6 +79,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   onOpenCommandPalette,
   onOpenMobileMenu,
   isMobileMenuOpen = false,
+  activeClientJobsCount = 0,
 }) => {
   const { galleryActiveSource, headerFolderNavBySource } = useWorkspaceStore(
     useShallow((s) => ({
@@ -82,6 +87,14 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       headerFolderNavBySource: s.headerFolderNavBySource,
     }))
   );
+
+  const { activeJobsCount: activeServerJobsCount, isDrawerOpen, toggleDrawer, syncJobs } =
+    useBackgroundJobs();
+  const totalActiveJobs = activeServerJobsCount + activeClientJobsCount;
+
+  useEffect(() => {
+    void syncJobs();
+  }, [syncJobs]);
 
   const activeFolderNav =
     activeTab === 'gallery' ? headerFolderNavBySource[galleryActiveSource] : null;
@@ -186,7 +199,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                     </button>
                   ) : segment.kind === 'studio' && !activeFolderNav ? (
                     <AnimatePresence mode="wait" initial={false}>
-                      <motion.span
+                      <m.span
                         key={activeTab}
                         initial={{ opacity: 0, y: 4 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -195,7 +208,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         className="font-medium text-[#64646D] dark:text-[#989AA6] truncate whitespace-nowrap"
                       >
                         {segment.label}
-                      </motion.span>
+                      </m.span>
                     </AnimatePresence>
                   ) : segment.kind === 'flat-summary' ? (
                     <span
@@ -242,8 +255,43 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           )}
         </div>
 
-        {/* Right Controls: Quick Jump (mobile) + Theme Switch + GitHub Repo (desktop) */}
+        {/* Right Controls: Jobs Status Control + Quick Jump (mobile) + Theme Switch + GitHub Repo (desktop) */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={toggleDrawer}
+            data-testid="header-jobs-trigger"
+            aria-haspopup="dialog"
+            aria-expanded={isDrawerOpen}
+            aria-label={
+              totalActiveJobs > 0
+                ? `Open Job Center (${totalActiveJobs} active job${totalActiveJobs === 1 ? '' : 's'})`
+                : 'Open Job Center and worker monitor'
+            }
+            title={
+              totalActiveJobs > 0
+                ? `${totalActiveJobs} active background job${totalActiveJobs === 1 ? '' : 's'}`
+                : 'Job Center & Workers'
+            }
+            className={`h-9 flex items-center justify-center gap-1.5 px-2.5 rounded-xl md:rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              totalActiveJobs > 0
+                ? 'border-blue-500/45 bg-blue-600/10 text-blue-700 dark:text-blue-300 hover:bg-blue-600/15'
+                : 'border-[#E2E2DF] dark:border-white/[0.09] bg-white dark:bg-[#17171C] text-[#52525B] hover:text-[#111113] dark:text-[#989AA6] dark:hover:text-white hover:bg-[#EEEEEC] dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            {totalActiveJobs > 0 ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <Activity className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="hidden sm:inline">Jobs</span>
+            {totalActiveJobs > 0 && (
+              <span className="font-mono tabular-nums text-[11px]">
+                {totalActiveJobs}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onOpenCommandPalette}
@@ -253,7 +301,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             <Command className="w-[18px] h-[18px]" />
           </button>
 
-          <motion.button
+          <m.button
             type="button"
             onClick={onToggleTheme}
             whileTap={{ scale: 0.92 }}
@@ -261,7 +309,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
           >
             <AnimatePresence mode="wait" initial={false}>
-              <motion.span
+              <m.span
                 key={theme}
                 initial={{ opacity: 0, rotate: -45, scale: 0.75 }}
                 animate={{ opacity: 1, rotate: 0, scale: 1 }}
@@ -274,9 +322,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 ) : (
                   <Moon className="w-[18px] h-[18px] md:w-4 md:h-4" />
                 )}
-              </motion.span>
+              </m.span>
             </AnimatePresence>
-          </motion.button>
+          </m.button>
 
           <a
             href={GITHUB_REPO_URL}

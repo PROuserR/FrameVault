@@ -568,6 +568,8 @@ export interface BackgroundJobQueue {
   getJobArtifact: (id: string) => JobDownloadArtifact | null;
   listJobs: () => BackgroundJobSnapshot[];
   cancelJob: (id: string) => BackgroundJobSnapshot | null;
+  cancelAllJobs: () => BackgroundJobSnapshot[];
+  clearTerminalJobs: () => number;
   subscribe: (id: string, listener: (event: BackgroundJobEvent) => void) => (() => void) | null;
   getStats: () => { total: number; running: number; queued: number };
 }
@@ -588,7 +590,7 @@ export function createBackgroundJobQueue(options?: {
     'gif-encode': executeGifEncodeJob,
     'workspace-task': async (payload, ctx) => {
       const steps = Math.max(1, Math.min(20, Number(payload.steps || 3) || 3));
-      const delayMs = Math.max(0, Math.min(200, Number(payload.stepDelayMs ?? 10) || 0));
+      const delayMs = Math.max(0, Math.min(2000, Number(payload.stepDelayMs ?? 10) || 0));
       ctx.updateProgress({
         totalItems: steps,
         completedItems: 0,
@@ -898,6 +900,33 @@ export function createBackgroundJobQueue(options?: {
       return cloneSnapshot(rec.snapshot);
     },
 
+    cancelAllJobs() {
+      const cancelled: BackgroundJobSnapshot[] = [];
+      pendingQueue.length = 0;
+      for (const rec of jobs.values()) {
+        if (!isTerminalJobStatus(rec.snapshot.status)) {
+          rec.snapshot.status = 'cancelled';
+          rec.snapshot.finishedAt = Date.now();
+          rec.snapshot.message = 'Job cancelled by user.';
+          rec.controller.abort();
+          emit(rec, 'cancelled');
+          cancelled.push(cloneSnapshot(rec.snapshot));
+        }
+      }
+      return cancelled;
+    },
+
+    clearTerminalJobs() {
+      let removed = 0;
+      for (const [id, rec] of jobs.entries()) {
+        if (isTerminalJobStatus(rec.snapshot.status)) {
+          jobs.delete(id);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
+
     subscribe(id, listener) {
       const rec = jobs.get(String(id || '').trim());
       if (!rec) return null;
@@ -908,13 +937,15 @@ export function createBackgroundJobQueue(options?: {
     },
 
     getStats() {
+      let running = 0;
       let queued = 0;
       for (const rec of jobs.values()) {
-        if (rec.snapshot.status === 'queued') queued += 1;
+        if (rec.snapshot.status === 'running') running += 1;
+        else if (rec.snapshot.status === 'queued') queued += 1;
       }
       return {
         total: jobs.size,
-        running: activeCount,
+        running,
         queued,
       };
     },

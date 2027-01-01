@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import {
   SlidersHorizontal,
   Sparkles,
@@ -707,6 +706,7 @@ export const FilterStudio: React.FC<FilterStudioProps> = ({
     setErrorMsg(null);
 
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       const usedNames = new Set<string>();
       let count = 0;

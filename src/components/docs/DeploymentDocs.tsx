@@ -1406,13 +1406,13 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50 flex items-center gap-2">
                     <Terminal className="w-4 h-4 text-blue-600 dark:text-blue-500" />
-                    <span>1. Local Development (Node.js 20+)</span>
+                    <span>1. Local Development (Bun + Node.js 22+)</span>
                   </h3>
                   <button
                     type="button"
                     onClick={() =>
                       copyToClipboard(
-                        'npm install\nnpm run setup:python\nnpm run dev',
+                        'bun install\nbun run setup:python\nbun run dev',
                         'dev'
                       )
                     }
@@ -1424,13 +1424,13 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                   </button>
                 </div>
                 <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                  Install npm packages, optionally bootstrap the offline Python AI worker, and start Next.js 16 on port 3000:
+                  Install dependencies with Bun, optionally bootstrap the offline Python AI worker, and start Next.js 16 on port 3000:
                 </p>
                 <div className="bg-[#09090B] border border-white/[0.08] text-zinc-100 p-3.5 rounded-lg font-mono text-xs leading-relaxed overflow-x-auto">
                   <code>
-                    npm install<br />
-                    npm run setup:python<br />
-                    npm run dev<br />
+                    bun install<br />
+                    bun run setup:python<br />
+                    bun run dev<br />
                     # Open http://localhost:3000
                   </code>
                 </div>
@@ -1446,7 +1446,7 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                     type="button"
                     onClick={() =>
                       copyToClipboard(
-                        'npm test\nnpm run lint\nnpm run build\nnpm start',
+                        'bun run test\nbun run lint\nbun run build\nbun run start',
                         'prod'
                       )
                     }
@@ -1462,9 +1462,9 @@ presets = requests.get("http://localhost:3000/api/presets", params={"category": 
                 </p>
                 <div className="bg-[#09090B] border border-white/[0.08] text-zinc-100 p-3.5 rounded-lg font-mono text-xs leading-relaxed overflow-x-auto">
                   <code>
-                    npm test &amp;&amp; npm run lint<br />
-                    npm run build<br />
-                    npm start
+                    bun run test &amp;&amp; bun run lint<br />
+                    bun run build<br />
+                    bun run start
                   </code>
                 </div>
               </div>

@@ -5,20 +5,29 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useCallback } from 'react';
-import { MotionConfig } from 'motion/react';
+import { useEffect, useMemo, useRef, useCallback, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { LazyMotion, MotionConfig } from 'motion/react';
+import { loadMotionFeatures } from '@/utils/core/motionFeatures';
+import type { ClientPipelineStatusItem } from '@/utils/core/backgroundJobTypes';
 import { Header } from '@/components/layout/Header';
 import { StudioSidebar } from '@/components/layout/StudioSidebar';
-import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
 import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
-import { WorkingTrayBar } from '@/components/layout/WorkingTrayBar';
 import {
   StudioTabPanels,
   prefetchStudioChunk,
 } from '@/components/layout/StudioTabPanels';
 import { StudioWorkspaceModals } from '@/components/layout/StudioWorkspaceModals';
 import type { FaceScanResult } from '@/utils/scraper/scraperLogic';
-import { SAMPLE_PRESETS } from '@/utils/scraper/samplePages';
+
+const MobileNavDrawer = dynamic(
+  () => import('@/components/layout/MobileNavDrawer').then((mod) => mod.MobileNavDrawer),
+  { ssr: false }
+);
+const WorkingTrayBar = dynamic(
+  () => import('@/components/layout/WorkingTrayBar').then((mod) => mod.WorkingTrayBar),
+  { ssr: false }
+);
 import { useWorkspaceStore } from '@/stores/useWorkspaceStore';
 import { useCaptureStore } from '@/stores/useCaptureStore';
 import { useAppShortcuts } from '@/hooks/useAppShortcuts';
@@ -37,6 +46,14 @@ export default function App() {
   // Narrow scalar/action selectors so overlay toggles, seeds, tray items, and capture arrays never re-render App
   const isMobileNavOpen = useWorkspaceStore((s) => s.isMobileNavOpen);
   const setIsMobileNavOpen = useWorkspaceStore((s) => s.setIsMobileNavOpen);
+  const [hasOpenedMobileNav, setHasOpenedMobileNav] = useState(false);
+  const hasTrayImages = useWorkspaceStore((s) => s.trayImages.length > 0);
+
+  useEffect(() => {
+    if (isMobileNavOpen) {
+      setHasOpenedMobileNav(true);
+    }
+  }, [isMobileNavOpen]);
   const openCommandPalette = useWorkspaceStore((s) => s.openCommandPalette);
   const handleToggleCommandPalette = useWorkspaceStore((s) => s.toggleCommandPalette);
   const setPendingImageGenDraft = useWorkspaceStore((s) => s.setPendingImageGenDraft);
@@ -308,68 +325,210 @@ export default function App() {
     showToast,
   });
 
-  const firstSamplePreset = SAMPLE_PRESETS[0];
   const handleRunNatureSample = useCallback(() => {
-    if (firstSamplePreset) {
-      handleSelectTab('scraper');
-      void handleScrape(
-        firstSamplePreset.url,
-        firstSamplePreset.html,
-        true,
-        useWorkspaceStore.getState().relayUrl
-      );
+    void import('@/utils/scraper/samplePages').then(({ SAMPLE_PRESETS }) => {
+      const firstSamplePreset = SAMPLE_PRESETS[0];
+      if (firstSamplePreset) {
+        handleSelectTab('scraper');
+        void handleScrape(
+          firstSamplePreset.url,
+          firstSamplePreset.html,
+          true,
+          useWorkspaceStore.getState().relayUrl
+        );
+      }
+    });
+  }, [handleScrape, handleSelectTab]);
+
+  const clientPipelines = useMemo<ClientPipelineStatusItem[]>(() => {
+    const list: ClientPipelineStatusItem[] = [];
+
+    if (archiveProgress) {
+      const status: ClientPipelineStatusItem['status'] = archiveProgress.isPaused
+        ? 'paused'
+        : archiveProgress.stage === 'cancelled'
+          ? 'cancelled'
+          : archiveProgress.stage === 'error'
+            ? 'error'
+            : archiveProgress.stage === 'complete'
+              ? 'completed'
+              : 'running';
+      list.push({
+        id: 'capture-archive',
+        label: `ZIP Archive · ${archiveProgress.filename || 'bundle.zip'}`,
+        subtitle: archiveProgress.message,
+        status,
+        progress: archiveProgress.percent,
+        completedItems: archiveProgress.fetchedImages,
+        totalItems: archiveProgress.totalImages,
+        canPause: Boolean(archiveProgress.isRunning && !archiveProgress.isPaused),
+        canResume: Boolean(archiveProgress.isPaused),
+        canCancel: Boolean(archiveProgress.isRunning || archiveProgress.isPaused),
+        onPause: handlePauseArchiveDownload,
+        onResume: handleResumeArchiveDownload,
+        onCancel: handleCancelArchiveDownload,
+        onDismiss: handleDismissArchiveDownload,
+      });
     }
-  }, [firstSamplePreset, handleScrape, handleSelectTab]);
+
+    if (progressiveState) {
+      const status: ClientPipelineStatusItem['status'] = progressiveState.isPaused
+        ? 'paused'
+        : progressiveState.isCancelled
+          ? 'cancelled'
+          : progressiveState.phase === 'complete'
+            ? 'completed'
+            : 'running';
+      list.push({
+        id: 'capture-direct-save',
+        label: progressiveModeLabel || 'Direct Folder Save',
+        subtitle: `${progressiveState.saved}/${progressiveState.total} saved${
+          progressiveState.failed > 0 ? ` · ${progressiveState.failed} failed` : ''
+        }`,
+        status,
+        progress: progressiveState.percent,
+        completedItems: progressiveState.completed,
+        totalItems: progressiveState.total,
+        canPause: Boolean(progressiveState.isRunning && !progressiveState.isPaused),
+        canResume: Boolean(progressiveState.isPaused),
+        canCancel: Boolean(progressiveState.isRunning || progressiveState.isPaused),
+        onPause: handlePauseDirectSave,
+        onResume: handleResumeDirectSave,
+        onCancel: handleCancelDirectSave,
+        onDismiss: handleDismissDirectSave,
+      });
+    }
+
+    if (nestedCrawlProgress.isCrawling) {
+      const pct =
+        nestedCrawlProgress.totalCount > 0
+          ? Math.round(
+              (nestedCrawlProgress.completedCount / nestedCrawlProgress.totalCount) * 100
+            )
+          : 0;
+      list.push({
+        id: 'capture-nested-crawl',
+        label: 'Nested Gallery Crawl',
+        subtitle: nestedCrawlProgress.activeTitle
+          ? `${nestedCrawlProgress.activeTitle} · ${nestedCrawlProgress.extractedImagesCount} images`
+          : `${nestedCrawlProgress.completedCount}/${nestedCrawlProgress.totalCount} galleries`,
+        status: 'running',
+        progress: pct,
+        completedItems: nestedCrawlProgress.completedCount,
+        totalItems: nestedCrawlProgress.totalCount,
+        canCancel: true,
+        onCancel: handleCancelNestedCrawl,
+      });
+    }
+
+    if (isLinkQueueRunning || isLinkQueuePaused) {
+      const doneCount = linkQueueItems.filter(
+        (it) => it.status === 'done' || it.status === 'error'
+      ).length;
+      const pct =
+        linkQueueItems.length > 0
+          ? Math.round((doneCount / linkQueueItems.length) * 100)
+          : 0;
+      list.push({
+        id: 'capture-link-queue',
+        label: 'Link Queue Batch',
+        subtitle: `${doneCount}/${linkQueueItems.length} links processed`,
+        status: isLinkQueuePaused ? 'paused' : 'running',
+        progress: pct,
+        completedItems: doneCount,
+        totalItems: linkQueueItems.length,
+        canPause: isLinkQueueRunning && !isLinkQueuePaused,
+        canResume: isLinkQueuePaused,
+        canCancel: true,
+        onPause: handlePauseLinkQueue,
+        onResume: handleResumeLinkQueue,
+        onCancel: handleStopLinkQueue,
+      });
+    }
+
+    return list;
+  }, [
+    archiveProgress,
+    progressiveState,
+    progressiveModeLabel,
+    nestedCrawlProgress,
+    isLinkQueueRunning,
+    isLinkQueuePaused,
+    linkQueueItems,
+    handlePauseArchiveDownload,
+    handleResumeArchiveDownload,
+    handleCancelArchiveDownload,
+    handleDismissArchiveDownload,
+    handlePauseDirectSave,
+    handleResumeDirectSave,
+    handleCancelDirectSave,
+    handleDismissDirectSave,
+    handleCancelNestedCrawl,
+    handlePauseLinkQueue,
+    handleResumeLinkQueue,
+    handleStopLinkQueue,
+  ]);
+
+  const activeClientJobsCount = useMemo(
+    () => clientPipelines.filter((p) => p.status === 'running' || p.status === 'paused').length,
+    [clientPipelines]
+  );
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex text-[var(--fv-ink)] font-sans transition-colors duration-200">
-        <StudioSidebar
-          activeTab={activeTab}
-          onSelectTab={handleSelectTab}
-          onPrefetchTab={prefetchStudioChunk}
-          onOpenCommandPalette={openCommandPalette}
-          extractedCount={extractedCount}
-          collapsed={isSidebarCollapsed}
-          onToggleCollapse={handleToggleSidebarCollapse}
-          themeName={effectiveTheme.preset.name}
-          onOpenSettingsSection={handleOpenSettingsSection}
-          onNotify={showToast}
-        />
-
-        <MobileNavDrawer
-          isOpen={isMobileNavOpen}
-          onClose={() => setIsMobileNavOpen(false)}
-          activeTab={activeTab}
-          onSelectTab={handleSelectTab}
-          onPrefetchTab={prefetchStudioChunk}
-          onOpenCommandPalette={openCommandPalette}
-          extractedCount={extractedCount}
-          themeName={effectiveTheme.preset.name}
-          onOpenSettingsSection={handleOpenSettingsSection}
-          onNotify={showToast}
-        />
-
-        <div className="flex-1 min-w-0 flex flex-col min-h-screen">
-          <Header
-            theme={theme}
-            onToggleTheme={handleToggleTheme}
+    <LazyMotion features={loadMotionFeatures} strict>
+      <MotionConfig reducedMotion="user">
+        <div className="min-h-screen flex text-[var(--fv-ink)] font-sans transition-colors duration-200">
+          <StudioSidebar
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
+            onPrefetchTab={prefetchStudioChunk}
             onOpenCommandPalette={openCommandPalette}
-            onOpenMobileMenu={() => setIsMobileNavOpen(true)}
-            isMobileMenuOpen={isMobileNavOpen}
+            extractedCount={extractedCount}
+            collapsed={isSidebarCollapsed}
+            onToggleCollapse={handleToggleSidebarCollapse}
+            themeName={effectiveTheme.preset.name}
+            onOpenSettingsSection={handleOpenSettingsSection}
+            onNotify={showToast}
           />
 
-          <main className="fv-main-workspace flex-1 w-full px-3 sm:px-6 lg:px-8 pt-3 sm:pt-6 lg:pt-8 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-8 space-y-4 sm:space-y-6">
-            <WorkingTrayBar
-              onSendToEditor={handoffs.handleSendToEditor}
-              onSendToGif={handoffs.handleSendToGif}
-              onSendToClassifier={handoffs.handleSendToClassifier}
-              onSendToVision={handoffs.handleSendToVision}
-              onSendToImageGen={handoffs.handleSendToImageGen}
-              onSendToPixelBlast={(items) => handoffs.handleSendToPixelBlast(items, 'Working Tray')}
+          {(hasOpenedMobileNav || isMobileNavOpen) && (
+            <MobileNavDrawer
+              isOpen={isMobileNavOpen}
+              onClose={() => setIsMobileNavOpen(false)}
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+              onPrefetchTab={prefetchStudioChunk}
+              onOpenCommandPalette={openCommandPalette}
+              extractedCount={extractedCount}
+              themeName={effectiveTheme.preset.name}
+              onOpenSettingsSection={handleOpenSettingsSection}
+              onNotify={showToast}
             />
+          )}
+
+          <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+            <Header
+              theme={theme}
+              onToggleTheme={handleToggleTheme}
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+              onOpenCommandPalette={openCommandPalette}
+              onOpenMobileMenu={() => setIsMobileNavOpen(true)}
+              isMobileMenuOpen={isMobileNavOpen}
+              activeClientJobsCount={activeClientJobsCount}
+            />
+
+            <main className="fv-main-workspace flex-1 w-full px-3 sm:px-6 lg:px-8 pt-3 sm:pt-6 lg:pt-8 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-8 space-y-4 sm:space-y-6">
+              {hasTrayImages && (
+                <WorkingTrayBar
+                  onSendToEditor={handoffs.handleSendToEditor}
+                  onSendToGif={handoffs.handleSendToGif}
+                  onSendToClassifier={handoffs.handleSendToClassifier}
+                  onSendToVision={handoffs.handleSendToVision}
+                  onSendToImageGen={handoffs.handleSendToImageGen}
+                  onSendToPixelBlast={(items) => handoffs.handleSendToPixelBlast(items, 'Working Tray')}
+                />
+              )}
 
             <StudioTabPanels
               activeTab={activeTab}
@@ -536,6 +695,7 @@ export default function App() {
               onOpenDirectChecksumVerifier: handleOpenDirectChecksumVerifier,
               onDismissDirectSave: handleDismissDirectSave,
             }}
+            clientPipelines={clientPipelines}
             activeTab={activeTab}
             onSendPromptDraftToGen={handoffs.handleSendPromptDraftToGen}
             onNavigateFromAssistant={handoffs.handleNavigateFromAssistant}
@@ -546,15 +706,16 @@ export default function App() {
 
 
 
-          <MobileBottomNav
-            activeTab={activeTab}
-            isDrawerOpen={isMobileNavOpen}
-            onSelectTab={handleSelectTab}
-            onPrefetchTab={prefetchStudioChunk}
-            onOpenMore={() => setIsMobileNavOpen(true)}
-          />
+            <MobileBottomNav
+              activeTab={activeTab}
+              isDrawerOpen={isMobileNavOpen}
+              onSelectTab={handleSelectTab}
+              onPrefetchTab={prefetchStudioChunk}
+              onOpenMore={() => setIsMobileNavOpen(true)}
+            />
+          </div>
         </div>
-      </div>
-    </MotionConfig>
+      </MotionConfig>
+    </LazyMotion>
   );
 }

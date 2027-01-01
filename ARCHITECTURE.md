@@ -110,7 +110,7 @@ flowchart TB
 | **`localStorage` defaults + optional `node:sqlite`** | Zero-setup privacy and offline usability; works immediately after cloning without running Postgres or Docker. | Not built for multi-device sync or concurrent multi-user writes. `node:sqlite` is also still experimental in Node 22. |
 | **In-memory bearer token (no auth cookie)** | Avoids CSRF risks and works reliably inside sandboxed iframes and `localhost`. | Signing state resets on a full page refresh (users simply sign back in if they want to sync). |
 | **In-memory SMB sessions & synchronous batch routes** | Simple, fast, and avoids external infrastructure dependencies for a single-user local tool. | Won't scale across multiple server instances or serverless cold starts; long jobs lack durable queues/retries. |
-| **Single Next.js monolith (UI + 69 API routes)** | Shared TypeScript types, one dev command (`npm run dev`), and easy navigation for a portfolio app. | Larger blast radius and heavier bundle/dependency footprint than splitting media workers into separate services. |
+| **Single Next.js monolith (UI + 69 API routes)** | Shared TypeScript types, one dev command (`bun run dev`), and easy navigation for a portfolio app. | Larger blast radius and heavier bundle/dependency footprint than splitting media workers into separate services. |
 | **No cloud storage for user media** | Keeps user photos/videos strictly on local disk or LAN shares; avoids egress/storage costs. | Shareable links or cross-device media access aren't available without object storage (e.g., S3/GCS/R2). |
 
 ---

@@ -7,7 +7,6 @@
  * server items in-browser + retries transient errors, and verifies container structure,
  * byte length, and every SHA-256 checksum BEFORE saving to disk.
  */
-import JSZip from 'jszip';
 import {
   ArchiveFormat,
   buildArchiveFilename,
@@ -949,6 +948,7 @@ export async function downloadCompressedArchiveWithProgress(
         }
 
         if (recoveredPatches.length > 0 && !signal?.aborted) {
+          const { default: JSZip } = await import('jszip');
           const patchedZip = await JSZip.loadAsync(await finalBlob.arrayBuffer());
           for (const patch of recoveredPatches) {
             patchedZip.file(patch.zipPath, patch.blob, { compression: 'STORE' });
@@ -1157,6 +1157,7 @@ export async function downloadCompressedArchiveWithProgress(
           : `Fetching lossless images in browser (0/${images.length})...`,
     });
 
+    const { default: JSZip } = await import('jszip');
     const clientZip = new JSZip();
     const seenByFolder = new Map<string, Set<string>>();
     let addedCount = 0;

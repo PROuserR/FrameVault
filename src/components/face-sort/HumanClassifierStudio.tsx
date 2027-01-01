@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import {
   Users,
   FolderOpen,
@@ -583,7 +582,7 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
         const readyOk = await runPythonSetupStream(false, controller.signal);
         if (!readyOk) {
           throw new Error(
-            'Python .venv setup did not complete. Click "Setup / Repair .venv" or run `npm run setup:python`.'
+            'Python .venv setup did not complete. Click "Setup / Repair .venv" or run `bun run setup:python`.'
           );
         }
       }
@@ -689,7 +688,7 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
         const readyOk = await runPythonSetupStream(false, controller.signal);
         if (!readyOk) {
           throw new Error(
-            'Python .venv setup did not complete. Click "Setup / Repair .venv" or run `npm run setup:python`.'
+            'Python .venv setup did not complete. Click "Setup / Repair .venv" or run `bun run setup:python`.'
           );
         }
       }
@@ -873,6 +872,7 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
         return;
       }
 
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       const manifest = buildClassificationManifest(targetClusters, profileById);
 
@@ -1328,7 +1328,7 @@ export const HumanClassifierStudio: React.FC<HumanClassifierStudioProps> = ({
                   'Offline Python dependencies need to be installed into .venv before running Face & ID Sort.'}{' '}
               {!isSettingUpPython && (
                 <span className="font-mono text-[11px] opacity-80">
-                  (or run: npm run setup:python)
+                  (or run: bun run setup:python)
                 </span>
               )}
             </p>

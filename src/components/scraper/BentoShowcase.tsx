@@ -17,7 +17,7 @@ import {
   Users,
   Images,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import {
   BENTO_SILK_LIGHT,
   EDITORIAL_CERAMICIST_PORTRAIT,
@@ -46,7 +46,7 @@ export const BentoShowcase: React.FC<BentoShowcaseProps> = ({
   onOpenAssistant,
 }) => {
   return (
-    <motion.section
+    <m.section
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
@@ -85,7 +85,7 @@ export const BentoShowcase: React.FC<BentoShowcaseProps> = ({
       </div>
 
       {/* Asymmetric 2026 Bento Grid */}
-      <motion.div
+      <m.div
         initial="hidden"
         animate="show"
         variants={{
@@ -95,7 +95,7 @@ export const BentoShowcase: React.FC<BentoShowcaseProps> = ({
         className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch"
       >
         {/* Featured Tile 1 (Wide Visual): Photo Editor, Filters, Crop & Format Conversion */}
-        <motion.article
+        <m.article
           variants={{
             hidden: { opacity: 0, y: 10 },
             show: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } },
@@ -138,10 +138,10 @@ export const BentoShowcase: React.FC<BentoShowcaseProps> = ({
               </button>
             </div>
           </div>
-        </motion.article>
+        </m.article>
 
         {/* Featured Tile 2: AI Assistant & Human Face Engine */}
-        <motion.article
+        <m.article
           variants={{
             hidden: { opacity: 0, y: 10 },
             show: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } },
@@ -208,10 +208,10 @@ export const BentoShowcase: React.FC<BentoShowcaseProps> = ({
               <span>Face &amp; ID Sort</span>
             </button>
           </div>
-        </motion.article>
+        </m.article>
 
         {/* Bottom Row Tile 3: AI Image Synthesis & Batch Outfit Editing */}
-        <motion.article
+        <m.article
           variants={{
             hidden: { opacity: 0, y: 10 },
             show: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } },
@@ -240,10 +240,10 @@ export const BentoShowcase: React.FC<BentoShowcaseProps> = ({
             <span>Open AI Image Gen</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
-        </motion.article>
+        </m.article>
 
         {/* Bottom Row Tile 4: Animated GIF89a Synthesis */}
-        <motion.article
+        <m.article
           variants={{
             hidden: { opacity: 0, y: 10 },
             show: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } },
@@ -272,10 +272,10 @@ export const BentoShowcase: React.FC<BentoShowcaseProps> = ({
             <span>Launch GIF89a Motion</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
-        </motion.article>
+        </m.article>
 
         {/* Bottom Row Tile 5: Instagram, Nested & Harvester */}
-        <motion.article
+        <m.article
           variants={{
             hidden: { opacity: 0, y: 10 },
             show: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } },
@@ -317,8 +317,8 @@ export const BentoShowcase: React.FC<BentoShowcaseProps> = ({
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
-        </motion.article>
-      </motion.div>
-    </motion.section>
+        </m.article>
+      </m.div>
+    </m.section>
   );
 };

@@ -74,3 +74,69 @@ export interface BackgroundJobEvent {
 export function isTerminalJobStatus(status: BackgroundJobStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled';
 }
+
+export type JobCenterFilter = 'all' | 'active' | 'completed' | 'issues';
+
+export interface WorkloadLaneSnapshot {
+  lane: string;
+  active: number;
+  queued: number;
+  maxConcurrent: number;
+  maxQueued: number;
+  completed: number;
+  rejected: number;
+  description: string;
+}
+
+export interface JobsTelemetryPayload {
+  jobs: BackgroundJobSnapshot[];
+  stats: {
+    total: number;
+    running: number;
+    queued: number;
+  };
+  workload?: {
+    lanes: Record<string, WorkloadLaneSnapshot>;
+    memoryMb: {
+      rss: number;
+      heapUsed: number;
+      heapTotal: number;
+      external: number;
+      arrayBuffers: number;
+    };
+  };
+  workers?: {
+    playwrightPool?: {
+      browsers: number;
+      activeContexts: number;
+      maxBrowsers: number;
+      maxContextsPerBrowser: number;
+    };
+    pythonWorker?: {
+      ready: boolean;
+      busy: boolean;
+      pid: number | null;
+      queuedRequests?: number;
+      completedRequests?: number;
+      idleTimeoutMs: number;
+    };
+  };
+}
+
+export interface ClientPipelineStatusItem {
+  id: 'capture-archive' | 'capture-direct-save' | 'capture-nested-crawl' | 'capture-link-queue';
+  label: string;
+  subtitle: string;
+  status: 'running' | 'paused' | 'completed' | 'cancelled' | 'error';
+  progress: number;
+  completedItems: number;
+  totalItems: number;
+  canPause?: boolean;
+  canResume?: boolean;
+  canCancel?: boolean;
+  onPause?: () => void;
+  onResume?: () => void;
+  onCancel?: () => void;
+  onDismiss?: () => void;
+}
+

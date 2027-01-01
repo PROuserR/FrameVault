@@ -7,7 +7,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { motion } from 'motion/react';
 import { FolderOpen, Network } from 'lucide-react';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import {
@@ -170,10 +169,9 @@ export const UnifiedGalleryStudio: React.FC<UnifiedGalleryStudioProps> = ({
                   }`}
                 >
                   {isActive && (
-                    <motion.span
-                      layoutId="unified-gallery-source-indicator"
-                      transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
-                      className="absolute inset-0 rounded-lg bg-white dark:bg-[#1F1F26] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.04)] pointer-events-none"
+                    <span
+                      aria-hidden="true"
+                      className="fv-pop-in absolute inset-0 rounded-lg bg-white dark:bg-[#1F1F26] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.04)] pointer-events-none"
                     />
                   )}
                   <Icon

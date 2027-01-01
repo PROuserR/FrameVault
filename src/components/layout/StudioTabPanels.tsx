@@ -4,9 +4,9 @@ import { useEffect, type ComponentProps } from 'react';
 import dynamic from 'next/dynamic';
 import type { WorkspaceTabId } from '@/components/layout/Header';
 import { ScraperControls } from '@/components/scraper/ScraperControls';
-import { NestedGalleryQueue } from '@/components/scraper/NestedGalleryQueue';
-import { LinkQueuePanel } from '@/components/scraper/LinkQueuePanel';
-import { GalleryView } from '@/components/scraper/GalleryView';
+import type { NestedGalleryQueue as NestedGalleryQueueComponent } from '@/components/scraper/NestedGalleryQueue';
+import type { LinkQueuePanel as LinkQueuePanelComponent } from '@/components/scraper/LinkQueuePanel';
+import type { GalleryView as GalleryViewComponent } from '@/components/scraper/GalleryView';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import type { StudioThemeConfig } from '@/utils/settings/studioThemes';
 import type { NotificationInput } from '@/utils/core/notificationLogic';
@@ -17,12 +17,36 @@ import { StudioErrorBoundary } from '@/components/diagnostics/StudioErrorBoundar
 import { addBreadcrumb } from '@/utils/diagnostics/clientReporter';
 
 const StudioChunkLoadingFallback = () => (
-  <div className="fv-surface rounded-2xl p-6 min-h-[340px] flex items-center justify-center">
-    <div className="flex items-center gap-2.5 text-xs font-mono text-[#71717A] dark:text-[#A1A1AA]">
-      <span className="w-2 h-2 rounded-full bg-[#2F6BFF] animate-pulse" />
-      <span>Loading studio workspace...</span>
+  <div
+    aria-label="Loading studio workspace"
+    className="fv-surface rounded-2xl p-5 sm:p-6 min-h-[340px] space-y-5"
+  >
+    <div className="flex items-center justify-between gap-4">
+      <div className="space-y-2 w-56 max-w-full">
+        <div className="h-4 w-40 rounded-md fv-shimmer" />
+        <div className="h-3 w-56 rounded-md fv-shimmer" />
+      </div>
+      <div className="h-9 w-28 rounded-xl fv-shimmer" />
+    </div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="h-44 rounded-xl fv-shimmer" />
+      <div className="h-44 rounded-xl fv-shimmer hidden sm:block" />
+      <div className="h-44 rounded-xl fv-shimmer hidden lg:block" />
     </div>
   </div>
+);
+
+const NestedGalleryQueue = dynamic(
+  () => import('@/components/scraper/NestedGalleryQueue').then((m) => m.NestedGalleryQueue),
+  { ssr: false }
+);
+const LinkQueuePanel = dynamic(
+  () => import('@/components/scraper/LinkQueuePanel').then((m) => m.LinkQueuePanel),
+  { ssr: false }
+);
+const GalleryView = dynamic(
+  () => import('@/components/scraper/GalleryView').then((m) => m.GalleryView),
+  { ssr: false }
 );
 
 const studioLoaders = {
@@ -99,7 +123,7 @@ type CaptureScraperControlsActions = Omit<
 >;
 
 type CaptureGalleryViewActions = Omit<
-  ComponentProps<typeof GalleryView>,
+  ComponentProps<typeof GalleryViewComponent>,
   | 'images'
   | 'pageTitle'
   | 'sourceUrl'
@@ -122,9 +146,9 @@ export interface StudioTabPanelsProps {
   hasLinkQueueItems: boolean;
   isLoadingCapture: boolean;
   scraperControlsProps: CaptureScraperControlsActions;
-  linkQueuePanelProps: ComponentProps<typeof LinkQueuePanel>;
+  linkQueuePanelProps: ComponentProps<typeof LinkQueuePanelComponent>;
   nestedGalleryQueueProps:
-    | (ComponentProps<typeof NestedGalleryQueue> & { hasResults: boolean })
+    | (ComponentProps<typeof NestedGalleryQueueComponent> & { hasResults: boolean })
     | null;
   galleryViewProps: CaptureGalleryViewActions;
   onOpenChatForPrompt: (seedPrompt: string, initImageDataUrl?: string) => void;

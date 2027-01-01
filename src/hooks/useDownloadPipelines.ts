@@ -12,17 +12,13 @@ import {
   ArchiveFormat,
   triggerTextDownload,
 } from '@/utils/scraper/downloader';
-import {
-  cleanupStagedArchiveToken,
-  downloadCompressedArchiveWithProgress,
-  formatArchiveStatusLine,
-  type ArchiveDownloadProgress,
-  type ResumableArchiveState,
+import type {
+  ArchiveDownloadProgress,
+  ResumableArchiveState,
 } from '@/utils/scraper/archiveDownloader';
-import {
-  runProgressiveDownloads,
-  type DownloadItemInput,
-  type ProgressiveDownloadProgress,
+import type {
+  DownloadItemInput,
+  ProgressiveDownloadProgress,
 } from '@/utils/scraper/progressiveDownloader';
 import {
   buildChecksumManifestFilename,
@@ -232,6 +228,12 @@ export function useDownloadPipelines({
         resumeOptions?.overrideContext?.format || requestedFormat || 'zip';
       const formatUpper = format.toUpperCase();
 
+      const {
+        cleanupStagedArchiveToken,
+        downloadCompressedArchiveWithProgress,
+        formatArchiveStatusLine,
+      } = await import('@/utils/scraper/archiveDownloader');
+
       if (!resumeOptions?.resumeState && pausedArchiveResumeRef.current?.token) {
         cleanupStagedArchiveToken(pausedArchiveResumeRef.current.token);
         pausedArchiveResumeRef.current = null;
@@ -358,7 +360,12 @@ export function useDownloadPipelines({
     if (archiveAbortRef.current) {
       archiveAbortRef.current.abort('CANCELLED');
     } else if (archiveProgress?.stage === 'paused') {
-      cleanupStagedArchiveToken(pausedArchiveResumeRef.current?.token);
+      const token = pausedArchiveResumeRef.current?.token;
+      if (token) {
+        void import('@/utils/scraper/archiveDownloader').then((m) =>
+          m.cleanupStagedArchiveToken(token)
+        );
+      }
       pausedArchiveResumeRef.current = null;
       pausedArchiveContextRef.current = null;
       clearPersistedArchivePause();
@@ -368,8 +375,11 @@ export function useDownloadPipelines({
 
   const handleDismissArchiveDownload = useCallback(() => {
     if (!archiveProgress?.isRunning) {
-      if (pausedArchiveResumeRef.current?.token) {
-        cleanupStagedArchiveToken(pausedArchiveResumeRef.current.token);
+      const token = pausedArchiveResumeRef.current?.token;
+      if (token) {
+        void import('@/utils/scraper/archiveDownloader').then((m) =>
+          m.cleanupStagedArchiveToken(token)
+        );
       }
       pausedArchiveResumeRef.current = null;
       pausedArchiveContextRef.current = null;
@@ -492,6 +502,7 @@ export function useDownloadPipelines({
           }
         : undefined;
 
+      const { runProgressiveDownloads } = await import('@/utils/scraper/progressiveDownloader');
       const finalResult = await runProgressiveDownloads(downloadItems, {
         concurrency: directoryHandle ? 6 : 4,
         staggerMs: directoryHandle ? 0 : 180,

@@ -6,7 +6,6 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import {
   ArrowRight,
   Check,
@@ -469,6 +468,7 @@ export const ImageConverterStudio: React.FC<ImageConverterStudioProps> = ({
     setErrorMsg(null);
 
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       const usedNames = new Set<string>();
       const newResults: Record<string, ConvertedImageResult> = {};

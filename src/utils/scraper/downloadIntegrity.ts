@@ -3,7 +3,7 @@
  * Shared lossless image payload inspection, Content-Length truncation detection,
  * transient HTTP retry classification, and pre-completion `.zip` container + SHA-256 verification.
  */
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
 import { computeSha256Hex, type ChecksumEntry } from '@/utils/core/checksumUtils';
 
 export interface ImageValidationResult {
@@ -405,7 +405,8 @@ export async function verifyZipArchiveIntegrity(params: {
 
   let loadedZip: JSZip;
   try {
-    loadedZip = await JSZip.loadAsync(await archiveBlob.arrayBuffer());
+    const { default: JSZipMod } = await import('jszip');
+    loadedZip = await JSZipMod.loadAsync(await archiveBlob.arrayBuffer());
   } catch (err: any) {
     return {
       verified: false,

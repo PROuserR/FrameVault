@@ -6,7 +6,6 @@
  */
 
 import React from 'react';
-import { motion } from 'motion/react';
 import {
   Camera,
   FolderOpen,
@@ -88,17 +87,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = React.memo(({
               }`}
             >
               <span
-                className={`relative w-11 h-7 rounded-full flex items-center justify-center transition-colors ${
-                  isActive ? 'bg-blue-600/12 dark:bg-blue-500/18' : ''
+                className={`relative w-11 h-7 rounded-full flex items-center justify-center transition-all duration-150 ${
+                  isActive ? 'bg-blue-600/12 dark:bg-blue-500/18 scale-100' : 'scale-95'
                 }`}
               >
-                {isActive && (
-                  <motion.span
-                    layoutId="mobile-bottom-tab-pill"
-                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                    className="absolute inset-0 rounded-full bg-blue-600/12 dark:bg-blue-500/18"
-                  />
-                )}
                 <Icon className="relative z-10 w-[19px] h-[19px] stroke-[2]" />
                 {showSecondaryDot && (
                   <span

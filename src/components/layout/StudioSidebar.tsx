@@ -6,7 +6,7 @@
  */
 
 import React from 'react';
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import {
   Globe,
   Images,
@@ -223,7 +223,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
 
       {/* Spotlight Command Trigger */}
       <div className={collapsed ? 'px-2.5 pt-2.5 pb-1' : 'px-3 pt-3.5 pb-1.5'}>
-        <motion.button
+        <m.button
           type="button"
           onClick={onOpenCommandPalette}
           aria-label="Open quick jump command palette"
@@ -243,7 +243,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
               ⌘K
             </kbd>
           )}
-        </motion.button>
+        </m.button>
       </div>
 
       {/* Partitioned Navigation Rail: Web Scrapper, Gallery, Tools, Documentation */}
@@ -278,7 +278,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 return (
-                  <motion.button
+                  <m.button
                     key={item.id}
                     type="button"
                     role="tab"
@@ -305,10 +305,9 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
                     }`}
                   >
                     {isActive && (
-                      <motion.span
-                        layoutId="studio-rail-active-bg"
-                        transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
-                        className="absolute inset-0 rounded-lg bg-white dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] pointer-events-none"
+                      <span
+                        aria-hidden="true"
+                        className="fv-pop-in absolute inset-0 rounded-lg bg-white dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] pointer-events-none"
                       />
                     )}
                     <div className="relative z-10 flex items-center gap-2.5 min-w-0">
@@ -337,7 +336,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
                         {item.shortcut}
                       </span>
                     )}
-                  </motion.button>
+                  </m.button>
                 );
               })}
             </div>
@@ -348,7 +347,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
       {/* Pinned Bottom Section: Settings & User Authentication / Account Profile */}
       <div className="shrink-0 border-t border-[#E2E2DF]/75 dark:border-white/[0.06] pt-2 space-y-1">
         <div className={collapsed ? 'px-2.5 flex justify-center' : 'px-3'}>
-          <motion.button
+          <m.button
             type="button"
             role="tab"
             id="tab-rail-settings"
@@ -374,10 +373,9 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
             }`}
           >
             {activeTab === 'settings' && (
-              <motion.span
-                layoutId="studio-rail-active-bg"
-                transition={{ type: 'spring', stiffness: 460, damping: 36, mass: 0.85 }}
-                className="absolute inset-0 rounded-lg bg-white dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] pointer-events-none"
+              <span
+                aria-hidden="true"
+                className="fv-pop-in absolute inset-0 rounded-lg bg-white dark:bg-[#17171C] border border-[#E2E2DF] dark:border-white/[0.1] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] pointer-events-none"
               />
             )}
             <div className="relative z-10 flex items-center gap-2.5 min-w-0">
@@ -406,7 +404,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = React.memo(({
                 8
               </span>
             )}
-          </motion.button>
+          </m.button>
         </div>
 
         {/* Active Local Profile Chip (User Authentication) */}

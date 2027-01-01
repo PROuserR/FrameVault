@@ -31,7 +31,6 @@ import {
   type NestedGalleryRunInput,
   type NestedGallerySummary,
 } from '@/utils/scraper/nestedGalleryLogic';
-import { SAMPLE_PRESETS } from '@/utils/scraper/samplePages';
 import {
   ArchiveFormat,
   triggerBlobDownload,
@@ -42,14 +41,8 @@ import {
   saveWorkspaceSettingToSqlite,
 } from '@/utils/core/workspaceSqliteClient';
 import { SQLITE_KV_KEYS } from '@/utils/core/workspacePersistenceLogic';
-import {
-  downloadCompressedArchiveWithProgress,
-  type ResumableArchiveState,
-} from '@/utils/scraper/archiveDownloader';
-import {
-  runProgressiveDownloads,
-  type DownloadItemInput,
-} from '@/utils/scraper/progressiveDownloader';
+import type { ResumableArchiveState } from '@/utils/scraper/archiveDownloader';
+import type { DownloadItemInput } from '@/utils/scraper/progressiveDownloader';
 import type { ScrapedImage } from '@/utils/scraper/scraperLogic';
 import type { RatingMap, TriageMap } from '@/utils/gallery/galleryTriageLogic';
 import type { NotificationInput } from '@/utils/core/notificationLogic';
@@ -324,6 +317,7 @@ export function useLinkQueueRunner({
         progressDetail: 'Extracting full-res gallery...',
       });
 
+      const { SAMPLE_PRESETS } = await import('@/utils/scraper/samplePages');
       const matchedPreset = SAMPLE_PRESETS.find((p) => p.url === item.url);
 
       const resp = await fetch('/api/scrape', {
@@ -393,6 +387,9 @@ export function useLinkQueueRunner({
           progressDetail: `Packing ${extractedImages.length} full-res into .ZIP...`,
         });
 
+        const { downloadCompressedArchiveWithProgress } = await import(
+          '@/utils/scraper/archiveDownloader'
+        );
         const archiveRes = await downloadCompressedArchiveWithProgress({
           images: extractedImages,
           pageTitle: resolvedTitle,
@@ -455,6 +452,7 @@ export function useLinkQueueRunner({
         relayUrl: relayUrl.trim() || undefined,
       }));
 
+      const { runProgressiveDownloads } = await import('@/utils/scraper/progressiveDownloader');
       const dlSnapshot = await runProgressiveDownloads(downloadInputs, {
         concurrency: 2,
         staggerMs: taskSubDir ? 30 : 200,
